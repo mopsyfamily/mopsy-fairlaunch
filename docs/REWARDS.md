@@ -38,11 +38,25 @@ The holder share then goes to the launch's **fee recipient** instead. Nothing is
 | Eligible supply is below `totalSupply / 1,000,000` (0.0001%) | Right after launch almost everything sits in the pool. Crediting a handful of tokens would hand them the whole share and push the reward index toward its overflow bound. |
 | The PoolManager has an open delta when the fee is taken | Prevents the flash-borrow capture found in audit (M-01). Inside one unlock a trader could borrow the pool's own reward-excluded reserves, swap, and collect most of the holder share of their own fee. A borrow always leaves an open delta. Legitimate routes can be affected too: multi-hop routes where this pool is not the first hop, batched swaps, and aggregators that settle input before swapping. A direct single swap through Uniswap's Universal Router, which is what the MOPSY app sends, always credits holders. |
 
+## Known limitation: tokens borrowed outside the PoolManager
+
+Found in the Phase 8 independent review (`test/KnownLimitations.t.sol`, `test_known_externalFlashLoanRecapturesHolderShare`).
+
+Holders are credited pro rata to balances **at the moment of the swap**. The open-delta rule above only catches tokens borrowed from the PoolManager itself. A trader who borrows the token anywhere else in the same transaction, then sells and repays, counts as a large holder while the fee is credited. Examples are a flash loan from another DEX pool or a lending market. They keep that credit.
+
+- **Measured on the fork:** sell fee 5%, `rewardBps` 10,000, the trader's real share of eligible supply 1.5%. The holder share of their fee was 0.2403 WHYPE. They won back 0.2152 (89.5%), other holders got 0.0251, and the lender got nothing.
+- **Effect:** with enough borrowable supply, the trader's effective fee approaches `fee × (1 − rewardBps/10,000)`, and real holders receive almost nothing from that trade.
+- **When it applies:** as soon as the token can be borrowed somewhere outside the PoolManager, such as another DEX pool or a lending market listing. That can happen on its own after launch.
+- **Options (a decision before mainnet):**
+  - change the contracts to credit balances from before the current block (per-block checkpoints, as in ERC20Votes), or to defer each swap's holder share to the next swap in a later block; or
+  - accept it, keep it disclosed (the token page and create wizard now say so), and consider capping `rewardBps` so the fee can't be mostly rebated.
+
 ## Claiming
 
 - `claimRewards()` pays the caller's whole claimable amount. If the token contract holds too little of the quote asset, it first calls `hook.distributeToken()`. That moves every fee waiting for this pool: the holder part to the token contract and the rest to the fee recipient.
 - `distribute` can be triggered by anyone. It only moves amounts that are already allocated; who gets what was fixed at trade time.
 - A claim reverts when that `distribute` reverts. That happens if the quote asset refuses the transfer to the fee recipient or the token contract, or if the claim is made from inside a PoolManager unlock.
+- Because the recipient payment and the holder payment happen in one call, a quote asset that started blocking the (immutable) fee recipient, or charging a transfer fee, would stop holder payouts for that pool for good. The review flagged this as suspected, not demonstrated; it is on the external-audit list.
 
 ## Upgradeable quote assets
 

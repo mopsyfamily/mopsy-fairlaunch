@@ -21,7 +21,9 @@ export function RewardRules({ quote = "the quote asset" }: { quote?: string }) {
         <li>
           The holder share goes to the fee recipient instead when almost nothing is held outside the pool (under 0.0001%
           of supply), and for trades routed so that the PoolManager is mid-settlement (some multi-hop or aggregator
-          routes). That stops a trader from borrowing the pool&apos;s own reserves to collect their own fee.
+          routes). That stops a trader from borrowing the pool&apos;s own reserves to collect their own fee. It does not stop
+          tokens borrowed elsewhere (another trading pool or a lending market): for one transaction, a large borrower counts
+          as a large holder and can win back most of the holder share of their own fee.
         </li>
         <li>
           Rewards stay with the address that held when they were credited; selling or moving tokens later does not move

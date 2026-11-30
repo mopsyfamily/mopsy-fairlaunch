@@ -1,11 +1,12 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { parseAbiItem, type Log, type PublicClient } from "viem";
+import { parseAbiItem, type Log } from "viem";
 import { usePublicClient } from "wagmi";
 import { FACTORY, V4 } from "./chain";
 import type { LaunchRow } from "./hooks";
 import { priceFromSqrt } from "./mopsy";
+import { blockAt } from "./blockAt";
 
 const SWAP = parseAbiItem(
   "event Swap(bytes32 indexed id, address indexed sender, int128 amount0, int128 amount1, uint160 sqrtPriceX96, uint128 liquidity, int24 tick, uint24 fee)",
@@ -25,18 +26,8 @@ export type PricePoint = {
   kind: "open" | "swap" | "now";
 };
 
-/** First block whose timestamp is >= ts (binary search over block headers). */
-async function blockAt(client: PublicClient, ts: bigint, latest: bigint) {
-  let lo = 0n;
-  let hi = latest;
-  while (lo < hi) {
-    const mid = (lo + hi) / 2n;
-    const b = await client.getBlock({ blockNumber: mid });
-    if (b.timestamp < ts) lo = mid + 1n;
-    else hi = mid;
-  }
-  return lo;
-}
+// A launch's block never changes: find it once per pool, not on every 30 s refresh.
+const launchBlocks = new Map<string, Promise<bigint>>();
 
 /** getLogs, splitting the range in half whenever the RPC's 10,000-log cap is hit. */
 async function logsIn<T extends Log>(get: (from: bigint, to: bigint) => Promise<T[]>, from: bigint, to: bigint, depth = 0): Promise<T[]> {
@@ -61,7 +52,13 @@ export function usePriceHistory(row: LaunchRow | undefined) {
       const qd = row!.quoteDecimals!;
       const tokenIs0 = l.token.toLowerCase() < l.quote.toLowerCase();
       const head = await client!.getBlock();
-      const launchBlock = await blockAt(client!, l.launchedAt, head.number);
+      let found = launchBlocks.get(l.poolId);
+      if (!found) {
+        found = blockAt(async (n) => (await client!.getBlock({ blockNumber: n })).timestamp, l.launchedAt, head.number, head.timestamp);
+        launchBlocks.set(l.poolId, found);
+        found.catch(() => launchBlocks.delete(l.poolId)); // a failed search is retried on the next refresh
+      }
+      const launchBlock = await found;
       const launchTs = Number(l.launchedAt);
       const span = Number(head.number - launchBlock) || 1;
       const timeOf = (b: bigint) => launchTs + (Number(b - launchBlock) / span) * (Number(head.timestamp) - launchTs);

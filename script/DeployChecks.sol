@@ -46,6 +46,13 @@ library DeployChecks {
     address internal constant KINETIQ_IMPLEMENTATION = 0xbD080eeF044a3E6226757487C5cef33568AfEfD6;
     address internal constant QUOTE_UPGRADE_AUTHORITY = 0xce4Ceced412aA9359840C7D52bbD99827a5d42b9;
 
+    // Safe singletons on Elysium (canonical deterministic addresses, checked on chain). A Safe proxy stores its
+    // singleton in slot 0.
+    address internal constant SAFE_L2_1_4_1 = 0x29fcB43b46531BcA003ddC8FCB67FFE91900C762;
+    address internal constant SAFE_1_4_1 = 0x41675C099F32341bf84BFc5382aF534df5C7461a;
+    address internal constant SAFE_L2_1_3_0 = 0x3E5c63644E683549055b9Be8653de26E0B4CD36E;
+    address internal constant SAFE_1_3_0 = 0xd9Db270c1B5E3Bd161E8c8503c55cEABeE709552;
+
     bytes32 private constant EIP1967_IMPL = 0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
     bytes32 private constant EIP1967_BEACON = 0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50;
 
@@ -54,6 +61,7 @@ library DeployChecks {
         address owner;
         address treasury; // optional (0): an operations address kept apart from the owner; contracts never use it
         bool allowEoaOwner; // owner should be a multisig; an EOA only for rehearsals, explicitly
+        bool allowNonSafeOwner; // a contract owner should be a Safe; any other multisig only explicitly
         uint256 minDeployerBalance;
         address hook; // predicted
         address factory; // predicted
@@ -83,6 +91,7 @@ library DeployChecks {
         require(
             p.allowEoaOwner || p.owner.code.length > 0, "owner: not a contract (use a multisig, or ALLOW_EOA_OWNER)"
         );
+        if (p.owner.code.length > 0) _checkSafeOwner(p);
         if (p.treasury != address(0)) {
             require(p.treasury != p.owner, "treasury: must differ from the owner");
             require(p.treasury != p.deployer, "treasury: must differ from the deployer");
@@ -189,6 +198,29 @@ library DeployChecks {
         return a == Elysium.POOL_MANAGER || a == Elysium.POSITION_MANAGER || a == Elysium.PERMIT2
             || a == Elysium.CREATE2_DEPLOYER || a == Elysium.WHYPE || a == Elysium.KHYPE || a == Elysium.VKHYPE
             || a == Elysium.KMHYPE || a == 0x000000000000000000000000000000000000dEaD;
+    }
+
+    /// The owner Safe must run a canonical Safe singleton, need at least two signatures, and not count the
+    /// deployer among its signers (the deployer key is hot and is retired after deployment).
+    function _checkSafeOwner(Plan memory p) private view {
+        (bool ok, bytes memory ret) = p.owner.staticcall(abi.encodeWithSignature("getThreshold()"));
+        if (!ok || ret.length != 32) {
+            require(p.allowNonSafeOwner, "owner: not a Safe (use a Safe, or ALLOW_NON_SAFE_OWNER)");
+            return;
+        }
+        address singleton = _slotAddress(p.owner, bytes32(0));
+        require(
+            singleton == SAFE_L2_1_4_1 || singleton == SAFE_1_4_1 || singleton == SAFE_L2_1_3_0
+                || singleton == SAFE_1_3_0,
+            "owner: Safe singleton is not a canonical Safe"
+        );
+        require(abi.decode(ret, (uint256)) >= 2, "owner: Safe threshold below 2");
+        (, bytes memory list) = p.owner.staticcall(abi.encodeWithSignature("getOwners()"));
+        address[] memory signers = abi.decode(list, (address[]));
+        for (uint256 i; i < signers.length; i++) {
+            require(signers[i] != p.deployer, "owner: the deployer is a Safe signer");
+            require(signers[i] != p.treasury, "owner: the treasury is a Safe signer");
+        }
     }
 
     function _slotAddress(address a, bytes32 slot) private view returns (address) {

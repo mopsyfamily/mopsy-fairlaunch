@@ -7,7 +7,37 @@ import {FairLaunchHook} from "../src/FairLaunchHook.sol";
 import {Elysium} from "../src/Elysium.sol";
 import {DeployChecks} from "../script/DeployChecks.sol";
 
-contract Multisig {} // stands in for the owner Safe: any contract
+contract Multisig {} // some contract that is not a Safe
+
+contract FakeSafe {
+    // answers like a Safe but is not one (slot 0 is not a Safe singleton)
+    function getThreshold() external pure returns (uint256) {
+        return 3;
+    }
+
+    function getOwners() external pure returns (address[] memory) {
+        return new address[](0);
+    }
+}
+
+interface ISafeProxyFactory {
+    function createProxyWithNonce(address singleton, bytes memory initializer, uint256 saltNonce)
+        external
+        returns (address);
+}
+
+interface ISafeSetup {
+    function setup(
+        address[] calldata owners,
+        uint256 threshold,
+        address to,
+        bytes calldata data,
+        address fallbackHandler,
+        address paymentToken,
+        uint256 payment,
+        address payable paymentReceiver
+    ) external;
+}
 
 /// The deployment gates in script/DeployChecks.sol: each passes on a correct plan and stops a bad one with its message.
 contract DeployChecksForkTest is ForkBase {
@@ -17,8 +47,22 @@ contract DeployChecksForkTest is ForkBase {
 
     function setUp() public override {
         super.setUp();
-        safe = address(new Multisig());
+        safe = _newSafe(_signers(makeAddr("signer-1"), makeAddr("signer-2"), makeAddr("signer-3")), 2);
         vm.deal(deployer, 1 ether);
+    }
+
+    /// A real Safe, created on the fork through the canonical Safe 1.4.1 proxy factory deployed on Elysium.
+    function _newSafe(address[] memory signers, uint256 threshold) internal returns (address) {
+        bytes memory init = abi.encodeCall(
+            ISafeSetup.setup, (signers, threshold, address(0), "", address(0), address(0), 0, payable(address(0)))
+        );
+        return ISafeProxyFactory(0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67)
+            .createProxyWithNonce(DeployChecks.SAFE_L2_1_4_1, init, uint256(keccak256(abi.encode(signers, threshold))));
+    }
+
+    function _signers(address a, address b, address c) internal pure returns (address[] memory s) {
+        s = new address[](3);
+        (s[0], s[1], s[2]) = (a, b, c);
     }
 
     function _plan() internal view returns (DeployChecks.Plan memory p) {
@@ -26,7 +70,7 @@ contract DeployChecksForkTest is ForkBase {
         bytes32 initHash =
             keccak256(abi.encodePacked(type(FairLaunchHook).creationCode, abi.encode(Elysium.POOL_MANAGER, predicted)));
         (, address hookAddr) = Elysium.mineSalt(Elysium.CREATE2_DEPLOYER, initHash);
-        p = DeployChecks.Plan(deployer, safe, treasuryOps, false, 0.05 ether, hookAddr, predicted);
+        p = DeployChecks.Plan(deployer, safe, treasuryOps, false, false, 0.05 ether, hookAddr, predicted);
     }
 
     function pre(DeployChecks.Plan memory p) external view {
@@ -67,6 +111,26 @@ contract DeployChecksForkTest is ForkBase {
         p = _plan();
         p.treasury = address(0);
         this.pre(p); // treasury is optional
+    }
+
+    function test_pre_ownerMustBeAProperSafe() public {
+        DeployChecks.Plan memory p = _plan();
+        p.owner = _newSafe(_signers(makeAddr("a"), makeAddr("b"), makeAddr("c")), 1);
+        _expectPre(p, "owner: Safe threshold below 2");
+        p = _plan();
+        p.owner = _newSafe(_signers(makeAddr("a"), deployer, makeAddr("c")), 2);
+        _expectPre(p, "owner: the deployer is a Safe signer");
+        p = _plan();
+        p.owner = _newSafe(_signers(makeAddr("a"), makeAddr("b"), treasuryOps), 2);
+        _expectPre(p, "owner: the treasury is a Safe signer");
+        p = _plan();
+        p.owner = address(new FakeSafe());
+        _expectPre(p, "owner: Safe singleton is not a canonical Safe");
+        p = _plan();
+        p.owner = address(new Multisig());
+        _expectPre(p, "owner: not a Safe (use a Safe, or ALLOW_NON_SAFE_OWNER)");
+        p.allowNonSafeOwner = true;
+        this.pre(p); // another multisig, explicitly
     }
 
     function test_pre_chainDependenciesAndQuotes() public {

@@ -47,7 +47,9 @@ abstract contract ForkBase is Test {
     address eve = makeAddr("eve");
 
     function setUp() public virtual {
-        vm.createSelectFork("elysium", FORK_BLOCK);
+        // FORK_LATEST=true revalidates everything against current mainnet state instead of the pinned block.
+        if (vm.envOr("FORK_LATEST", false)) vm.createSelectFork("elysium");
+        else vm.createSelectFork("elysium", FORK_BLOCK);
         assertEq(block.chainid, Elysium.CHAIN_ID);
         uint64 nonce = vm.getNonce(address(this));
         address predicted = vm.computeCreateAddress(address(this), nonce + 1); // hook CREATE2 bumps nonce once

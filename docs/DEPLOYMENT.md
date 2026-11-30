@@ -1,5 +1,7 @@
 # MOPSY mainnet deployment runbook (Elysium, chain 99901)
 
+Current status, missing inputs and the live GO/NO-GO: [MAINNET-READINESS.md](MAINNET-READINESS.md). RPC choice and benchmarks: [RPC.md](RPC.md).
+
 Follow these steps in order. Every command is a dry run or read-only unless it is marked **SENDS**.
 
 Two steps spend money:
@@ -148,7 +150,7 @@ Record a decision with names and the date for **B4** and again for **D3**. Each 
 | 3 | `forge test` all passing; browser E2E all passing on a fork | CI run or log |
 | 4 | Dry run passed every pre-deployment check (B1) | `deployments/99901.plan.json` |
 | 5 | Plan reviewed by a second person; hook and factory addresses recorded | GO record |
-| 6 | Owner is the intended multisig; signers and threshold confirmed; owner ≠ deployer ≠ treasury | multisig UI and plan |
+| 6 | Owner is the intended Safe (canonical singleton, threshold ≥ 2, enforced by B1); signers confirmed; owner ≠ deployer ≠ treasury; deployer and treasury not signers | Safe `getOwners`/`getThreshold`, plan |
 | 7 | Deployer key in hardware wallet or encrypted keystore; deployer funded; no other pending transactions | `cast nonce`, `cast balance` |
 | 8 | Quote-asset implementations still as reviewed (B1 passes), and the team accepts the upgrade-authority risk | B1 output, REWARDS.md |
 | 9 | Frontend env passes `check:env` with the real factory and no `MOPSY_PRELAUNCH`; dedicated RPC origin-restricted; real-wallet QA (WALLET-QA.md) passed | `npm run check:env` output, QA record |

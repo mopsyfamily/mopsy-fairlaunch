@@ -10,7 +10,12 @@ Setup, from `web/e2e/README.md`: anvil fork on `127.0.0.1:8545`, MOPSY deployed 
 
 In the wallet, use a **separate browser profile** with no real accounts in it:
 1. Add a network: name "Elysium fork", RPC `http://127.0.0.1:8545`, chain ID `99901`, symbol HYPE.
-2. Import anvil test account #1 (its key is printed by `anvil` and is public, so the account must never hold real funds) and account #2.
+2. Import anvil test accounts #1 and #2. Their keys come from anvil's public test mnemonic, so these accounts must never hold real funds. Print them in a terminal and paste each into the wallet's "Import account" yourself:
+   ```powershell
+   cast wallet private-key --mnemonic "test test test test test test test test test test test junk" --mnemonic-index 1
+   cast wallet private-key --mnemonic "test test test test test test test test test test test junk" --mnemonic-index 2
+   ```
+   On the fork each holds 10,000 HYPE; the app wraps HYPE into WHYPE when you buy.
 
 | # | Step | Expected |
 |---|---|---|

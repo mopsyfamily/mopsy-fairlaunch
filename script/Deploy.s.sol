@@ -33,6 +33,7 @@ contract Deploy is Script {
             owner: vm.envAddress("OWNER"),
             treasury: vm.envOr("TREASURY", address(0)),
             allowEoaOwner: vm.envOr("ALLOW_EOA_OWNER", false),
+            allowNonSafeOwner: vm.envOr("ALLOW_NON_SAFE_OWNER", false),
             minDeployerBalance: vm.envOr("MIN_DEPLOYER_BALANCE", uint256(0.05 ether)),
             hook: hookAddr,
             factory: predicted

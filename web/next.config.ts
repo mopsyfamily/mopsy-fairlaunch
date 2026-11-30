@@ -2,7 +2,8 @@ import type { NextConfig } from "next";
 
 // Content-Security-Policy, built at build/start time from the same NEXT_PUBLIC_ values the app uses.
 const dev = process.env.NODE_ENV === "development";
-const PUBLIC_RPC = "https://rpc.elysium.kinetiq.xyz"; // same as src/lib/chain.ts
+const PUBLIC_RPC = "https://rpc.elysium.kinetiq.xyz"; // same as PUBLIC_RPCS in src/lib/chain.ts
+const PUBLIC_RPCS = [PUBLIC_RPC, "https://rpc-elysium-mainnet.t.conduit.xyz"];
 const configured = (process.env.NEXT_PUBLIC_RPC_URL || PUBLIC_RPC)
   .split(",")
   .map((u) => u.trim())
@@ -15,8 +16,8 @@ const configured = (process.env.NEXT_PUBLIC_RPC_URL || PUBLIC_RPC)
     }
   })
   .filter(Boolean);
-// chain.ts falls back to the public RPC when every configured endpoint is https, so the policy must allow it too.
-const rpcOrigins = configured.every((o) => o.startsWith("https:")) ? [...configured, new URL(PUBLIC_RPC).origin] : configured;
+// chain.ts falls back to the public RPCs when every configured endpoint is https, so the policy must allow them too.
+const rpcOrigins = configured.every((o) => o.startsWith("https:")) ? [...configured, ...PUBLIC_RPCS.map((u) => new URL(u).origin)] : configured;
 const csp = [
   "default-src 'self'",
   // Next.js inlines its bootstrap scripts; no third-party script origin is allowed.

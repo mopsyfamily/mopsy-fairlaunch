@@ -5,13 +5,17 @@ import { injected } from "wagmi/connectors";
 // Kinetiq Elysium mainnet. Chain id verified with eth_chainId; Uniswap v4 is deployed only on mainnet.
 // Not viem's `elysiumTestnet`, which is an unrelated chain (id 1338).
 export const PUBLIC_RPC = "https://rpc.elysium.kinetiq.xyz";
+// Keyless fallbacks, in order (benchmarks: docs/RPC.md). Conduit runs the chain; its public endpoint answers without
+// a key but is not documented as public, so it is last: if it starts refusing, failover just moves past it.
+// Keep in sync with next.config.ts (CSP connect-src).
+export const PUBLIC_RPCS = [PUBLIC_RPC, "https://rpc-elysium-mainnet.t.conduit.xyz"];
 const configured = (process.env.NEXT_PUBLIC_RPC_URL || PUBLIC_RPC)
   .split(",")
   .map((u) => u.trim())
   .filter(Boolean);
-// Failover order: the configured endpoints, then the public RPC as a last resort. Only for https (mainnet)
+// Failover order: the configured endpoints, then the keyless public RPCs as a last resort. Only for https (mainnet)
 // configurations: a local fork must never silently fall back to mainnet state.
-export const RPCS = configured.every((u) => u.startsWith("https://")) ? [...new Set([...configured, PUBLIC_RPC])] : configured;
+export const RPCS = configured.every((u) => u.startsWith("https://")) ? [...new Set([...configured, ...PUBLIC_RPCS])] : configured;
 const rpcs = RPCS;
 
 export const chain = defineChain({
