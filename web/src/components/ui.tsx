@@ -83,10 +83,10 @@ export function Notice({ title, children, tone = "plain" }: { title: string; chi
 
 export function NotDeployed() {
   return (
-    <Notice title="MOPSY is not deployed yet.">
-      The contracts are built and tested on an Elysium mainnet fork, but no factory exists on chain. Once it is deployed,
-      set <code className="num text-text">NEXT_PUBLIC_FACTORY</code> and this page shows live launches. Nothing here is
-      simulated.
+    <Notice title="MOPSY is not live on Elysium yet.">
+      The contracts are built and tested against a fork of Elysium mainnet, but they have not been deployed, so there is
+      nothing to launch, trade or claim. This page will show real launches from the chain once they exist. Nothing here
+      is simulated.
     </Notice>
   );
 }

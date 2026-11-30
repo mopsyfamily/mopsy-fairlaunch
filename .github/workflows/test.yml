@@ -58,6 +58,9 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npx tsc --noEmit
       - run: npm run lint
-      - run: npm run build
-      # Critical advisories fail the build; the known high one (zod, Privy path only) is tracked in docs/DEPLOYMENT.md.
-      - run: npm audit --omit=dev --audit-level=critical
+      # The same build Vercel runs (vercel.json), in its pre-launch form: env check, then next build.
+      - run: npm run build:production
+        env:
+          MOPSY_PRELAUNCH: "1"
+      # Any runtime advisory of moderate or higher fails the build (none since Privy was removed).
+      - run: npm audit --omit=dev --audit-level=moderate

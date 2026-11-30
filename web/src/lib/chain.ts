@@ -26,7 +26,7 @@ export const chain = defineChain({
 // Each endpoint: 10 s timeout, one retry with backoff, and only for failures viem deems safe to repeat (network
 // errors, timeouts, 429/5xx on reads). Then the next endpoint. Transactions never go through here: the wallet
 // sends them, so nothing here can submit one twice.
-export const transports = {
+const transports = {
   [chain.id]: fallback(
     rpcs.map((u) => http(u, { timeout: 10_000, retryCount: 1, retryDelay: 400 })),
     { retryCount: 1 },
@@ -34,12 +34,12 @@ export const transports = {
 } as Record<typeof chain.id, ReturnType<typeof fallback>>;
 
 // Elysium makes ~9 blocks a second: poll for receipts and block updates every second, not wagmi's default 4 s.
-export const POLLING_MS = 1_000;
+const POLLING_MS = 1_000;
 // viem packs only 1 KB of calldata per multicall by default, so a list of a thousand launches becomes 100+ RPC
 // requests. 16 KB keeps each eth_call to a few million gas while cutting requests ~16x.
-export const BATCH = { multicall: { batchSize: 16_384 } } as const;
+const BATCH = { multicall: { batchSize: 16_384 } } as const;
 
-/** Browser-wallet fallback when Privy is not configured. */
+/** Browser wallets only: window.ethereum plus every wallet that announces itself (EIP-6963). No accounts, no third-party SDK. */
 export const wagmiConfig = createConfig({ chains: [chain], connectors: [injected()], transports, ssr: true, pollingInterval: POLLING_MS, batch: BATCH });
 
 declare module "wagmi" {

@@ -119,13 +119,13 @@ All four quote assets are upgradeable, and both upgrade paths are controlled by 
 2. **Frontend production build:**
    ```powershell
    cd web
-   copy .env.example .env.production.local   # fill in: factory, dedicated RPC, Privy ids
+   copy .env.example .env.production.local   # fill in: factory, dedicated RPC
    npm run build:production                    # check:env validates the env, then builds
    ```
    `check:env` checks the following:
    - **Factory:** the address is a MOPSY factory on every configured RPC.
    - **RPCs:** each one is https and serves chain 99901.
-   - **Privy and WalletConnect:** the IDs are well formed.
+   - **Pre-launch mode:** `MOPSY_PRELAUNCH=1` is allowed only while no factory is set; with a factory it is an error.
    - **Secrets:** no secret-looking `NEXT_PUBLIC_` variable.
 3. **Small real launch (SENDS; requires GO; spends a little real value).** Using a team wallet with a small amount:
    1. Launch a clearly labelled test token.
@@ -135,10 +135,7 @@ All four quote assets are upgradeable, and both upgrade paths are controlled by 
    5. Check each result on the explorer.
 
    The launch is permanent: its LP can never be removed. Label it honestly, or skip this step and rely on D1.
-4. **Privy, if used:**
-   - In the Privy dashboard: allowed origins exactly `https://mopsy.family` (and `www` if it's served); login method "wallet" only; embedded wallets off; a production app client.
-   - In WalletConnect Cloud: allowlist the same domains.
-   - Then connect MetaMask, Rabby and one WalletConnect mobile wallet on the production URL, with the browser console open. Any `Content-Security-Policy` error means an origin must be added in `web/next.config.ts`.
+4. **Real wallets on the production URL:** run [WALLET-QA.md](WALLET-QA.md) part 2 with MetaMask and Rabby (desktop) and one phone wallet's built-in browser, with the browser console open. Any `Content-Security-Policy` error is a NO-GO until fixed in `web/next.config.ts`.
 
 ## E. GO / NO-GO
 
@@ -154,7 +151,7 @@ Record a decision with names and the date for **B4** and again for **D3**. Each 
 | 6 | Owner is the intended multisig; signers and threshold confirmed; owner ≠ deployer ≠ treasury | multisig UI and plan |
 | 7 | Deployer key in hardware wallet or encrypted keystore; deployer funded; no other pending transactions | `cast nonce`, `cast balance` |
 | 8 | Quote-asset implementations still as reviewed (B1 passes), and the team accepts the upgrade-authority risk | B1 output, REWARDS.md |
-| 9 | Frontend env passes `check:env`; dedicated RPC origin-restricted; Privy configured, or knowingly off | `npm run check:env` output |
+| 9 | Frontend env passes `check:env` with the real factory and no `MOPSY_PRELAUNCH`; dedicated RPC origin-restricted; real-wallet QA (WALLET-QA.md) passed | `npm run check:env` output, QA record |
 | 10 | Holder-reward behavior and risks reviewed and shown in the UI | REWARDS.md, token page |
 
 NO-GO if any line fails, if anything changed since the dry run, or if anyone on the review is unsure.
@@ -172,33 +169,64 @@ The contracts are immutable by design. Know these limits before going live.
 
 ## Private repository
 
-The repository has no remote yet. To publish it privately, **only after approval to push**:
+The code is at `github.com/mopsyfamily/mopsy-fairlaunch` (private). Commits use only the `mopsyfamily` identity.
+Still to switch on in the repository settings (owner's decision):
+- **Branch protection on `main`:** require the CI checks and one review, and block force-pushes.
+- **Secret scanning and push protection:** if the plan includes them for private repositories.
+- **Dependabot alerts.**
 
-```powershell
-gh auth status
-gh repo create <org-or-user>/mopsy-fairlaunch --private --source . --remote origin --description "MOPSY fair-launch platform (Elysium, Uniswap v4)"
-git push -u origin main     # needs explicit approval
-```
-
-Before the first push:
-1. Re-run the history scan below. It must print nothing.
-2. Confirm `git status --ignored` shows no `.env*` files other than `.env.example`.
-3. Confirm the remote is private:
-   ```powershell
-   gh repo view --json visibility
-   ```
+The history scan below must print nothing before any push:
 
 ```powershell
 git log --all --name-only --format= | Sort-Object -Unique | Select-String -Pattern '\.env($|\.)|\.key$|\.pem$|keystore|mnemonic' | Where-Object { $_ -notmatch '\.env\.example$' }
 ```
 
-After the first push, set up protection:
-- **Branch protection on `main`:** require the CI checks and one review, and block force-pushes.
-- **Secret scanning and push protection:** enable them if your plan includes them for private repositories.
-- **Dependabot alerts:** enable them.
+## G. Website on Vercel (mopsy.family)
+
+`web/vercel.json` holds the build settings: `npm ci --ignore-scripts`, then `npm run build:production` (the env check, then `next build`), Node 24 (`engines`), and a permanent redirect from `www.mopsy.family` to `mopsy.family`. Security headers come from `web/next.config.ts`, so they are the same locally, in CI and on Vercel.
+
+**Wallets.** Browser wallets only: MetaMask, Rabby and any wallet that announces itself (EIP-6963); on phones, the wallet app's built-in browser. No accounts, no sign-up, no third-party wallet SDK. Privy was removed in Phase 6. It added a third-party auth iframe, 15 high-severity dependency advisories and wider CSP exceptions, for a wallet picker the app already has. The one thing given up is WalletConnect QR pairing (a phone wallet signing for a desktop browser). It can be added later with wagmi's `walletConnect` connector and a WalletConnect project ID, if users ask for it.
+
+**Project setup (owner, in the Vercel dashboard; none of this has been done):**
+1. Import `mopsyfamily/mopsy-fairlaunch` with **Root Directory `web`**. Framework and commands come from `vercel.json`.
+2. Decide when deploys may happen before connecting Git: with the Git integration on, every push to `main` deploys to production.
+3. Domains: add `mopsy.family` and `www.mopsy.family` and set DNS as Vercel instructs. HSTS (`includeSubDomains`, 2 years) is sent, so every subdomain must serve HTTPS.
+4. Turn on **Deployment Protection** for Preview deployments (otherwise they are public URLs).
+5. Environment variables (Production, and Preview if used). All are public build values; the frontend has no secrets:
+
+| Variable | Before contracts exist | After deployment (D2) |
+|---|---|---|
+| `MOPSY_PRELAUNCH` | `1` | **delete it** |
+| `NEXT_PUBLIC_FACTORY` | unset | factory from `deployments/99901.json` |
+| `NEXT_PUBLIC_RPC_URL` | dedicated endpoint, or unset for the public RPC | dedicated endpoint (origin-restricted key) |
+
+`NEXT_PUBLIC_` values are baked in at build time: after changing one, redeploy.
+
+**Pre-launch state.** With `MOPSY_PRELAUNCH=1` and no factory, every page renders and says "MOPSY is not live on Elysium yet": nothing to launch, trade or claim, nothing simulated. `check:env` refuses a build with no factory unless `MOPSY_PRELAUNCH=1`, and refuses `MOPSY_PRELAUNCH=1` together with a factory, so going live is one deliberate change. CI builds this exact pre-launch configuration on every push.
+
+**After each production deploy:**
+```powershell
+curl.exe -sI https://mopsy.family/ | Select-String "content-security-policy|strict-transport|x-frame|cross-origin-opener"
+```
+Then open the site with the console open: no `Content-Security-Policy` errors, the 3D scene renders, and "Connect wallet" works.
+
+## H. Mainnet requirements (owner inputs and decisions)
+
+The code can't produce any of these; each is an input or a decision from the team.
+
+| Requirement | What is needed | Where it is used | Status |
+|---|---|---|---|
+| RPC provider | A dedicated Elysium (chain 99901) HTTPS endpoint sized for the site's traffic, API key restricted to `https://mopsy.family`. A second provider is optional; the public RPC is always the last fallback | `NEXT_PUBLIC_RPC_URL`; the CSP follows it automatically | missing |
+| Owner multisig | A deployed multisig on Elysium, signers and threshold confirmed. It can only enable or disable quote assets and set the fee recipient | `MOPSY_OWNER`; B1 refuses an EOA owner | missing |
+| Treasury | Address receiving protocol fees, different from owner and deployer | `MOPSY_TREASURY` | missing |
+| Deployer | A fresh key in a hardware wallet or encrypted keystore, funded with HYPE for about 8.0M gas, no pending transactions, no role afterwards | B2–B4 (`--account` / `--ledger`) | missing |
+| External audit | Independent review of `src/` at the commit to be deployed; findings fixed or accepted in writing | GO line 1 | not started |
+| Transaction approvals | Written GO with names and date at B4 (deploy) and again at D3 (first real launch); a second person reviews the dry-run plan; the three `EXPECTED_*` addresses are copied from the reviewed plan | E. GO / NO-GO; `MOPSY_DEPLOY_APPROVED=99901` | pending |
+| Real-wallet QA | WALLET-QA.md part 1 before GO, part 2 on the production URL | GO line 9 | pending (needs a person with the wallets) |
+| Explorer verification | Source verification on the Elysium explorer | C | after deployment |
 
 ## Known open items
 
-- **zod advisory (high):** GHSA-mrhx-c7xc-m3w5, a memory-exhaustion DoS in zod < 4.6.6. It comes in through Privy → WalletConnect/Reown and Coinbase SDKs, which require zod 3, so it can't be overridden safely. It only ships when a Privy app ID is set. CI fails on critical advisories only.
-- **Content-Security-Policy:** `web/next.config.ts` sends a CSP built from the configured RPCs. It allows Privy's and WalletConnect's documented origins only when a Privy app ID is set. Without Privy it is tested end to end (no violations in the browser suite). With Privy it is untested until real IDs exist, so watch the browser console for `Content-Security-Policy` errors during D4.
+- **Dependencies:** `npm audit --omit=dev` reports 0 advisories since Privy was removed; CI fails on any moderate or higher.
+- **Content-Security-Policy:** built from the configured RPCs plus the public fallback RPC (`web/next.config.ts`). No third-party script, frame or connect origin. Tested in the browser suite with no violations.
 - **xStocks:** not deployed on Elysium. Add them as quote assets only after reviewing them like the existing ones.

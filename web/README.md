@@ -1,7 +1,7 @@
 # MOPSY web
 
 Frontend for MOPSY on Elysium (chain 99901), intended domain **mopsy.family**.
-Next.js 16 (App Router, Cache Components), TypeScript, Tailwind CSS 4, wagmi 3, viem 2, Privy.
+Next.js 16 (App Router, Cache Components), TypeScript, Tailwind CSS 4, wagmi 3, viem 2. Wallets: browser wallets only (MetaMask, Rabby, any EIP-6963 wallet; on phones, the wallet app's built-in browser). No accounts.
 
 ## Pages
 
@@ -28,14 +28,14 @@ npm run dev
 The variables are documented in [.env.example](.env.example). For production, `npm run build:production` first runs `npm run check:env`, which checks:
 - **Factory:** it is a MOPSY factory on every configured RPC.
 - **RPCs:** each is https and serves chain 99901.
-- **Privy and WalletConnect:** the IDs are well formed.
+- **Pre-launch:** with no factory the build is refused unless `MOPSY_PRELAUNCH=1`; pages then say MOPSY is not live yet.
 - **Secrets:** no secret-looking `NEXT_PUBLIC_` variable is set.
 
 **RPC failover:** reads try each configured endpoint in turn, then the public Elysium RPC (https configurations only). Each endpoint has a 10 s timeout and gets one retry, only for failures that are safe to repeat. Transactions always go through the user's wallet, so nothing can be sent twice. Reads that fail are retried every 10 s and when the browser comes back online. Pages report a read failure instead of showing an empty state.
 
-**Security headers:** Content-Security-Policy, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin-allow-popups` (for wallet popups), HSTS, `nosniff`, a referrer policy and a permissions policy. They are set in `next.config.ts`.
+**Security headers:** Content-Security-Policy, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, HSTS, `nosniff`, a referrer policy and a permissions policy. They are set in `next.config.ts`.
 
-Privy is optional (external wallets only). Without a valid app ID the app uses the browser wallet directly, and the Privy SDKs are left out of the bundle.
+**Vercel:** `vercel.json` (Root Directory `web`) runs `npm run build:production`. Project setup and environment variables: [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md) section G.
 
 ABIs come from the Foundry build, so the UI can't drift from the contracts:
 

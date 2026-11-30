@@ -3,7 +3,7 @@ import { HOLDER, TRADER } from "./chain";
 import { injectWallet, rejectNextConnect, walletSetAccount, walletSetChain } from "./wallet";
 
 /**
- * Wallet connection lifecycle with the injected-wallet path (no Privy app id in test builds):
+ * Wallet connection lifecycle with browser wallets (the only path):
  * no wallet, refused connection, choosing between EIP-6963 wallets, session restore, disconnect that sticks,
  * account and network switches made in the wallet, RPC outage recovery, and the security headers.
  */
@@ -112,7 +112,8 @@ test("security headers are sent and nothing above broke the content security pol
   expect(csp).toContain("object-src 'none'");
   expect(csp).toMatch(/connect-src [^;]*127\.0\.0\.1:8545/);
   expect(h["x-frame-options"]).toBe("DENY");
-  expect(h["cross-origin-opener-policy"]).toBe("same-origin-allow-popups");
+  expect(csp).toContain("frame-src 'none'");
+  expect(h["cross-origin-opener-policy"]).toBe("same-origin");
   expect(h["strict-transport-security"]).toContain("max-age=");
   expect(cspErrors, cspErrors.join("\n")).toEqual([]);
 });

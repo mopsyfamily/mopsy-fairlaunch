@@ -27,7 +27,13 @@ for (const k of Object.keys(env)) {
 }
 
 const factory = env.NEXT_PUBLIC_FACTORY ?? "";
-if (!/^0x[0-9a-fA-F]{40}$/.test(factory)) errors.push("NEXT_PUBLIC_FACTORY must be the deployed factory address (deployments/99901.json).");
+// Before the contracts exist the site may ship with no factory, but only when that is said out loud: every page then
+// says MOPSY is not live yet. MOPSY_PRELAUNCH is a build setting, not NEXT_PUBLIC_: it never reaches the browser.
+const prelaunch = (process.env.MOPSY_PRELAUNCH ?? env.MOPSY_PRELAUNCH) === "1";
+if (prelaunch && factory) errors.push("MOPSY_PRELAUNCH=1 and NEXT_PUBLIC_FACTORY are both set. After deployment, remove MOPSY_PRELAUNCH.");
+else if (prelaunch) notes.push("pre-launch build: no factory, every page says MOPSY is not live yet.");
+else if (!/^0x[0-9a-fA-F]{40}$/.test(factory))
+  errors.push("NEXT_PUBLIC_FACTORY must be the deployed factory address (deployments/99901.json). Before deployment, set MOPSY_PRELAUNCH=1 instead.");
 
 const rpcs = (env.NEXT_PUBLIC_RPC_URL || "https://rpc.elysium.kinetiq.xyz").split(",").map((s) => s.trim()).filter(Boolean);
 for (const u of rpcs) {
@@ -45,17 +51,9 @@ for (const u of rpcs) {
 }
 if (!env.NEXT_PUBLIC_RPC_URL) notes.push("NEXT_PUBLIC_RPC_URL is unset: the public, rate-limited Elysium RPC will serve every visitor.");
 
-const privy = env.NEXT_PUBLIC_PRIVY_APP_ID ?? "";
-if (privy) {
-  if (!/^c[a-z0-9]{24}$/.test(privy)) errors.push("NEXT_PUBLIC_PRIVY_APP_ID is set but malformed (expected c + 24 lowercase letters/digits): the app would silently fall back to the browser wallet.");
-  const client = env.NEXT_PUBLIC_PRIVY_CLIENT_ID ?? "";
-  if (client && !/^client-[A-Za-z0-9]+$/.test(client)) errors.push("NEXT_PUBLIC_PRIVY_CLIENT_ID is malformed (expected client-…).");
-  if (!client) notes.push("NEXT_PUBLIC_PRIVY_CLIENT_ID is unset: create a production app client in the Privy dashboard.");
-  const wc = env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID ?? "";
-  if (wc && !/^[0-9a-f]{32}$/.test(wc)) errors.push("NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID is malformed (expected 32 hex characters).");
-  if (!wc) notes.push("NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID is unset: mobile wallets via QR code will not be offered.");
-} else {
-  notes.push("Privy is off: wallets connect through the browser extension only.");
+// Wallet connection is browser wallets only; leftover Privy/WalletConnect ids would do nothing.
+for (const k of ["NEXT_PUBLIC_PRIVY_APP_ID", "NEXT_PUBLIC_PRIVY_CLIENT_ID", "NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID"]) {
+  if (env[k]) notes.push(`${k} is set but unused (Privy was removed): delete it.`);
 }
 
 async function rpc(url, method, params = []) {
@@ -100,4 +98,4 @@ if (errors.length) {
   for (const e of errors) console.error(`error: ${e}`);
   process.exit(1);
 }
-console.log(`ok: factory ${factory}, ${rpcs.length} RPC endpoint(s)${privy ? ", Privy on" : ", Privy off"}${offline ? " (offline)" : ""}`);
+console.log(`ok: ${prelaunch ? "pre-launch (no factory)" : `factory ${factory}`}, ${rpcs.length} RPC endpoint(s)${offline ? " (offline)" : ""}`);

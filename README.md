@@ -6,7 +6,7 @@ It is separate from Camel Vault: Camel's `CamelV4Locker` was read only as a refe
 
 ## Frontend (`web/`)
 
-The MOPSY site for mopsy.family is built with Next.js 16, TypeScript, Tailwind CSS 4, wagmi 3, viem 2 and Privy. It has six pages: landing, Explore, Create, Token detail, My launches and Portfolio. They read the real contracts through ABIs generated from this Foundry build. See [web/README.md](web/README.md).
+The MOPSY site for mopsy.family is built with Next.js 16, TypeScript, Tailwind CSS 4, wagmi 3 and viem 2, with browser wallets only (no accounts). It has six pages: landing, Explore, Create, Token detail, My launches and Portfolio. They read the real contracts through ABIs generated from this Foundry build. See [web/README.md](web/README.md).
 
 ## Contracts (`src/`)
 

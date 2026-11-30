@@ -1,18 +1,12 @@
 "use client";
 
-import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAccount, useBalance, useConnect, useDisconnect, useSwitchChain } from "wagmi";
 import { PUBLIC_RPC, chain, explorer } from "@/lib/chain";
-import { PRIVY_ENABLED } from "@/lib/privy";
-
 import { fmt, short } from "@/lib/mopsy";
 
-// Inlined at build time: builds without a Privy app id never include the Privy SDK.
-const PrivyConnect = process.env.NEXT_PUBLIC_PRIVY_APP_ID ? dynamic(() => import("./PrivyConnect")) : null;
-
 /** Connected wallet: a glass chip that opens a glass menu (balance, copy, explorer, disconnect). */
-function Connected() {
+function Connected({ side }: { side: string }) {
   // The wallet's own chain (useChainId() would report the app's configured chain, hiding a wrong network).
   const { address, chainId } = useAccount();
   const { switchChainAsync, isPending } = useSwitchChain();
@@ -63,7 +57,7 @@ function Connected() {
         >
           {isPending ? "Switching…" : "Switch to Elysium"}
         </button>
-        {note && <WalletNote text={note} onClose={clear} />}
+        {note && <WalletNote text={note} onClose={clear} side={side} />}
       </span>
     );
 
@@ -81,7 +75,7 @@ function Connected() {
         <span className="sr-only">Connected to Elysium. Open wallet menu</span>
       </button>
       {open && address && (
-        <div role="menu" className="glass glass-strong absolute right-0 top-12 w-72 rounded-[20px] p-2">
+        <div role="menu" className={`glass glass-strong absolute ${side} top-12 z-50 w-72 max-w-[calc(100vw-2rem)] rounded-[20px] p-2`}>
           <div className="px-3 pb-3 pt-2">
             <p className="label">Connected · Elysium</p>
             <p className="num mt-1 break-all text-[12.5px] text-text-2">{address}</p>
@@ -130,27 +124,31 @@ function walletError(e: unknown): string {
   const err = e as { name?: string; code?: number; shortMessage?: string; message?: string } | undefined;
   const msg = `${err?.name ?? ""} ${err?.shortMessage ?? err?.message ?? ""}`;
   if (err?.code === 4001 || /UserRejected|rejected|denied/i.test(msg)) return "Cancelled in your wallet.";
-  if (/ProviderNotFound|Provider not found/i.test(msg)) return "No browser wallet found. Install MetaMask or Rabby, then reload.";
+  if (/ProviderNotFound|Provider not found/i.test(msg))
+    // Phones have no wallet extensions: wallet apps (MetaMask, Rabby) open dapps in their own built-in browser.
+    return typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches
+      ? "No wallet in this browser. Open this page in your wallet app's built-in browser (MetaMask, Rabby)."
+      : "No browser wallet found. Install MetaMask or Rabby, then reload.";
   if (err?.code === -32002 || /already pending/i.test(msg)) return "Your wallet already has a request open. Check the wallet window.";
   if (/Unrecognized chain|4902|not been added|wallet_addEthereumChain/i.test(msg)) return "Your wallet could not add Elysium. Add chain 99901 in the wallet and try again.";
   return (err?.shortMessage ?? err?.message ?? "The wallet did not answer.").split("\n")[0];
 }
 
 /** A short message under the button, visible on every screen size, read out by screen readers. */
-function WalletNote({ text, onClose }: { text: string; onClose: () => void }) {
+function WalletNote({ text, onClose, side }: { text: string; onClose: () => void; side: string }) {
   useEffect(() => {
     const t = setTimeout(onClose, 8000);
     return () => clearTimeout(t);
   }, [text, onClose]);
   return (
-    <p role="alert" className="glass glass-strong absolute right-0 top-12 z-50 w-64 rounded-2xl px-4 py-3 text-[12.5px] text-text-2">
+    <p role="alert" className={`glass glass-strong absolute ${side} top-12 z-50 w-64 max-w-[calc(100vw-2rem)] rounded-2xl px-4 py-3 text-[12.5px] text-text-2`}>
       {text}
     </p>
   );
 }
 
 /** Browser wallets. With several installed (EIP-6963), the user picks one; with one, it connects straight away. */
-function InjectedConnect() {
+function InjectedConnect({ side }: { side: string }) {
   const { connectAsync, connectors, isPending } = useConnect();
   const [note, setNote] = useState("");
   const [choosing, setChoosing] = useState(false);
@@ -195,7 +193,7 @@ function InjectedConnect() {
         {isPending ? "Connecting…" : "Connect wallet"}
       </button>
       {choosing && (
-        <div role="menu" aria-label="Choose a wallet" className="glass glass-strong absolute right-0 top-12 z-50 w-60 rounded-[20px] p-2">
+        <div role="menu" aria-label="Choose a wallet" className={`glass glass-strong absolute ${side} top-12 z-50 w-60 max-w-[calc(100vw-2rem)] rounded-[20px] p-2`}>
           {options.map((c) => (
             <button
               key={c.uid}
@@ -210,15 +208,16 @@ function InjectedConnect() {
           ))}
         </div>
       )}
-      {note && <WalletNote text={note} onClose={clear} />}
+      {note && <WalletNote text={note} onClose={clear} side={side} />}
     </span>
   );
 }
 
-export function ConnectButton() {
+/** align: which edge of the button its menus and messages line up with ("end" for the right-hand header slot). */
+export function ConnectButton({ align = "start" }: { align?: "start" | "end" }) {
   const { isConnected } = useAccount();
-  if (isConnected) return <Connected />;
-  return PRIVY_ENABLED && PrivyConnect ? <PrivyConnect /> : <InjectedConnect />;
+  const side = align === "end" ? "right-0" : "left-0";
+  return isConnected ? <Connected side={side} /> : <InjectedConnect side={side} />;
 }
 
 /** True when a write can be sent: connected and on Elysium. */

@@ -84,7 +84,7 @@ function Bar({ path }: { path: string }) {
         <div className="flex items-center gap-3">
           <Block />
           <div className="hidden md:block">
-            <ConnectButton />
+            <ConnectButton align="end" />
           </div>
           <button
             ref={trigger}
