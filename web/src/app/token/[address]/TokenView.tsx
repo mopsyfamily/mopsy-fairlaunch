@@ -15,6 +15,7 @@ import { positionManagerAbi } from "@/lib/external";
 import { usePriceHistory } from "@/lib/history";
 import { useLaunchIdOf, useLaunchRows, useChainNow, useProtocol, type LaunchRow } from "@/lib/hooks";
 import { date, fmt, fmtNum, pct } from "@/lib/mopsy";
+import { RewardRules } from "@/components/RewardRules";
 import Trade from "./Trade";
 
 type Schedule = { token: Address; beneficiary: Address; total: bigint; released: bigint; start: bigint; cliff: bigint; end: bigint };
@@ -183,6 +184,7 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
               <Figure label={`Waiting · ${row.quoteSymbol}`} value={fmt(pending, qd, 6)} note={`${fmt(pendingHolders, qd, 6)} already owed to holders`} />
               <Figure label={`Credited to holders · ${row.quoteSymbol}`} value={fmt(rewardsTotal, qd, 6)} note={`${fmt(eligible, 18, 0)} tokens earning`} />
             </dl>
+            {l.rewardBps > 0 && <RewardRules quote={row.quoteSymbol} />}
             <div className="mt-6 flex flex-wrap gap-4">
               <TxButton
                 label="Send trading fees"

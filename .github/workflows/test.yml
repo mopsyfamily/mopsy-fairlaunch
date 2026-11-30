@@ -7,9 +7,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Third-party actions are pinned to commits; the comment gives the tag each commit was resolved from.
 jobs:
-  check:
-    name: Foundry project
+  contracts:
+    name: Contracts (Foundry, Elysium fork)
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -20,7 +21,7 @@ jobs:
           submodules: recursive
 
       - name: Install Foundry
-        uses: foundry-rs/foundry-toolchain@v1
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
 
       - name: Show Forge version
         run: forge --version
@@ -33,3 +34,30 @@ jobs:
 
       - name: Run Forge tests
         run: forge test -vvv
+
+  web:
+    name: Web (lint, types, build, audit)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      # No install scripts: dependencies never run code at install time in CI.
+      - run: npm ci --ignore-scripts
+      - run: npx tsc --noEmit
+      - run: npm run lint
+      - run: npm run build
+      # Critical advisories fail the build; the known high one (zod, Privy path only) is tracked in docs/DEPLOYMENT.md.
+      - run: npm audit --omit=dev --audit-level=critical

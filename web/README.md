@@ -25,9 +25,13 @@ copy .env.example .env.local   # set NEXT_PUBLIC_FACTORY once MOPSY is deployed
 npm run dev
 ```
 
-- `NEXT_PUBLIC_FACTORY`: the MOPSY factory on Elysium mainnet. The hook, locker and vault addresses are read from it.
-- `NEXT_PUBLIC_PRIVY_APP_ID` (optional): enables Privy wallet connection. External wallets only; there are no embedded wallets. Without it the app uses the browser wallet directly.
-- `NEXT_PUBLIC_RPC_URL` (optional): comma-separated RPC endpoints. Defaults to the public Elysium RPC.
+The variables are documented in [.env.example](.env.example). For production, `npm run build:production` first runs `npm run check:env`, which checks:
+- **Factory:** it is a MOPSY factory on every configured RPC.
+- **RPCs:** each is https and serves chain 99901.
+- **Privy and WalletConnect:** the IDs are well formed.
+- **Secrets:** no secret-looking `NEXT_PUBLIC_` variable is set.
+
+Privy is optional (external wallets only). Without a valid app ID the app uses the browser wallet directly, and the Privy SDKs are left out of the bundle.
 
 ABIs come from the Foundry build, so the UI can't drift from the contracts:
 
@@ -39,18 +43,22 @@ forge build; node web/scripts/gen-abis.mjs
 
 ```powershell
 npx tsc --noEmit; npm run lint; npm run build
+npm run e2e   # browser tests on a local Elysium fork: see e2e/README.md
 ```
 
 ## Design
 
-The site reads like a public ledger:
-- **Colors:** warm paper and ink with hairline rules. Vermilion is the only accent and marks only the primary action and focus.
-- **Type:** Newsreader for display, Schibsted Grotesk for the interface, DM Mono for figures and addresses.
-- **Motion:** a one-time rule draw and headline settle, disabled under `prefers-reduced-motion`.
+- **Look:** cinematic and dark.
+  - A WebGL light field behind every page.
+  - A liquid-metal 3D "Core" on the landing page that moves with the scroll story (GSAP ScrollTrigger, three.js / React Three Fiber).
+  - Glass panels for the working surfaces.
+- **Type:** Cormorant Garamond for display, Manrope for the interface, IBM Plex Mono for figures and addresses.
+- **Motion:** respects `prefers-reduced-motion`. Animations stop, and neither WebGL layer redraws while idle.
+- **Loading:** shaders compile off the main thread, and the 3D layers start after first paint.
 
 ## Known limits
 
-- **Lists read everything.** Explore, My launches, Portfolio and the allocation lists read all launches and vault schedules in one multicall each. That's fine for hundreds; add event indexing past that (marked `shortcut:` in code).
+- **Discovery** reads launches from chain with no indexer. Immutable launch data is cached, and Explore pages 24 at a time. This was measured at 150 launches. Portfolio still reads one balance per launch, so add event indexing past a few thousand launches.
 - **Quote assets:** only the known candidates are checked against `isQuoteAsset` (WHYPE, kHYPE, vkHYPE, kmHYPE). xStocks need adding to `QUOTE_CANDIDATES` once they exist on Elysium.
-- **Trading:** exact-input swaps with a fixed 1% slippage limit. Payment is in WHYPE, with a one-click HYPE wrap; there's no native-HYPE route.
-- **Not yet tried with a real wallet:** no factory exists on chain, so trading, launching and claiming haven't run end to end in the browser. The contract side of every call is covered by the fork tests.
+- **Trading:** exact-input swaps through Universal Router 2.2.0. Payment is in WHYPE, with a one-click HYPE wrap; there's no native-HYPE route.
+- **Real wallets:** none tested yet, and no factory exists on mainnet. Every flow is covered by browser tests on a mainnet fork.

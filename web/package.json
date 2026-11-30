@@ -7,7 +7,9 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "check:env": "node scripts/check-env.mjs",
+    "build:production": "node scripts/check-env.mjs && next build"
   },
   "dependencies": {
     "@gsap/react": "^2.1.2",

@@ -20,7 +20,7 @@ Contract names (`FairLaunchFactory`, `FairLaunchHook`, ...) are technical identi
 | `PermanentLPLocker` | Holds every launch LP NFT forever. Only callable action: collect LP fees to a fixed recipient | none |
 | `VestingVault` | Write-once cliff/linear schedules for creator/treasury allocations | none |
 
-No proxies, no upgrade paths, no pause.
+MOPSY's own contracts have no proxies, no upgrade paths and no pause. The quote assets are upgradeable by their issuer: see [docs/REWARDS.md](docs/REWARDS.md#upgradeable-quote-assets).
 
 ## Launch modes
 
@@ -35,10 +35,11 @@ The pool is created directly at the opening price, with no bonding curve. Pool s
 - **Only on executed amounts.**
   - When the quote is the side the trader specifies (exact-in buy, exact-out sell), the hook checks the raw executed delta in `afterSwap`. A partial fill reverts with `PartialFill`, so nobody pays a fee on an amount that didn't trade.
   - When the quote is the other side (exact-in sell, exact-out buy), the fee is computed from the executed delta, so partial fills pay pro rata.
-- **Holder rewards accrue on every swap.** `rewardBps` of each fee is credited to holders inside the swap, before the trader's own tokens move. Consequences:
+- **Holder rewards accrue on every swap.** `rewardBps` of each fee is credited to holders inside the swap, before the trader's own tokens move. The exact rules and risks are in [docs/REWARDS.md](docs/REWARDS.md). Consequences:
   - Buyers never earn from their own buy.
   - Sellers get back at most their pro-rata share of the holder part of their own sell fee.
-  - There is no stored pot. When less than 0.0001% of supply is eligible, the holder share goes to `feeRecipient` instead.
+  - There is no stored pot. When less than 0.0001% of supply is eligible, or the PoolManager has an open delta (flash-borrow protection, audit M-01), the holder share goes to `feeRecipient` instead.
+  - Every mode charges `bps` of the trader's gross quote amount (audit L-02).
 - **Payout.** The permissionless `hook.distribute(poolId)` only moves quote that is already allocated: the holder part to the token contract, the rest to `feeRecipient`. `token.claimRewards()` triggers it automatically when needed.
 - **Exclusions (fixed at deploy):** PoolManager, PositionManager, factory, vault, locker, hook and `0x…dEaD`. Pool reserves and locked or vesting tokens earn nothing. Vested tokens start earning when released.
 - **LP fee (1%).** It accrues to the locked position. `locker.collectFees(tokenId)` (anyone can call it) pays `feeRecipient` with a zero-liquidity decrease and never touches principal.
@@ -57,7 +58,7 @@ The pool is created directly at the opening price, with no bonding curve. Pool s
 ## Test
 
 ```powershell
-forge test   # 41 tests in 6 suites; 33 run on a pinned Elysium mainnet fork (block 13,494,537)
+forge test   # 54 tests in 9 suites; most run on a pinned Elysium mainnet fork (block 13,494,537)
 ```
 
 | Suite | What it proves |
@@ -67,6 +68,9 @@ forge test   # 41 tests in 6 suites; 33 run on a pinned Elysium mainnet fork (bl
 | `UniversalRouter` (3) | The real Elysium **UR 2.2.0** `0x1B34…3C1a` and **UR 2.1.2** `0xA13f…4b45` through real Permit2, all 4 modes. Output equals the real **V4Quoter** `0x379F…14f5` to the wei. `amountOutMinimum` sees the hook fee. Over-reserve exact-out reverts. The router keeps nothing |
 | `Security` (9) | Sandwich around `distribute` earns nothing; no reward pot; exclusions; random-trading conservation fuzz with 48 runs; EIP-712 permit/permitForAll; approve, subscribe and burn; maxed PoolManager protocol fee; stray NFTs; no DELEGATECALL/CALLCODE/SELFDESTRUCT opcodes |
 | `Unit` (8) | Offline reward math (conservation fuzz, holding time, self-transfers, eligibility threshold) and vesting fuzz |
+| `AuditFixes` (5) | Regression tests for audit findings M-01, L-01, L-02; each fails on the code before the fix |
+| `DeployChecks` (7) | Every pre- and post-deployment gate passes a correct plan and stops a bad one with its message |
+| `SwapGas` (1) | Swap gas through Universal Router 2.2.0 versus a plain v4 pool |
 
 Nothing is broadcast. The fork runs locally from public RPC state.
 
@@ -84,22 +88,25 @@ Nothing is broadcast. The fork runs locally from public RPC state.
 
 ## Deploy
 
+Not deployed anywhere. The mainnet procedure, with pre-deployment checks, verification, smoke tests, rollback limits and the GO/NO-GO checklist, is in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md):
+
 ```powershell
-$env:OWNER="0x..."; forge script script/Deploy.s.sol --rpc-url elysium --sender <deployer>   # simulation only
+$env:OWNER="0x<multisig>"; forge script script/Deploy.s.sol --rpc-url elysium --sender <deployer>   # dry run, sends nothing
 ```
 
-A dry run on 2026-11-30 estimated ~8.0M gas (~0.008 HYPE). Broadcasting refuses unless `MOPSY_DEPLOY_APPROVED=99901` is set. **Not deployed anywhere.**
+Broadcasting refuses unless `MOPSY_DEPLOY_APPROVED=99901` and the reviewed `EXPECTED_DEPLOYER`, `EXPECTED_HOOK` and `EXPECTED_FACTORY` match the plan. `script/Verify.s.sol` checks a live deployment's bytecode, wiring and ownership read-only.
 
 ## Limitations and blockers
 
 1. **xStocks: blocker.** No xStocks deployment on Elysium was found: xstocks.fi doesn't list Elysium among its chains. The factory supports them through `setQuoteAsset` once real addresses exist. Verify the issuer contract before adding one.
-2. **Quote-asset trust.** Kinetiq tokens and USDC on Elysium are upgradeable proxies (835-byte stubs). If an issuer upgrade added transfer fees or blocklists, `distribute`, swaps or claims for that quote could fail. LP principal stays locked either way, but it could become unusable. This is why quote assets are allowlisted.
+2. **Quote-asset trust.** All four quote assets are upgradeable: WHYPE is an EIP-1967 proxy and kHYPE, vkHYPE and kmHYPE are beacon proxies, all controlled by `0xce4C…42b9`. If an issuer upgrade added transfer fees or blocklists, `distribute`, swaps or claims for that quote could fail. LP principal stays locked either way, but it could become unusable. This is why quote assets are allowlisted.
 3. **Partial fills on quote-specified swaps revert** rather than refund. Refunding inside v4 would need the hook to pay the router mid-swap, which strands funds in routers. Universal Router single swaps use no price limit, so this only triggers when pool reserves run out. The router then reverts with `PartialFill`, and the frontend should show that.
 4. **No anti-snipe.** Trading opens in the launch transaction, so bots can buy in the next block.
 5. **Holder rewards, remaining risks:**
-   - Contracts that hold the token earn like any holder: third-party v2 pairs, lending markets, multisigs. A contract that cannot call `claimRewards` leaves its share unclaimed forever.
+   - Contracts that hold the token earn like any holder: third-party v2 pairs, lending markets, multisigs. A contract that cannot call `claimRewards` leaves its share unclaimed forever; it is not redistributed.
+   - Routes where the PoolManager already has open deltas (some multi-hop or aggregator routes) send the holder share to the fee recipient.
    - A sandwich around a whale trade earns a share of that trade's holder fee, but pays its own fees (about 5% plus 2% LP) and price impact. That is unprofitable unless the whale's trade is more than ~7 times the eligible float.
-   - Each fee-paying swap pays for one extra `notifyReward` call (gas cost not benchmarked).
+   - Holder rewards cost about 23,000 extra gas per swap (`SwapGas`).
    - `claimRewards` cannot pull pending funds when called inside another PoolManager unlock; it reverts there and works as a normal transaction.
    - Per-swap rounding dust (under 1 wei per swap) stays in the token contract.
 6. **Router coverage:** single-pool swaps through both live Universal Routers are tested on a fork. Multi-hop paths, native-HYPE wrapping commands and real wallets (no broadcast allowed) are not tested.

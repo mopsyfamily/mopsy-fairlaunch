@@ -42,3 +42,7 @@ Thumbs.db
 
 # Local agent settings
 .claude/
+
+# Deployment dry runs and local rehearsals (the mainnet record deployments/99901.json is committed)
+deployments/*.plan.json
+deployments/rehearsal-*.json

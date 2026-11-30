@@ -12,6 +12,7 @@ import { fairLaunchFactoryAbi } from "@/lib/abi";
 import { FACTORY, chain } from "@/lib/chain";
 import { useQuoteAssets } from "@/lib/hooks";
 import { MAX_ALLOCATIONS, MAX_FEE_BPS, fdvAtTick, fmtNum, pct, startTickFor } from "@/lib/mopsy";
+import { RewardRules } from "@/components/RewardRules";
 
 type Alloc = { beneficiary: string; percent: string; cliffDays: string; vestDays: string };
 const DAY = 86_400;
@@ -268,7 +269,8 @@ export default function CreateWizard() {
                         <input className="field num" inputMode="decimal" value={holderShare} onChange={(e) => setHolderShare(e.target.value)} />
                       </Field>
                     </div>
-                    <Field label="Fee recipient" error={show("recipient")} hint="Receives trading fees and the pool's 1% LP fee. Defaults to your wallet.">
+                    {bps(holderShare) > 0 && <RewardRules quote={q.symbol} />}
+                    <Field label="Fee recipient" error={show("recipient")} hint="Receives trading fees, the pool's 1% LP fee, and any holder share that can't be credited. Defaults to your wallet.">
                       <input className="field num" value={recipient} onChange={(e) => setRecipient(e.target.value.trim())} placeholder={address ?? "0x…"} />
                     </Field>
                   </>
