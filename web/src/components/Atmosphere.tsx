@@ -157,7 +157,6 @@ export default function Atmosphere() {
   return (
     <div aria-hidden className="atmosphere">
       <canvas ref={ref} className="atmosphere-canvas" />
-      <div className="column-grid" />
     </div>
   );
 }

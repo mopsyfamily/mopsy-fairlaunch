@@ -86,20 +86,6 @@ body {
 .atmosphere-canvas[data-ready="1"]:not([data-fallback]) {
   opacity: 1;
 }
-/* Five-column hairline grid from the reference: content aligns to it. */
-.column-grid {
-  position: absolute;
-  inset: 0;
-  margin: 0 auto;
-  max-width: 1360px;
-  padding: 0 clamp(20px, 4vw, 48px);
-  background-image: linear-gradient(to right, rgb(255 255 255 / 0.045) 1px, transparent 1px);
-  background-size: 20% 100%;
-  background-origin: content-box;
-  background-clip: content-box;
-  border-right: 1px solid rgb(255 255 255 / 0.045);
-  mask-image: linear-gradient(to bottom, transparent, black 12%, black 88%, transparent);
-}
 
 @layer components {
 /* ── glass ── */
@@ -237,12 +223,6 @@ body {
   text-shadow:
     0 0 28px rgb(5 5 6 / 0.9),
     0 1px 2px rgb(5 5 6 / 0.7);
-}
-.mask {
-  display: block;
-  overflow: hidden;
-  padding-bottom: 0.08em;
-  margin-bottom: -0.08em;
 }
 
 }

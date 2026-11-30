@@ -70,9 +70,10 @@ function Latest() {
 function QuoteAssets() {
   const { assets } = useQuoteAssets();
   return (
-    <ul className="grid gap-px overflow-hidden rounded-[22px] border border-line sm:grid-cols-2 lg:grid-cols-4">
+    // One glass surface: separate cells with gaps would leave 1px see-through seams over the bright light.
+    <ul className="glass grid overflow-hidden rounded-[22px] sm:grid-cols-2 lg:grid-cols-4">
       {assets.map((a) => (
-        <li key={a.address} className="glass flex items-baseline justify-between gap-4 !border-0 px-6 py-5" data-card>
+        <li key={a.address} className="flex items-baseline justify-between gap-4 px-6 py-5" data-card>
           <span className="display text-[30px]">{a.symbol ?? "…"}</span>
           <a className="num link text-[12px] text-text-3 hover:text-text" href={explorer("token", a.address)} target="_blank" rel="noreferrer">
             {a.address.slice(0, 6)}…{a.address.slice(-4)}
@@ -135,51 +136,48 @@ export default function Landing() {
             gsap.to(core, { ...to.core, ease: "none", immediateRender: false, scrollTrigger: { ...st } });
           };
           leg("[data-manifesto]", { palette: 0.85, core: desktop ? { x: -0.68, y: 0.22, scale: 0.5 } : { x: 0.3, y: 0.55, scale: 0.6, opacity: 0.35 } });
-          leg("[data-modes]", { palette: 1.35, core: { opacity: 0.18, scale: 0.55 } });
-          leg("[data-lock]", { palette: 2.0, core: desktop ? { x: 0.45, y: 0, scale: 0.95, opacity: 1, ring: 1 } : { x: 0, y: 0.5, scale: 0.55, opacity: 1, ring: 1 } });
+          leg("[data-modes]", { palette: 1.35, core: { opacity: 0, scale: 0.55 } }); // out of view behind the glass cards, never half-visible
+          leg("[data-lock]", { palette: 2.0, core: desktop ? { x: -0.55, y: -0.42, scale: 0.62, opacity: 1, ring: 1 } : { x: 0.3, y: 0.5, scale: 0.55, opacity: 0.35, ring: 1 } }); // the empty space under the lock copy, clear of the terms
           leg("[data-discover]", { palette: 2.45, core: { opacity: 0, scale: 0.6, ring: 1 } });
           leg("[data-cta]", { palette: 3.0, core: desktop ? { x: 0, y: 0.12, scale: 0.85, opacity: 0.4, ring: 0.4 } : { x: 0, y: 0.4, scale: 0.6, opacity: 0.35, ring: 0.4 } });
 
           // ── 2 · Manifesto: each word comes up out of the dark as you read ──
           gsap.fromTo(
             "[data-manifesto] .reveal-word",
-            { opacity: 0.14 },
-            { opacity: 1, stagger: 0.08, ease: "none", scrollTrigger: { trigger: "[data-manifesto]", start: "top 75%", end: "bottom 45%", scrub: 0.8 } },
+            { opacity: 0.32 },
+            { opacity: 1, stagger: 0.08, ease: "none", scrollTrigger: { trigger: "[data-manifesto]", start: "top 80%", end: "center 55%", scrub: 0.6 } },
           );
 
-          // ── 3 · Modes: pinned depth swap. Flexible rises over Pure Fair, which sinks back. ──
-          if (desktop) {
-            const tl = gsap.timeline({
-              scrollTrigger: { trigger: "[data-modes]", start: "top top", end: "+=110%", scrub: 1, pin: true },
-            });
-            tl.fromTo("[data-mode='flex']", { yPercent: 105, opacity: 0.4 }, { yPercent: 0, opacity: 1, ease: "power2.inOut" }).to(
-              "[data-mode='fair']",
-              { scale: 0.92, opacity: 0.35, filter: "blur(2px)", ease: "power2.inOut" },
-              "<",
-            );
-          } else {
-            gsap.from("[data-mode]", {
-              y: 50,
-              opacity: 0,
-              duration: 1,
-              ease: "expo.out",
-              stagger: 0.15,
-              scrollTrigger: { trigger: "[data-modes]", start: "top 75%" },
-            });
-          }
+          // ── 3 · Modes: each card is cast upward inside its own outline (clip reveal), then its words settle.
+          // Clip-path never changes layout, so a card cannot spill into the next section at any scroll speed. ──
+          gsap.utils.toArray<HTMLElement>("[data-mode]").forEach((card, i) => {
+            const tl = gsap.timeline({ scrollTrigger: { trigger: card, start: "top 82%", once: true } });
+            tl.fromTo(
+              card,
+              { clipPath: "inset(100% 0% 0% 0% round 28px)" },
+              { clipPath: "inset(0% 0% 0% 0% round 28px)", duration: 1.2, ease: "expo.out", delay: desktop ? i * 0.12 : 0, clearProps: "clipPath" },
+            ).from(card.querySelectorAll("[data-mode-line]"), { y: 22, opacity: 0, duration: 0.9, ease: "expo.out", stagger: 0.08 }, "-=0.85");
+          });
 
           // ── 4 · The lock: the headline unmasks, the hairlines draw, the terms settle in order ──
-          gsap.from("[data-lock] [data-mask] > span", {
-            yPercent: 110,
+          gsap.from("[data-lock] h2 .reveal-word", {
+            opacity: 0,
+            filter: "blur(16px)",
+            y: 24,
             duration: 1.3,
             ease: "expo.out",
-            stagger: 0.1,
-            scrollTrigger: { trigger: "[data-lock]", start: "top 70%" },
+            stagger: 0.08,
+            scrollTrigger: { trigger: "[data-lock] h2", start: "top 80%", once: true },
           });
+          // Terms: each divider draws full width, then its text settles in place. Played once, on time, not tied
+          // to scroll position, so text is never left half-transparent or offset from its column.
           gsap.utils.toArray<HTMLElement>("[data-term]").forEach((el) => {
-            const st = { trigger: el, start: "top 85%", end: "top 55%", scrub: 0.6 };
-            gsap.fromTo(el.querySelector("[data-rule]"), { scaleX: 0 }, { scaleX: 1, ease: "none", scrollTrigger: st });
-            gsap.fromTo(el.querySelector("[data-body]"), { opacity: 0, x: 24 }, { opacity: 1, x: 0, ease: "none", scrollTrigger: { ...st } });
+            const tl = gsap.timeline({ scrollTrigger: { trigger: el, start: "top 88%", once: true } });
+            tl.fromTo(el.querySelector("[data-rule]"), { scaleX: 0 }, { scaleX: 1, duration: 0.9, ease: "expo.inOut" }).from(
+              el.querySelector("[data-body]"),
+              { opacity: 0, y: 14, duration: 0.8, ease: "expo.out" },
+              "-=0.45",
+            );
           });
 
           // ── 5 · Discovery: cards rise in a stagger ──
@@ -189,7 +187,7 @@ export default function Landing() {
             duration: 1.1,
             ease: "expo.out",
             stagger: 0.08,
-            scrollTrigger: { trigger: "[data-discover]", start: "top 70%" },
+            scrollTrigger: { trigger: "[data-discover]", start: "top 75%", once: true },
           });
 
           // ── 6 · Final call: the headline resolves from blur once, at reading distance ──
@@ -200,7 +198,7 @@ export default function Landing() {
             duration: 1.3,
             ease: "expo.out",
             stagger: 0.08,
-            scrollTrigger: { trigger: "[data-cta]", start: "top 65%" },
+            scrollTrigger: { trigger: "[data-cta] h2", start: "top 85%", once: true },
           });
 
           return () => {
@@ -209,9 +207,21 @@ export default function Landing() {
         },
       );
 
-      // Fonts change line heights; recompute trigger positions once they settle.
+      // Fonts and late-loading chain data change the page height; re-measure triggers when that happens.
       document.fonts?.ready.then(() => ScrollTrigger.refresh());
+      let h = root.current?.offsetHeight ?? 0;
+      let t: ReturnType<typeof setTimeout> | undefined;
+      const ro = new ResizeObserver(() => {
+        const nh = root.current?.offsetHeight ?? 0;
+        if (Math.abs(nh - h) < 2) return;
+        h = nh;
+        clearTimeout(t);
+        t = setTimeout(() => ScrollTrigger.refresh(), 150);
+      });
+      if (root.current) ro.observe(root.current);
       return () => {
+        ro.disconnect();
+        clearTimeout(t);
         core.opacity = 0;
       };
     },
@@ -258,27 +268,35 @@ export default function Landing() {
         </p>
       </section>
 
-      {/* 3 · Launch modes (pinned on desktop) */}
-      <section data-modes className="relative flex min-h-[100svh] flex-col justify-center py-24">
+      {/* 3 · Launch modes */}
+      <section data-modes className="py-32">
         <div className="mb-10 flex flex-wrap items-end justify-between gap-6">
           <h2 className="display text-[clamp(44px,6vw,92px)]">
             Two ways <em>to begin.</em>
           </h2>
           <p className="max-w-[40ch] text-text-2">Both open trading on Uniswap v4 in the same transaction that creates the token.</p>
         </div>
-        <div className="relative grid md:block md:h-[440px]">
-          <article data-mode="fair" className="glass rounded-[28px] p-8 md:absolute md:inset-0 md:p-12">
-            <p className="label">Mode I · Pure Fair</p>
-            <p className="display mt-5 text-[clamp(40px,5vw,76px)]">The whole supply, in the pool.</p>
-            <p className="mt-6 max-w-[56ch] text-text-2">
+        <div className="grid gap-5 md:grid-cols-2">
+          <article data-mode="fair" className="glass rounded-[28px] p-8 md:p-12">
+            <p data-mode-line className="label">
+              Mode I · Pure Fair
+            </p>
+            <p data-mode-line className="display mt-5 text-[clamp(40px,4.4vw,68px)] leading-[0.98]">
+              The whole supply, in the pool.
+            </p>
+            <p data-mode-line className="mt-6 max-w-[52ch] text-text-2">
               The creator keeps nothing. Every token, the creator&apos;s included, is bought from the same pool at the same
               opening price. One hundred percent of the supply is liquidity.
             </p>
           </article>
-          <article data-mode="flex" className="glass glass-strong mt-5 rounded-[28px] p-8 md:absolute md:inset-0 md:mt-0 md:p-12">
-            <p className="label">Mode II · Flexible</p>
-            <p className="display mt-5 text-[clamp(40px,5vw,76px)]">Up to half, on a schedule.</p>
-            <p className="mt-6 max-w-[56ch] text-text-2">
+          <article data-mode="flex" className="glass rounded-[28px] p-8 md:p-12">
+            <p data-mode-line className="label">
+              Mode II · Flexible
+            </p>
+            <p data-mode-line className="display mt-5 text-[clamp(40px,4.4vw,68px)] leading-[0.98]">
+              Up to half, on a schedule.
+            </p>
+            <p data-mode-line className="mt-6 max-w-[52ch] text-text-2">
               Up to eight allocations for a creator or treasury, each locked until a cliff or vested in a straight line after
               it. At least half of the supply always goes to the pool. Schedules are written once and never change.
             </p>
@@ -290,20 +308,17 @@ export default function Landing() {
       <section data-lock className="grid gap-12 py-32 md:grid-cols-12">
         <div className="md:col-span-6">
           <p className="label">The lock</p>
-          <h2 className="display mt-6 text-[clamp(48px,7vw,112px)]">
-            <span data-mask className="mask">
-              <span className="block">Principal</span>
-            </span>
-            <span data-mask className="mask">
-              <span className="block italic text-copper-hi">cannot leave.</span>
-            </span>
+          <h2 className="display mt-6 text-[clamp(48px,7vw,112px)] leading-[1]">
+            <Words text="Principal" />
+            <br />
+            <Words text="cannot leave." className="italic text-copper-hi" />
           </h2>
           <p className="mt-8 max-w-[44ch] text-text-2">
             The launch position is minted to a locker with no withdraw, no transfer, no approval and no owner. Anyone can
             collect its trading fees, always to the recipient fixed at launch. Nobody can remove the liquidity.
           </p>
         </div>
-        <ol className="md:col-span-6 md:pt-24">
+        <ol className="md:col-span-6 md:pt-10">
           {TERMS.map(([title, body, by], i) => (
             <li key={title} data-term className="py-6">
               <div data-rule className="h-px origin-left bg-line-2" />

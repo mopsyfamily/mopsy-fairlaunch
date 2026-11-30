@@ -34,19 +34,17 @@ Used only on floating surfaces: nav, menus, dropdowns, cards, trading and wallet
 - Reflection: a 1px top inner highlight, plus a faint top-to-transparent sheen on the top 40% only. No glow and no colored borders.
 - Radii: 20px panels, 12px fields, 999px only for pills (nav bar, CTA, segmented controls).
 
-## Structure
-- A five-column hairline grid (`rgba(255,255,255,0.04)`) sits behind the content, as in the reference. Content aligns to it, so it is structure, not texture.
-
 ## Motion (dial 8)
 - **Atmosphere:** one fixed WebGL shader for the whole app. Scroll drives its palette (copper, silver, blue, copper) and drift, so it never restarts between sections. On app pages it runs at lower intensity, so the data stays primary.
 - **Landing:** each section has one distinct move.
   - Hero: blur-to-sharp word reveal; the Core rises.
-  - Manifesto: words light up with scroll.
-  - Modes: pinned depth swap between Pure Fair and Flexible.
-  - Lock: the ring closes around the Core, and the terms draw in.
+  - Manifesto: words light up with scroll, from a readable 32% floor, fully lit by the time the passage is centred.
+  - Modes: two cards side by side, each cast upward inside its own outline (clip-path reveal), then its words settle. No pinning.
+  - Lock: the headline resolves from blur; each divider draws full width, then its term settles. The ring closes around the Core in the empty space under the copy.
   - Discovery: cards rise in a stagger.
   - CTA: magnetic buttons; the palette returns to copper.
-- **Limits:** at most two pinned sections. Durations of 400–900ms with `expo.out` / `power3.out`; exits are faster than entrances.
+- **Layout rule:** animation may never move content outside its own section. Reveals use opacity, blur, clip-path and small y-offsets, play once (reverse scrolling never hides content again), and never tie a text's opacity or position to scroll. Triggers are re-measured when fonts load or the page height changes.
+- **Limits:** no pinned sections. Durations of 400–900ms with `expo.out` / `power3.out`; exits are faster than entrances.
 - **Reduced motion:** final states, a still atmosphere frame, and a static Core.
 
 ## Rules
