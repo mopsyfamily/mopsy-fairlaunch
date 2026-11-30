@@ -4,7 +4,7 @@ import { useAccount, useChainId, useConnect, useDisconnect, useSwitchChain } fro
 import { usePrivy } from "@privy-io/react-auth";
 import { chain } from "@/lib/chain";
 import { PRIVY_ENABLED } from "@/lib/privy";
-import { short } from "@/lib/soreya";
+import { short } from "@/lib/mopsy";
 
 const btn =
   "inline-flex h-9 items-center gap-2 border border-ink px-3.5 text-[13px] font-medium transition-colors hover:bg-ink hover:text-paper disabled:opacity-50";

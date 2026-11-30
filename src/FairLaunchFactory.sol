@@ -19,7 +19,7 @@ import {FairLaunchHook} from "./FairLaunchHook.sol";
 import {PermanentLPLocker} from "./PermanentLPLocker.sol";
 import {VestingVault} from "./VestingVault.sol";
 
-/// @title FairLaunchFactory (SOREYA, soreya.family)
+/// @title FairLaunchFactory (MOPSY, mopsy.family)
 /// @notice One transaction launches a token straight into Uniswap v4 (no bonding curve): deploy a fixed-supply
 /// token, register fees with the hook, initialize the pool, mint one single-sided LP position owned by the
 /// permanent locker, and place any creator/treasury allocations in the vesting vault. Any failure reverts the

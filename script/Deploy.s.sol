@@ -10,17 +10,17 @@ import {FairLaunchFactory} from "../src/FairLaunchFactory.sol";
 import {FairLaunchHook} from "../src/FairLaunchHook.sol";
 import {Elysium} from "../src/Elysium.sol";
 
-/// SOREYA (soreya.family) deployment for Elysium mainnet.
+/// MOPSY (mopsy.family) deployment for Elysium mainnet.
 /// Simulate (safe, nothing sent):
 ///   $env:OWNER="0x..."; forge script script/Deploy.s.sol --rpc-url elysium --sender <deployer>
-/// Broadcasting refuses unless SOREYA_DEPLOY_APPROVED=99901 is set. Do not set it without sign-off.
+/// Broadcasting refuses unless MOPSY_DEPLOY_APPROVED=99901 is set. Do not set it without sign-off.
 contract Deploy is Script {
     function run() external returns (FairLaunchHook hook, FairLaunchFactory factory) {
         require(block.chainid == Elysium.CHAIN_ID, "Elysium mainnet only");
         if (vm.isContext(VmSafe.ForgeContext.ScriptBroadcast) || vm.isContext(VmSafe.ForgeContext.ScriptResume)) {
             require(
-                keccak256(bytes(vm.envOr("SOREYA_DEPLOY_APPROVED", string("")))) == keccak256("99901"),
-                "needs SOREYA_DEPLOY_APPROVED=99901"
+                keccak256(bytes(vm.envOr("MOPSY_DEPLOY_APPROVED", string("")))) == keccak256("99901"),
+                "needs MOPSY_DEPLOY_APPROVED=99901"
             );
         }
         address owner = vm.envAddress("OWNER");

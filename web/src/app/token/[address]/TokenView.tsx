@@ -9,7 +9,7 @@ import { fairLaunchHookAbi, launchTokenAbi, permanentLPLockerAbi, vestingVaultAb
 import { FACTORY, V4, explorer } from "@/lib/chain";
 import { positionManagerAbi } from "@/lib/external";
 import { useLaunchIdOf, useLaunchRows, useNow, useProtocol } from "@/lib/hooks";
-import { date, fmt, fmtNum, pct } from "@/lib/soreya";
+import { date, fmt, fmtNum, pct } from "@/lib/mopsy";
 import Trade from "./Trade";
 
 type Schedule = { token: Address; beneficiary: Address; total: bigint; released: bigint; start: bigint; cliff: bigint; end: bigint };
@@ -29,7 +29,7 @@ export default function TokenView() {
   if (idQ.error) return <Notice title="Elysium did not answer." tone="error">{idQ.error.message.split("\n")[0]}. Reload to try again.</Notice>;
   if (id === undefined || !row)
     return (
-      <Notice title="Not a SOREYA launch.">
+      <Notice title="Not a MOPSY launch.">
         The factory has no launch for <span className="num">{token}</span>. Tokens created elsewhere are not listed here, even if their name looks familiar.
       </Notice>
     );
@@ -176,7 +176,7 @@ function Launched({
           {!l.pureFair && (
             <section className="border-t-2 border-ink pt-4">
               <h2 className="display text-[30px]">Allocations</h2>
-              <p className="mt-2 text-ink-2">Held by the SOREYA vault. Schedules were written at launch and cannot change.</p>
+              <p className="mt-2 text-ink-2">Held by the MOPSY vault. Schedules were written at launch and cannot change.</p>
               {scheds.isLoading ? (
                 <p className="mt-4 text-ink-3">Reading schedules…</p>
               ) : (

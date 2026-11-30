@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import type { LaunchRow } from "@/lib/hooks";
-import { date, fmtNum, pct } from "@/lib/soreya";
+import { date, fmtNum, pct } from "@/lib/mopsy";
 
 /** The ledger: one row per launch, the deciding facts first (what it is, what it trades at, what it costs to trade). */
 export function LaunchTable({ rows, caption }: { rows: LaunchRow[]; caption: string }) {

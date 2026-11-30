@@ -10,7 +10,7 @@ export default function Explore() {
       <PageHead
         kicker="The ledger"
         title="Every launch, newest first."
-        dek="Read straight from the SOREYA factory on Elysium. Prices come from each pool's current state; nothing is cached or curated."
+        dek="Read straight from the MOPSY factory on Elysium. Prices come from each pool's current state; nothing is cached or curated."
       />
       <ExploreList />
     </>

@@ -8,7 +8,7 @@ import { TxButton, errorText } from "@/components/ui";
 import { V4, WHYPE } from "@/lib/chain";
 import { erc20Abi, permit2Abi, quoterAbi, universalRouterAbi, whypeAbi } from "@/lib/external";
 import { useNow, type LaunchRow } from "@/lib/hooks";
-import { exactInSwap, fmt, pct, poolKey } from "@/lib/soreya";
+import { exactInSwap, fmt, pct, poolKey } from "@/lib/mopsy";
 
 const SLIPPAGE_BPS = 100n; // 1% below the quoter's figure
 
@@ -59,7 +59,7 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
   const p2a = p2 as readonly [bigint, number, number] | undefined;
   const native = useBalance({ address, query: { enabled: !!address && l.quote === WHYPE } });
 
-  // The real V4Quoter, which runs the swap through the hook: the figure already includes SOREYA's fee.
+  // The real V4Quoter, which runs the swap through the hook: the figure already includes MOPSY's fee.
   const quote = useQuery({
     queryKey: ["quote", l.poolId, zeroForOne, debounced.toString()],
     enabled: debounced > 0n && !!client,
@@ -159,7 +159,7 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
           </dd>
         </div>
         <div className="flex justify-between">
-          <dt className="text-ink-3">SOREYA {side} fee</dt>
+          <dt className="text-ink-3">MOPSY {side} fee</dt>
           <dd className="num">{pct(side === "buy" ? l.buyFeeBps : l.sellFeeBps)} + 1% LP fee, already in the quote</dd>
         </div>
         <div className="flex justify-between">

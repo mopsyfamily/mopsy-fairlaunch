@@ -9,7 +9,7 @@ import { useReady } from "@/components/Wallet";
 import { fairLaunchFactoryAbi } from "@/lib/abi";
 import { FACTORY } from "@/lib/chain";
 import { useQuoteAssets } from "@/lib/hooks";
-import { MAX_ALLOCATIONS, MAX_FEE_BPS, fdvAtTick, fmtNum, pct, startTickFor } from "@/lib/soreya";
+import { MAX_ALLOCATIONS, MAX_FEE_BPS, fdvAtTick, fmtNum, pct, startTickFor } from "@/lib/mopsy";
 
 type Alloc = { beneficiary: string; percent: string; cliffDays: string; vestDays: string };
 const DAY = 86_400;
@@ -194,7 +194,7 @@ export default function CreateForm() {
         </Field>
       </Row>
 
-      <Row n="iv." title="Supply split" hint="Pure Fair: everything goes to the pool. Flexible: keep up to half, locked or vested in the SOREYA vault.">
+      <Row n="iv." title="Supply split" hint="Pure Fair: everything goes to the pool. Flexible: keep up to half, locked or vested in the MOPSY vault.">
         <div className="flex w-fit border border-ink text-[14px]">
           {[false, true].map((f) => (
             <button key={String(f)} onClick={() => setFlexible(f)} aria-pressed={flexible === f} className={`px-4 py-2 ${flexible === f ? "bg-ink text-paper" : ""}`}>

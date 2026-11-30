@@ -9,7 +9,7 @@ export default function Portfolio() {
     <>
       <PageHead
         kicker="Portfolio"
-        title="Your positions in SOREYA launches."
+        title="Your positions in MOPSY launches."
         dek="Balances, holder rewards waiting to be claimed, and anything vesting to you. Values use each pool's current price."
       />
       <Holdings />

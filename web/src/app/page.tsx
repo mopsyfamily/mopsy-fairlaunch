@@ -48,7 +48,7 @@ export default function Home() {
         </div>
         <div className="flex flex-col justify-end gap-6 md:col-span-3">
           <p className="settle-2 text-[17px] text-ink-2">
-            SOREYA puts a fixed-supply token straight into a Uniswap v4 pool on Elysium. No bonding curve, no
+            MOPSY puts a fixed-supply token straight into a Uniswap v4 pool on Elysium. No bonding curve, no
             migration. The liquidity is locked forever and every term is readable on chain.
           </p>
           <div className="settle-3 flex flex-wrap items-center gap-5">

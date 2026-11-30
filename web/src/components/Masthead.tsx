@@ -74,12 +74,12 @@ function Bar({ path }: { path: string }) {
     <header className="mx-auto w-full max-w-[1280px] px-5 pt-4 sm:px-8">
       <div className="label flex items-center justify-between gap-4 pb-3">
         <Block />
-        <span className="hidden sm:inline">soreya.family</span>
+        <span className="hidden sm:inline">mopsy.family</span>
       </div>
       <div className="rule-in h-px bg-rule-strong" />
       <div className="flex items-center justify-between gap-6 py-3">
-        <Link href="/" className="display text-[30px] leading-none tracking-[-0.01em]" aria-label="SOREYA home">
-          SOREYA
+        <Link href="/" className="display text-[30px] leading-none tracking-[-0.01em]" aria-label="MOPSY home">
+          MOPSY
         </Link>
         <nav aria-label="Main" className="hidden items-center gap-7 md:flex">
           {NAV.map((n) => navLink(n))}

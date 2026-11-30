@@ -13,8 +13,8 @@ const schibsted = Schibsted_Grotesk({ variable: "--font-schibsted", subsets: ["l
 const dmMono = DM_Mono({ variable: "--font-dm-mono", subsets: ["latin"], weight: ["400", "500"], display: "swap" });
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://soreya.family"),
-  title: { default: "SOREYA · Launches on Elysium", template: "%s · SOREYA" },
+  metadataBase: new URL("https://mopsy.family"),
+  title: { default: "MOPSY · Launches on Elysium", template: "%s · MOPSY" },
   description:
     "Launch a fixed-supply token straight into Uniswap v4 on Elysium. Liquidity locked forever, fees capped at 5%, every rule on chain.",
 };

@@ -89,7 +89,7 @@ const singleParams = [
   },
 ] as const;
 
-/** Calldata for UniversalRouter.execute: exact-in single swap through a SOREYA pool. */
+/** Calldata for UniversalRouter.execute: exact-in single swap through a MOPSY pool. */
 export function exactInSwap(key: ReturnType<typeof poolKey>, zeroForOne: boolean, amountIn: bigint, minOut: bigint) {
   const [cin, cout] = zeroForOne ? [key.currency0, key.currency1] : [key.currency1, key.currency0];
   const params = [

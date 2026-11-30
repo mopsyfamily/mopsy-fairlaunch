@@ -10,7 +10,7 @@ interface IRewardSource {
     function distributeToken(address token) external;
 }
 
-/// @title LaunchToken (SOREYA, soreya.family)
+/// @title LaunchToken (MOPSY, mopsy.family)
 /// @notice Fixed-supply ERC20: minted once in the constructor, no mint, burn, owner, pause or transfer tax.
 /// Optionally pays holder rewards in `rewardToken`, funded only by the launch hook from trading fees.
 /// Rewards use the magnified-dividend pattern: pro-rata to balance, claimed by each holder (pull).

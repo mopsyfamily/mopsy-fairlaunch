@@ -54,7 +54,7 @@ export const QUOTE_CANDIDATES: Address[] = [
 ];
 
 const factoryEnv = process.env.NEXT_PUBLIC_FACTORY?.trim() ?? "";
-/** Undefined until SOREYA is deployed and NEXT_PUBLIC_FACTORY is set. Pages say so instead of showing anything made up. */
+/** Undefined until MOPSY is deployed and NEXT_PUBLIC_FACTORY is set. Pages say so instead of showing anything made up. */
 export const FACTORY: Address | undefined = isAddress(factoryEnv) ? getAddress(factoryEnv) : undefined;
 
 export const explorer = (kind: "address" | "tx" | "token", v: string) => `${chain.blockExplorers.default.url}/${kind}/${v}`;

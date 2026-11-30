@@ -1,6 +1,6 @@
 import { parseAbi } from "viem";
 
-// Minimal interfaces of the live Elysium contracts SOREYA talks to. Layouts match what the fork tests exercise.
+// Minimal interfaces of the live Elysium contracts MOPSY talks to. Layouts match what the fork tests exercise.
 
 export const erc20Abi = parseAbi([
   "function name() view returns (string)",

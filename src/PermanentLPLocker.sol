@@ -6,7 +6,7 @@ import {Actions} from "@uniswap/v4-periphery/src/libraries/Actions.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {IERC721} from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 
-/// @title PermanentLPLocker (SOREYA, soreya.family)
+/// @title PermanentLPLocker (MOPSY, mopsy.family)
 /// @notice Permanent custody of launch LP positions (v4 PositionManager ERC-721s). There is no withdraw, transfer,
 /// approve, unlock, owner or upgrade path: the only PositionManager call this contract can make is a
 /// zero-liquidity decrease + TAKE_PAIR, which settles accrued swap fees and cannot touch principal.

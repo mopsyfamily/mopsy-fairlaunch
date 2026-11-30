@@ -7,7 +7,7 @@ import { NotDeployed, Notice, TxButton } from "@/components/ui";
 import { ConnectButton } from "@/components/Wallet";
 import { launchTokenAbi, vestingVaultAbi } from "@/lib/abi";
 import { useAllLaunches, useNow, useProtocol } from "@/lib/hooks";
-import { date, fmt, fmtNum } from "@/lib/soreya";
+import { date, fmt, fmtNum } from "@/lib/mopsy";
 
 type Schedule = { token: Address; beneficiary: Address; total: bigint; released: bigint; start: bigint; cliff: bigint; end: bigint };
 
@@ -73,7 +73,7 @@ export default function Holdings() {
       <section>
         <h2 className="label mb-3 border-t border-rule-strong pt-4">Holdings · {held.length}</h2>
         {held.length === 0 ? (
-          <Notice title="No SOREYA tokens in this wallet.">
+          <Notice title="No MOPSY tokens in this wallet.">
             Buy into a launch from <Link className="link" href="/explore">Explore</Link>; it appears here once the trade confirms.
           </Notice>
         ) : (

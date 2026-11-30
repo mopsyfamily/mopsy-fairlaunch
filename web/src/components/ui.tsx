@@ -40,7 +40,7 @@ export function Notice({ title, children, tone = "plain" }: { title: string; chi
 
 export function NotDeployed() {
   return (
-    <Notice title="SOREYA is not deployed yet.">
+    <Notice title="MOPSY is not deployed yet.">
       The contracts are built and tested on an Elysium mainnet fork, but no factory exists on chain. Once it is deployed,
       set <code className="num">NEXT_PUBLIC_FACTORY</code> and this page shows live launches. Nothing here is simulated.
     </Notice>

@@ -20,7 +20,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {LaunchToken} from "./LaunchToken.sol";
 
-/// @title FairLaunchHook (SOREYA, soreya.family)
+/// @title FairLaunchHook (MOPSY, mopsy.family)
 /// @notice Uniswap v4 hook for launch pools. Charges a buy fee and a sell fee, always in the quote asset,
 /// each fixed per pool at launch and capped by the immutable MAX_FEE_BPS (5%). Fees are held as PoolManager
 /// ERC-6909 claims (no reserve dependency mid-swap). Fees are charged only on executed amounts: when the quote is

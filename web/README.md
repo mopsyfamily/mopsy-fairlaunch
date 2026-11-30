@@ -1,6 +1,6 @@
-# SOREYA web
+# MOPSY web
 
-Frontend for SOREYA on Elysium (chain 99901), intended domain **soreya.family**.
+Frontend for MOPSY on Elysium (chain 99901), intended domain **mopsy.family**.
 Next.js 16 (App Router, Cache Components), TypeScript, Tailwind CSS 4, wagmi 3, viem 2, Privy.
 
 ## Pages
@@ -12,7 +12,7 @@ Next.js 16 (App Router, Cache Components), TypeScript, Tailwind CSS 4, wagmi 3, 
 | `/create` | The launch form. Mirrors every contract rule, shows the exact on-chain record, simulates `FairLaunchFactory.launch` before the wallet prompt, then opens the new token's page |
 | `/token/[address]` | Live price and value. Trading through Uniswap's Universal Router 2.2.0, with minimum outputs from the real V4Quoter and Permit2 approvals. Also: holder rewards and claiming, sending pending trading fees, collecting LP fees, vesting schedules, and the full record (pool id, locked vs live liquidity, recipients) |
 | `/launches` | Launches the connected wallet created, and launches that pay fees to it |
-| `/portfolio` | Balances in SOREYA launches valued at the pool price, claimable rewards, and allocations vesting to the wallet |
+| `/portfolio` | Balances in MOPSY launches valued at the pool price, claimable rewards, and allocations vesting to the wallet |
 
 No page shows invented data. Until the factory is deployed, every chain-dependent section says so. The Create form still works as a draft.
 
@@ -21,11 +21,11 @@ No page shows invented data. Until the factory is deployed, every chain-dependen
 ```powershell
 cd web
 npm install
-copy .env.example .env.local   # set NEXT_PUBLIC_FACTORY once SOREYA is deployed
+copy .env.example .env.local   # set NEXT_PUBLIC_FACTORY once MOPSY is deployed
 npm run dev
 ```
 
-- `NEXT_PUBLIC_FACTORY`: the SOREYA factory on Elysium mainnet. The hook, locker and vault addresses are read from it.
+- `NEXT_PUBLIC_FACTORY`: the MOPSY factory on Elysium mainnet. The hook, locker and vault addresses are read from it.
 - `NEXT_PUBLIC_PRIVY_APP_ID` (optional): enables Privy wallet connection. External wallets only; there are no embedded wallets. Without it the app uses the browser wallet directly.
 - `NEXT_PUBLIC_RPC_URL` (optional): comma-separated RPC endpoints. Defaults to the public Elysium RPC.
 

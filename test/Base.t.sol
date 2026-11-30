@@ -62,8 +62,8 @@ abstract contract ForkBase is Test {
     }
 
     function _params(address quote) internal view returns (FairLaunchFactory.LaunchParams memory p) {
-        p.name = "SOREYA Test";
-        p.symbol = "SRYT";
+        p.name = "MOPSY Test";
+        p.symbol = "MOPT";
         p.totalSupply = SUPPLY;
         p.quote = quote;
         p.startTick = START_TICK;

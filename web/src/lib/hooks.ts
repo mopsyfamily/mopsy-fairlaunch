@@ -6,7 +6,7 @@ import type { Address } from "viem";
 import { fairLaunchFactoryAbi } from "./abi";
 import { erc20Abi, stateViewAbi } from "./external";
 import { FACTORY, QUOTE_CANDIDATES, V4 } from "./chain";
-import { priceFromSqrt, type Launch } from "./soreya";
+import { priceFromSqrt, type Launch } from "./mopsy";
 
 const factory = FACTORY ? ({ address: FACTORY, abi: fairLaunchFactoryAbi } as const) : undefined;
 

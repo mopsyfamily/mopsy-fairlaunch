@@ -1,12 +1,12 @@
-# SOREYA
+# MOPSY
 
-Token launch platform for Elysium (chain 99901) on Uniswap v4. Intended domain: **soreya.family**.
+Token launch platform for Elysium (chain 99901) on Uniswap v4. Intended domain: **mopsy.family**.
 
-It is separate from the SOREYA GPU Mining project and from Camel Vault: Camel's `CamelV4Locker` was read only as a reference for the fee-collection pattern (zero-liquidity `DECREASE_LIQUIDITY` + `TAKE_PAIR`). No Camel code, contract, branding or deployment is reused or touched.
+It is separate from Camel Vault: Camel's `CamelV4Locker` was read only as a reference for the fee-collection pattern (zero-liquidity `DECREASE_LIQUIDITY` + `TAKE_PAIR`). No Camel code, contract, branding or deployment is reused or touched.
 
 ## Frontend (`web/`)
 
-The SOREYA site for soreya.family is built with Next.js 16, TypeScript, Tailwind CSS 4, wagmi 3, viem 2 and Privy. It has six pages: landing, Explore, Create, Token detail, My launches and Portfolio. They read the real contracts through ABIs generated from this Foundry build. See [web/README.md](web/README.md).
+The MOPSY site for mopsy.family is built with Next.js 16, TypeScript, Tailwind CSS 4, wagmi 3, viem 2 and Privy. It has six pages: landing, Explore, Create, Token detail, My launches and Portfolio. They read the real contracts through ABIs generated from this Foundry build. See [web/README.md](web/README.md).
 
 ## Contracts (`src/`)
 
@@ -88,7 +88,7 @@ Nothing is broadcast. The fork runs locally from public RPC state.
 $env:OWNER="0x..."; forge script script/Deploy.s.sol --rpc-url elysium --sender <deployer>   # simulation only
 ```
 
-A dry run on 2026-11-30 estimated ~8.0M gas (~0.008 HYPE). Broadcasting refuses unless `SOREYA_DEPLOY_APPROVED=99901` is set. **Not deployed anywhere.**
+A dry run on 2026-11-30 estimated ~8.0M gas (~0.008 HYPE). Broadcasting refuses unless `MOPSY_DEPLOY_APPROVED=99901` is set. **Not deployed anywhere.**
 
 ## Limitations and blockers
 

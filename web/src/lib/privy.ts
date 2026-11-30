@@ -27,7 +27,7 @@ export const privyConfig: PrivyClientConfig = {
     theme: "light",
     accentColor: "#b0361a",
     landingHeader: "Connect a wallet",
-    loginMessage: "Your wallet signs every transaction. SOREYA never holds keys or funds.",
+    loginMessage: "Your wallet signs every transaction. MOPSY never holds keys or funds.",
     walletChainType: "ethereum-only",
     walletList: ["metamask", "rabby_wallet", "detected_ethereum_wallets", "wallet_connect_qr"],
     showWalletLoginFirst: true,
