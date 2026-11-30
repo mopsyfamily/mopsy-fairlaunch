@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.26;
+
+import {ForkBase} from "./Base.t.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {IERC721} from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
+import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
+import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
+import {PoolId} from "@uniswap/v4-core/src/types/PoolId.sol";
+import {Actions} from "@uniswap/v4-periphery/src/libraries/Actions.sol";
+import {IERC721Permit_v4} from "@uniswap/v4-periphery/src/interfaces/IERC721Permit_v4.sol";
+import {INotifier} from "@uniswap/v4-periphery/src/interfaces/INotifier.sol";
+import {FairLaunchFactory} from "../src/FairLaunchFactory.sol";
+import {FairLaunchHook} from "../src/FairLaunchHook.sol";
+import {LaunchToken} from "../src/LaunchToken.sol";
+import {PermanentLPLocker} from "../src/PermanentLPLocker.sol";
+import {VestingVault} from "../src/VestingVault.sol";
+import {Elysium} from "../src/Elysium.sol";
+
+interface IProtocolFeesLive {
+    function owner() external view returns (address);
+    function setProtocolFeeController(address controller) external;
+    function setProtocolFee(PoolKey memory key, uint24 newProtocolFee) external;
+}
+
+/// Reward manipulation and permanent-lock bypass attempts against the real Elysium v4 deployment.
+contract SecurityForkTest is ForkBase {
+    address constant WHYPE = Elysium.WHYPE;
+    address attacker = makeAddr("attacker");
+
+    // ───────────────────────── holder rewards ─────────────────────────
+
+    /// Buy big right before a payout, trigger it, dump: earns nothing from fees paid by others before joining.
+    function test_rewards_sandwichAroundDistributeEarnsNothing() public {
+        (uint256 id, LaunchToken t) = _launch(_params(WHYPE));
+        PoolId pid = factory.getLaunch(id).poolId;
+        _fundWhype(alice, 2 ether);
+        _fundWhype(bob, 10 ether);
+        _swap(alice, id, true, -2 ether); // long-term holder
+        _swap(bob, id, true, -10 ether); // fees credited to alice
+        uint256 aliceBefore = t.claimable(alice);
+        assertGt(aliceBefore, 0);
+        assertGt(hook.pendingHolderFees(pid), 0, "a payout is waiting");
+
+        _fundWhype(attacker, 100 ether);
+        _swap(attacker, id, true, -100 ether);
+        assertEq(t.claimable(attacker), 0, "own buy credits others only");
+        vm.prank(attacker);
+        hook.distribute(pid);
+        assertEq(t.claimable(attacker), 0, "distribute allocates nothing new");
+        uint256 f0 = hook.pendingFees(pid);
+        _swap(attacker, id, false, -int256(t.balanceOf(attacker)));
+        uint256 sellFee = hook.pendingFees(pid) - f0;
+        vm.prank(attacker);
+        uint256 got = t.claimRewards();
+
+        assertLe(got, sellFee / 2, "at most a pro-rata share of the holder half of their own sell fee");
+        assertLt(IERC20(WHYPE).balanceOf(attacker), 100 ether, "round trip loses money");
+        assertGe(t.claimable(alice), aliceBefore, "existing holders not diluted retroactively");
+    }
+
+    /// Rewards credited while no one is eligible go to the fee recipient, so there is no pot to grab later.
+    function test_rewards_noPotWhenNobodyEligible() public {
+        (uint256 id, LaunchToken t) = _launch(_params(WHYPE));
+        PoolId pid = factory.getLaunch(id).poolId;
+        _fundWhype(alice, 1 ether);
+        _swap(alice, id, true, -1 ether);
+        _swap(alice, id, false, -int256(t.balanceOf(alice))); // back to zero eligible supply
+        assertEq(t.eligibleSupply(), 0);
+        uint256 holderBefore = hook.pendingHolderFees(pid);
+        _fundWhype(bob, 1 ether);
+        _swap(bob, id, true, -1 ether); // nobody eligible when this fee is taken
+        assertEq(hook.pendingHolderFees(pid), holderBefore, "refused share not reserved for holders");
+        (uint256 toRecipient, uint256 toHolders) = hook.distribute(pid);
+        assertEq(toHolders, holderBefore);
+        assertGt(toRecipient, 0.02 ether * 99 / 100);
+        assertEq(t.claimable(bob), 0);
+    }
+
+    /// Locked or vesting tokens and every infrastructure address are excluded, permanently.
+    function test_rewards_exclusionsFixed() public {
+        FairLaunchFactory.LaunchParams memory p = _params(WHYPE);
+        p.allocations = new FairLaunchFactory.Allocation[](1);
+        p.allocations[0] = FairLaunchFactory.Allocation(creator, 4_000, 1 days, 0);
+        (uint256 id, LaunchToken t) = _launch(p);
+        address[7] memory ex = [
+            address(pm),
+            address(posm),
+            address(factory),
+            address(factory.vault()),
+            address(factory.locker()),
+            address(hook),
+            factory.DEAD()
+        ];
+        for (uint256 i; i < ex.length; ++i) assertTrue(t.isExcluded(ex[i]));
+        assertEq(t.eligibleSupply(), 0, "vault + pool hold everything");
+        _fundWhype(alice, 1 ether);
+        _swap(alice, id, true, -1 ether);
+        _fundWhype(bob, 1 ether);
+        _swap(bob, id, true, -1 ether);
+        assertEq(t.claimable(address(factory.vault())), 0);
+        assertEq(t.claimable(address(pm)), 0);
+        // Released allocation becomes eligible from release onward only.
+        vm.warp(block.timestamp + 1 days);
+        factory.vault().release(0);
+        assertEq(t.claimable(creator), 0);
+        _fundWhype(eve, 1 ether);
+        _swap(eve, id, true, -1 ether);
+        assertGt(t.claimable(creator), 0);
+    }
+
+    /// Random buys/sells/transfers/claims/distributes by 3 traders on the real pool: holders are never owed more
+    /// than the hook allocated to them, and lose at most rounding dust.
+    /// forge-config: default.fuzz.runs = 48
+    function testFuzz_rewards_conservedUnderRandomTrading(uint256[10] memory ops) public {
+        (uint256 id, LaunchToken t) = _launch(_params(WHYPE));
+        PoolId pid = factory.getLaunch(id).poolId;
+        address[3] memory who = [alice, bob, eve];
+        for (uint256 i; i < 3; ++i) _fundWhype(who[i], 20 ether);
+        uint256 holderTotal; // everything ever allocated to holders
+        for (uint256 i; i < ops.length; ++i) {
+            address a = who[ops[i] % 3];
+            uint256 kind = (ops[i] >> 8) % 5;
+            uint256 h0 = hook.pendingHolderFees(pid);
+            if (kind == 0) {
+                _swap(a, id, true, -int256(bound(ops[i] >> 16, 1e15, 2 ether)));
+            } else if (kind == 1 && t.balanceOf(a) > 1e18) {
+                _swap(a, id, false, -int256(bound(ops[i] >> 16, 1e18, t.balanceOf(a))));
+            } else if (kind == 2) {
+                uint256 amt = bound(ops[i] >> 16, 0, t.balanceOf(a));
+                vm.prank(a);
+                t.transfer(who[(ops[i] >> 4) % 3], amt);
+            } else if (kind == 3) {
+                hook.distribute(pid);
+                h0 = 0;
+            } else {
+                vm.prank(a);
+                t.claimRewards();
+                h0 = hook.pendingHolderFees(pid) == 0 ? 0 : h0; // claim may have pulled via distribute
+            }
+            uint256 h1 = hook.pendingHolderFees(pid);
+            if (h1 > h0) holderTotal += h1 - h0;
+        }
+        uint256 owed;
+        for (uint256 i; i < 3; ++i) owed += t.claimable(who[i]) + t.claimedRewards(who[i]);
+        assertLe(owed, holderTotal, "never more than allocated");
+        assertApproxEqAbs(owed, holderTotal, 20, "at most rounding dust lost");
+        assertEq(t.totalRewardsReceived(), holderTotal);
+        // Everything owed is payable.
+        for (uint256 i; i < 3; ++i) {
+            vm.prank(who[i]);
+            t.claimRewards();
+        }
+    }
+
+    // ───────────────────────── permanent LP ─────────────────────────
+
+    function _launched() internal returns (uint256 id, FairLaunchFactory.Launch memory l, PermanentLPLocker locker) {
+        (id,) = _launch(_params(WHYPE));
+        l = factory.getLaunch(id);
+        locker = factory.locker();
+        _fundWhype(alice, 5 ether);
+        _swap(alice, id, true, -5 ether);
+    }
+
+    function test_lock_permitSignaturesCannotApprove() public {
+        (, FairLaunchFactory.Launch memory l, PermanentLPLocker locker) = _launched();
+        (, uint256 eveKey) = makeAddrAndKey("eve");
+        bytes32 digest = keccak256("anything");
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(eveKey, digest);
+        bytes memory sig = abi.encodePacked(r, s, v);
+        // Locker has no isValidSignature (EIP-1271), so no signature can ever speak for it.
+        (bool ok,) = address(locker).call(abi.encodeWithSignature("isValidSignature(bytes32,bytes)", digest, sig));
+        assertFalse(ok);
+        vm.startPrank(eve);
+        vm.expectRevert();
+        IERC721Permit_v4(address(posm)).permit(eve, l.positionId, block.timestamp + 1, 0, sig);
+        vm.expectRevert();
+        IERC721Permit_v4(address(posm)).permitForAll(address(locker), eve, true, block.timestamp + 1, 0, sig);
+        vm.stopPrank();
+        assertEq(IERC721(address(posm)).getApproved(l.positionId), address(0));
+        assertFalse(IERC721(address(posm)).isApprovedForAll(address(locker), eve));
+    }
+
+    function test_lock_noBurnSubscribeOrApprovalPath() public {
+        (uint256 id, FairLaunchFactory.Launch memory l, PermanentLPLocker locker) = _launched();
+        PoolKey memory key = _key(id);
+        vm.startPrank(eve);
+        // eve's own approvals say nothing about the locker's NFT.
+        IERC721(address(posm)).setApprovalForAll(eve, true);
+        vm.expectRevert();
+        IERC721(address(posm)).approve(eve, l.positionId);
+        vm.expectRevert();
+        IERC721(address(posm)).safeTransferFrom(address(locker), eve, l.positionId);
+        vm.expectRevert();
+        INotifier(address(posm)).subscribe(l.positionId, eve, "");
+        bytes[] memory p = new bytes[](2);
+        p[0] = abi.encode(l.positionId, uint128(0), uint128(0), bytes(""));
+        p[1] = abi.encode(key.currency0, key.currency1, eve);
+        vm.expectRevert();
+        posm.modifyLiquidities(
+            abi.encode(abi.encodePacked(uint8(Actions.BURN_POSITION), uint8(Actions.TAKE_PAIR)), p), block.timestamp
+        );
+        vm.stopPrank();
+        assertEq(address(INotifier(address(posm)).subscriber(l.positionId)), address(0));
+        assertEq(IERC721(address(posm)).ownerOf(l.positionId), address(locker));
+        assertEq(posm.getPositionLiquidity(l.positionId), l.liquidity);
+    }
+
+    function test_lock_collectNeverTouchesPrincipal_evenWithProtocolFee() public {
+        (uint256 id, FairLaunchFactory.Launch memory l, PermanentLPLocker locker) = _launched();
+        // PoolManager owner powers: protocol fee only (v4 caps it at 0.1% of swap input). Max it out.
+        IProtocolFeesLive pf = IProtocolFeesLive(address(pm));
+        vm.prank(pf.owner());
+        pf.setProtocolFeeController(address(this));
+        pf.setProtocolFee(_key(id), (1000 << 12) | 1000);
+        for (uint256 i; i < 5; ++i) {
+            _fundWhype(bob, 1 ether);
+            _swap(bob, id, true, -1 ether);
+            _swap(bob, id, false, -int256(LaunchToken(l.token).balanceOf(bob) / 2));
+            vm.prank(eve);
+            locker.collectFees(l.positionId);
+            assertEq(posm.getPositionLiquidity(l.positionId), l.liquidity, "principal unchanged after collect");
+        }
+        assertGt(IERC20(WHYPE).balanceOf(feeRecipient), 0);
+        assertEq(IERC20(WHYPE).balanceOf(address(locker)), 0, "locker never holds proceeds");
+        assertEq(IERC20(l.token).balanceOf(address(locker)), 0);
+    }
+
+    function test_lock_strayNftsBounceOrStayUnregistered() public {
+        (,, PermanentLPLocker locker) = _launched();
+        // Newest pre-existing Elysium v4 position that still exists at the fork block, owned by an EOA.
+        uint256 foreign = factory.getLaunch(0).positionId - 1;
+        address holder;
+        while (true) {
+            try IERC721(address(posm)).ownerOf(foreign) returns (address o) {
+                if (o.code.length == 0) {
+                    holder = o;
+                    break;
+                }
+            } catch {}
+            --foreign;
+        }
+        vm.prank(holder);
+        vm.expectRevert(); // no onERC721Received
+        IERC721(address(posm)).safeTransferFrom(holder, address(locker), foreign);
+        vm.prank(holder);
+        IERC721(address(posm)).transferFrom(holder, address(locker), foreign); // plain transfer: stuck, not lockable
+        vm.expectRevert(PermanentLPLocker.UnknownPosition.selector);
+        locker.collectFees(foreign);
+        vm.prank(address(factory));
+        locker.register(foreign, eve); // only the factory can register; it only does so inside launch()
+        vm.prank(address(factory));
+        vm.expectRevert(PermanentLPLocker.AlreadyLocked.selector);
+        locker.register(foreign, attacker);
+    }
+
+    /// No DELEGATECALL, CALLCODE or SELFDESTRUCT anywhere in our deployed runtime code.
+    function test_noEscapeOpcodes() public {
+        (uint256 id, LaunchToken t) = _launch(_params(WHYPE));
+        id;
+        address[5] memory cs =
+            [address(factory), address(hook), address(t), address(factory.locker()), address(factory.vault())];
+        for (uint256 i; i < cs.length; ++i) {
+            bytes memory code = cs[i].code;
+            // Strip the CBOR metadata tail (its length is in the last two bytes).
+            uint256 end = code.length - 2 - (uint256(uint8(code[code.length - 2])) << 8 | uint8(code[code.length - 1]));
+            for (uint256 pc; pc < end; ++pc) {
+                uint8 op = uint8(code[pc]);
+                assertTrue(op != 0xf4 && op != 0xf2 && op != 0xff, "escape opcode");
+                if (op >= 0x60 && op <= 0x7f) pc += op - 0x5f; // skip PUSH data
+            }
+        }
+    }
+}

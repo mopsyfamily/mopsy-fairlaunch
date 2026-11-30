@@ -1,0 +1,103 @@
+# SOREYA
+
+Token launch platform for Elysium (chain 99901) on Uniswap v4. Intended domain: **soreya.family**.
+
+It is separate from the SOREYA GPU Mining project and from Camel Vault: Camel's `CamelV4Locker` was read only as a reference for the fee-collection pattern (zero-liquidity `DECREASE_LIQUIDITY` + `TAKE_PAIR`). No Camel code, contract, branding or deployment is reused or touched.
+
+## Contracts (`src/`)
+
+Contract names (`FairLaunchFactory`, `FairLaunchHook`, ...) are technical identifiers and are kept as they are. The hook address is mined from the hook's creation code, and the tests, deploy script and ABIs reference these names.
+
+| Contract | Role | Admin |
+|---|---|---|
+| `FairLaunchFactory` | One-tx launch: token → hook registration → pool init → LP mint to locker → allocations → dust burn | Owner can only add/remove quote assets for **future** launches |
+| `LaunchToken` | Fixed-supply ERC20, optional holder rewards in the quote asset | none |
+| `FairLaunchHook` | v4 hook: buy/sell fees in the quote asset, capped by the constant `MAX_FEE_BPS = 500` | none |
+| `PermanentLPLocker` | Holds every launch LP NFT forever. Only callable action: collect LP fees to a fixed recipient | none |
+| `VestingVault` | Write-once cliff/linear schedules for creator/treasury allocations | none |
+
+No proxies, no upgrade paths, no pause.
+
+## Launch modes
+
+- **Pure Fair:** `allocations = []`. The whole supply goes into one single-sided LP position starting at `startTick`. LP rounding dust (well under 1e9 wei) goes to `0x…dEaD`, recorded as `burnedDust`.
+- **Flexible:** up to 8 allocations, together at most 50% of supply. Each must be locked (`cliff > 0`, `vesting = 0`) or vested (linear after the cliff). The LP always gets at least 50%.
+
+The pool is created directly at the opening price, with no bonding curve. Pool settings: LP fee 1%, tick spacing 200, `startTick` given as the quote-per-token tick for either address ordering. Each launch's full configuration is stored on chain (`getLaunch`, `hook.getConfig`) and emitted in `Launched`.
+
+## Fees
+
+- **Always in the quote asset**, whatever the swap direction or exact-in/exact-out. Fees are held as PoolManager ERC-6909 claims.
+- **Only on executed amounts.**
+  - When the quote is the side the trader specifies (exact-in buy, exact-out sell), the hook checks the raw executed delta in `afterSwap`. A partial fill reverts with `PartialFill`, so nobody pays a fee on an amount that didn't trade.
+  - When the quote is the other side (exact-in sell, exact-out buy), the fee is computed from the executed delta, so partial fills pay pro rata.
+- **Holder rewards accrue on every swap.** `rewardBps` of each fee is credited to holders inside the swap, before the trader's own tokens move. Consequences:
+  - Buyers never earn from their own buy.
+  - Sellers get back at most their pro-rata share of the holder part of their own sell fee.
+  - There is no stored pot. When less than 0.0001% of supply is eligible, the holder share goes to `feeRecipient` instead.
+- **Payout.** The permissionless `hook.distribute(poolId)` only moves quote that is already allocated: the holder part to the token contract, the rest to `feeRecipient`. `token.claimRewards()` triggers it automatically when needed.
+- **Exclusions (fixed at deploy):** PoolManager, PositionManager, factory, vault, locker, hook and `0x�dEaD`. Pool reserves and locked or vesting tokens earn nothing. Vested tokens start earning when released.
+- **LP fee (1%).** It accrues to the locked position. `locker.collectFees(tokenId)` (anyone can call it) pays `feeRecipient` with a zero-liquidity decrease and never touches principal.
+
+## Verified on chain (2026-11-30, block ~13,494,537)
+
+| | Address | Check |
+|---|---|---|
+| PoolManager | `0xE2e1…23F1` | `PositionManager.poolManager()` |
+| PositionManager | `0x1d1C…E518` | name "Uniswap v4 Positions NFT", 228,603 positions |
+| Permit2 | `0x0000…8BA3` | `PositionManager.permit2()` |
+| WHYPE | `0xbA87…5E81` | `PositionManager.WETH9()`, symbol WHYPE, listed as canonical in the Elysium docs |
+| kHYPE / vkHYPE / kmHYPE | `0x2488…E9d0` / `0x119e…485E` / `0xa60a…aC96` | Kinetiq docs, symbols match on chain |
+| CREATE2 deployer | `0x4e59…956C` | code present |
+
+## Test
+
+```powershell
+forge test   # 41 tests in 6 suites; 33 run on a pinned Elysium mainnet fork (block 13,494,537)
+```
+
+| Suite | What it proves |
+|---|---|
+| `LaunchE2E` (15) | Pure Fair and Flexible launches, vesting, the 50% minimum, exact fees in all 4 modes, the fee cap, distribution and pro-rata rewards, LP fee collection, removal and transfer attempts, atomicity, both token orderings, kHYPE quote |
+| `PartialFill` (6) | Price-limited and over-reserve swaps: quote-specified modes revert with exactly `PartialFill`; the others charge exactly bps of the executed quote. Fuzz with 256 runs over mode, size and limit |
+| `UniversalRouter` (3) | The real Elysium **UR 2.2.0** `0x1B34�3C1a` and **UR 2.1.2** `0xA13f�4b45` through real Permit2, all 4 modes. Output equals the real **V4Quoter** `0x379F�14f5` to the wei. `amountOutMinimum` sees the hook fee. Over-reserve exact-out reverts. The router keeps nothing |
+| `Security` (9) | Sandwich around `distribute` earns nothing; no reward pot; exclusions; random-trading conservation fuzz with 48 runs; EIP-712 permit/permitForAll; approve, subscribe and burn; maxed PoolManager protocol fee; stray NFTs; no DELEGATECALL/CALLCODE/SELFDESTRUCT opcodes |
+| `Unit` (8) | Offline reward math (conservation fuzz, holding time, self-transfers, eligibility threshold) and vesting fuzz |
+
+Nothing is broadcast. The fork runs locally from public RPC state.
+
+## Permanent LP: why principal cannot leave
+
+- **The locker has exactly two entry points:** `register` (factory-only, once per id) and `collectFees` (a `DECREASE_LIQUIDITY(0)` + `TAKE_PAIR` action list built from storage, paid to a fixed recipient).
+  - There is no withdraw, transfer, approve or setApprovalForAll.
+  - It has no `isValidSignature`, so no EIP-712 permit can ever authorize a spender.
+  - It has no `onERC721Received`.
+  - It has no owner and no upgrade path.
+- **PositionManager gating:** transfers, decrease and burn require the owner (the locker) or its approval, and none can exist. Subscribing to the position requires approval too.
+- **Hook:** no liquidity callbacks, so it cannot take a cut of principal or block collection.
+- **PoolManager owner:** it can only set a protocol fee (max 0.1% per swap). That is tested at the maximum: principal and collection are unaffected.
+- **Opcode scan:** none of our five contracts contains DELEGATECALL, CALLCODE or SELFDESTRUCT.
+
+## Deploy
+
+```powershell
+$env:OWNER="0x..."; forge script script/Deploy.s.sol --rpc-url elysium --sender <deployer>   # simulation only
+```
+
+A dry run on 2026-11-30 estimated ~8.0M gas (~0.008 HYPE). Broadcasting refuses unless `SOREYA_DEPLOY_APPROVED=99901` is set. **Not deployed anywhere.**
+
+## Limitations and blockers
+
+1. **xStocks: blocker.** No xStocks deployment on Elysium was found: xstocks.fi doesn't list Elysium among its chains. The factory supports them through `setQuoteAsset` once real addresses exist. Verify the issuer contract before adding one.
+2. **Quote-asset trust.** Kinetiq tokens and USDC on Elysium are upgradeable proxies (835-byte stubs). If an issuer upgrade added transfer fees or blocklists, `distribute`, swaps or claims for that quote could fail. LP principal stays locked either way, but it could become unusable. This is why quote assets are allowlisted.
+3. **Partial fills on quote-specified swaps revert** rather than refund. Refunding inside v4 would need the hook to pay the router mid-swap, which strands funds in routers. Universal Router single swaps use no price limit, so this only triggers when pool reserves run out. The router then reverts with `PartialFill`, and the frontend should show that.
+4. **No anti-snipe.** Trading opens in the launch transaction, so bots can buy in the next block.
+5. **Holder rewards, remaining risks:**
+   - Contracts that hold the token earn like any holder: third-party v2 pairs, lending markets, multisigs. A contract that cannot call `claimRewards` leaves its share unclaimed forever.
+   - A sandwich around a whale trade earns a share of that trade's holder fee, but pays its own fees (about 5% plus 2% LP) and price impact. That is unprofitable unless the whale's trade is more than ~7 times the eligible float.
+   - Each fee-paying swap pays for one extra `notifyReward` call (gas cost not benchmarked).
+   - `claimRewards` cannot pull pending funds when called inside another PoolManager unlock; it reverts there and works as a normal transaction.
+   - Per-swap rounding dust (under 1 wei per swap) stays in the token contract.
+6. **Router coverage:** single-pool swaps through both live Universal Routers are tested on a fork. Multi-hop paths, native-HYPE wrapping commands and real wallets (no broadcast allowed) are not tested.
+7. **The PoolManager owner** `0xA9aE�Da8D` can turn on a protocol fee of up to 0.1% on these pools. It cannot touch principal.
+8. **No audit.** It still needs an external review before any real funds are involved.
