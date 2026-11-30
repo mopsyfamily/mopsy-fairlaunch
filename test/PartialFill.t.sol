@@ -2,6 +2,7 @@
 pragma solidity 0.8.26;
 
 import {ForkBase} from "./Base.t.sol";
+import {IERC20Errors} from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
 import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
@@ -116,9 +117,11 @@ contract PartialFillForkTest is ForkBase {
             }
             assertLe(fee, (q + fee) * 500 / 10_000, "never above the 5% cap");
         } catch (bytes memory err) {
-            assertTrue(quoteSpecified, "only quote-specified swaps may be rejected");
-            assertEq(err, _partialFillErr());
             assertEq(hook.pendingFees(pid), f0, "a rejected swap charges nothing");
+            // The trader could not pay (exact-output swaps can cost more than the wallet holds): not a fee question.
+            if (bytes4(err) == IERC20Errors.ERC20InsufficientBalance.selector) return;
+            assertTrue(quoteSpecified, "only quote-specified swaps may be rejected by the hook");
+            assertEq(err, _partialFillErr());
         }
     }
 }
