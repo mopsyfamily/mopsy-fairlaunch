@@ -709,6 +709,11 @@ export const fairLaunchFactoryAbi = [
   },
   {
     "type": "error",
+    "name": "BadRecipient",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "BadSupply",
     "inputs": []
   },

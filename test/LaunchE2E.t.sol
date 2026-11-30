@@ -128,14 +128,14 @@ contract LaunchE2ETest is ForkBase {
         d = _swap(bob, id, true, 1_000_000 ether);
         fee = hook.pendingFees(pid) - before;
         uint256 paid = uint256(-int256(_q(d, quoteIs0)));
-        assertEq(fee, (paid - fee) * 200 / 10_000);
+        assertEq(fee, (paid - fee) * 200 / 9_800); // 2% of the gross paid: net grossed up
         assertEq(t.balanceOf(bob), 1_000_000 ether, "exact output delivered");
 
         // 4. exact-out sell (quote specified): receives exactly 0.001 WHYPE, fee 3% of it.
         before = hook.pendingFees(pid);
         d = _swap(bob, id, false, 0.001 ether);
         assertEq(_q(d, quoteIs0), 0.001 ether);
-        assertEq(hook.pendingFees(pid) - before, 0.001 ether * 300 / 10_000);
+        assertEq(hook.pendingFees(pid) - before, uint256(0.001 ether) * 300 / 9_700); // 3% of the gross pool output
 
         // Fees are held as PoolManager claims, 1:1 with what the hook reports.
         assertEq(pm.balanceOf(address(hook), uint256(uint160(WHYPE))), hook.pendingFees(pid));

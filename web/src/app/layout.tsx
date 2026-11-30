@@ -4,6 +4,7 @@ import Providers from "@/components/Providers";
 import Atmosphere from "@/components/Atmosphere";
 import Nav from "@/components/Nav";
 import Footer from "@/components/Footer";
+import { RecoveredTxs } from "@/components/ui";
 import "./globals.css";
 
 // Display: a thin, high-contrast Garamond light; reads as chiselled metal at oversized sizes.
@@ -37,6 +38,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <Nav />
           <main className="relative z-[2] mx-auto w-full max-w-[1360px] px-5 sm:px-8 lg:px-12">{children}</main>
           <Footer />
+          <RecoveredTxs />
         </Providers>
       </body>
     </html>

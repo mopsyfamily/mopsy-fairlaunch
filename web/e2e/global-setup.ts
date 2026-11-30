@@ -13,6 +13,9 @@ export default async function globalSetup() {
   const code = await rpc.getCode({ address: factory });
   if (!code || code === "0x") throw new Error(`No factory at ${factory} on the local fork. Deploy it first (e2e/README.md).`);
 
+  // The discovery stress run reads a fork seeded after the snapshot: leave that state alone.
+  if (process.env.E2E_STRESS) return;
+
   const file = join(__dirname, ".snapshot");
   if (existsSync(file)) {
     const id = readFileSync(file, "utf8").trim() as `0x${string}`;

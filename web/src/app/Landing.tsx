@@ -37,7 +37,7 @@ function MagneticLink({ href, children, primary }: { href: string; children: Rea
 }
 
 function Latest() {
-  const { rows, deployed, isLoading, error } = useAllLaunches();
+  const { rows, deployed, isLoading, error } = useAllLaunches(6); // the landing shows the latest six
   if (!deployed) return <NotDeployed />;
   if (error)
     return (

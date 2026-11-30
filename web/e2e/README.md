@@ -39,13 +39,29 @@ On a fresh fork, step 2 deploys the factory to `0x84eA74d481Ee0A5332c457a4d79618
 2. **Pure Fair launch:** a wallet rejection leaves the chain untouched, then the launch lands. Terms, fees and the locker owning the position are checked.
 3. **Buy:** through the Universal Router, with WHYPE wrapping and both Permit2 approvals.
 4. **Sell:** back through the same router.
-5. **Slippage protection:** another wallet moves the price, and the stale quote reverts with balances unchanged.
-6. **Holder rewards:** credited by the other wallet's trade, then claimed from Portfolio for the exact amount.
-7. **Fees and the LP lock:**
+5. **Transaction lifecycle:**
+   - A double click sends one transaction.
+   - If the RPC drops while waiting for the receipt, the button becomes "Check status" and never sends twice.
+   - After a reload, an unresolved transaction is picked up and resolved.
+   - A quote outage is reported as a network problem and the trade can't be sent without a live quote.
+6. **Slippage protection:** another wallet's trade lands first, and the stale quote reverts with balances unchanged.
+7. **Holder rewards:** credited by the other wallet's trade, then claimed from Portfolio for the exact amount.
+8. **Fees and the LP lock:**
    - Fees are distributed, and LP fees collected with liquidity unchanged.
    - Moving the position out of the locker reverts.
-8. **Flexible launch:** a vesting allocation is released after the schedule, measured in chain time.
-9. **Discovery:** Explore search and My launches show both launches.
-10. **Phone layout:** every route fits a phone screen.
+9. **Flexible launch:** a vesting allocation is released after the schedule, measured in chain time.
+10. **Discovery:** Explore search and My launches show both launches.
+11. **Phone layout:** every route fits a phone screen.
 
 `perf.spec.ts` covers Core Web Vitals, main-thread long tasks, JS downloaded and landing-page frame rate, at desktop and phone sizes.
+
+`a11y.spec.ts` runs an axe-core WCAG 2.2 AA scan of every route at desktop and phone size, checks keyboard focus, and checks that under reduced motion nothing keeps animating and neither WebGL layer redraws while idle.
+
+`discovery.spec.ts` measures Explore and Portfolio with many launches. It is skipped unless `E2E_STRESS=1`, and in that mode the fork is not reset:
+
+```powershell
+node e2e/seed-launches.mjs <FACTORY> 1000   # fork only: refuses any other chain
+$env:E2E_STRESS="1"; npx playwright test e2e/discovery.spec.ts
+```
+
+The next normal run reverts the fork to the post-deploy snapshot, removing the seeded launches.

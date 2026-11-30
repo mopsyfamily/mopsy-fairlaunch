@@ -118,6 +118,7 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard {
     error ZeroAddress();
     error HookMismatch();
     error LockFailed();
+    error BadRecipient();
 
     constructor(
         address owner_,
@@ -160,16 +161,14 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard {
         if (!isQuoteAsset[p.quote]) revert QuoteNotAllowed();
         if (p.totalSupply < MIN_SUPPLY || p.totalSupply > MAX_SUPPLY) revert BadSupply();
         if (p.feeRecipient == address(0)) revert ZeroAddress();
+        if (_isInfrastructure(p.feeRecipient)) revert BadRecipient();
         uint256 allocBps;
         uint256 n = p.allocations.length;
         if (n > MAX_ALLOCATIONS) revert BadAllocations();
         for (uint256 i; i < n; ++i) {
             Allocation calldata a = p.allocations[i];
             if (a.beneficiary == address(0) || a.bps == 0) revert BadAllocations();
-            // Infrastructure can never release tokens; a schedule to it would strand them.
-            if (a.beneficiary == address(vault) || a.beneficiary == address(locker) || a.beneficiary == address(this)) {
-                revert BadAllocations();
-            }
+            if (_isInfrastructure(a.beneficiary)) revert BadAllocations();
             if (uint256(a.cliff) + a.vesting == 0) revert BadAllocations(); // allocations must be locked or vested
             allocBps += a.bps;
         }
@@ -230,6 +229,13 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard {
         l.burnedDust = dust;
 
         emit Launched(id, token, msg.sender, p.quote, l.poolId, positionId, p.totalSupply, used, p.startTick, n == 0);
+    }
+
+    /// Protocol and Uniswap contracts can never use tokens sent to them: they would be stranded, or (PoolManager)
+    /// credited to whoever syncs and settles first, since vault release and LP fee collection are permissionless.
+    function _isInfrastructure(address a) private view returns (bool) {
+        return a == address(poolManager) || a == address(positionManager) || a == address(permit2) || a == address(hook)
+            || a == address(locker) || a == address(vault) || a == address(this) || a == DEAD;
     }
 
     function _deployToken(LaunchParams calldata p) private returns (address) {

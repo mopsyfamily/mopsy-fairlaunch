@@ -18,6 +18,8 @@ const SORTS = [
   { value: "fee", label: "Lowest total fee" },
 ] as const;
 
+const PAGE = 24;
+
 export default function ExploreList() {
   const { rows, deployed, isLoading, error } = useAllLaunches();
   const [q, setQ] = useState("");
@@ -25,6 +27,14 @@ export default function ExploreList() {
   const [mode, setMode] = useState<"all" | "fair" | "flex">("all");
   const [sort, setSort] = useState<Sort>("new");
   const [view, setView] = useState<"cards" | "table">("cards");
+  // Render a page at a time: a thousand glass cards is a heavy DOM and a long entrance animation.
+  const [limit, setLimit] = useState(PAGE);
+  const filters = `${q}|${quote}|${mode}|${sort}|${view}`;
+  const [seen, setSeen] = useState(filters);
+  if (seen !== filters) {
+    setSeen(filters); // new filters start again from the first page
+    setLimit(PAGE);
+  }
   const list = useRef<HTMLDivElement>(null);
 
   const quotes = useMemo(() => [...new Set(rows.map((r) => r.quoteSymbol).filter(Boolean))] as string[], [rows]);
@@ -48,13 +58,25 @@ export default function ExploreList() {
     return out.sort(by[sort]);
   }, [rows, q, mode, quote, sort]);
 
+  const visible = shown.slice(0, limit);
+
   // Results settle in whenever the filter or view changes; never on every keystroke frame.
   useGSAP(
     () => {
       if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-      gsap.from("[data-item]", { y: 24, opacity: 0, duration: 0.7, ease: "expo.out", stagger: 0.04 });
+      // Only items not yet animated, and at most ~0.6 s of stagger however many arrive.
+      gsap.from("[data-item]:not([data-in])", {
+        y: 24,
+        opacity: 0,
+        duration: 0.7,
+        ease: "expo.out",
+        stagger: { amount: 0.6 },
+        onComplete() {
+          this.targets().forEach((el: Element) => el.setAttribute("data-in", ""));
+        },
+      });
     },
-    { scope: list, dependencies: [view, mode, quote, sort, shown.length] },
+    { scope: list, dependencies: [view, mode, quote, sort, Math.min(limit, shown.length)] },
   );
 
   const body = !deployed ? (
@@ -77,7 +99,7 @@ export default function ExploreList() {
     <Notice title="Nothing matches.">No launch fits these filters. Clear the search or set the filters back to All.</Notice>
   ) : view === "cards" ? (
     <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
-      {shown.map((r) => (
+      {visible.map((r) => (
         <div key={r.id} data-item>
           <LaunchCard r={r} />
         </div>
@@ -85,7 +107,7 @@ export default function ExploreList() {
     </div>
   ) : (
     <div data-item>
-      <LaunchTable rows={shown} caption="Launches" />
+      <LaunchTable rows={visible} caption="Launches" />
     </div>
   );
 
@@ -144,6 +166,16 @@ export default function ExploreList() {
         </p>
       )}
       <div ref={list}>{body}</div>
+      {visible.length < shown.length && (
+        <div className="mt-8 flex flex-col items-center gap-2">
+          <button className="btn btn-ghost" onClick={() => setLimit((l) => l + PAGE)}>
+            Show {Math.min(PAGE, shown.length - visible.length)} more
+          </button>
+          <p className="num text-[12.5px] text-text-3">
+            Showing {visible.length} of {shown.length}
+          </p>
+        </div>
+      )}
     </>
   );
 }

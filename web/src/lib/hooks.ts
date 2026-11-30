@@ -1,7 +1,9 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
-import { useBlock, useReadContract, useReadContracts } from "wagmi";
+import { useMemo, useSyncExternalStore } from "react";
+import { useQueries, useQuery } from "@tanstack/react-query";
+import { useBlock, useConfig, useReadContract, useReadContracts } from "wagmi";
+import { readContracts } from "wagmi/actions";
 import type { Address } from "viem";
 import { fairLaunchFactoryAbi } from "./abi";
 import { erc20Abi, stateViewAbi } from "./external";
@@ -50,62 +52,131 @@ export type LaunchRow = {
   fdv?: number;
 };
 
+// Launch records and token metadata never change after launch: read once per fixed block of ids and kept for the
+// session. A new launch only reads its own block. Queries marked immutable are skipped by the post-transaction
+// refresh (see TxButton). Only pool prices are live.
+const CHUNK = 100;
+const IMMUTABLE = { immutable: true } as const;
+type Static = { id: number; launch: Launch; name: string; symbol: string; supply: bigint };
+
 /** Launches by id, enriched with token and quote metadata and the live pool price. */
 export function useLaunchRows(ids: number[]) {
-  const launches = useReadContracts({
-    contracts: factory ? ids.map((i) => ({ ...factory, functionName: "getLaunch", args: [BigInt(i)] }) as const) : [],
-    query: { enabled: !!factory && ids.length > 0 },
-  });
-  const ls = (launches.data?.map((r) => r.result).filter(Boolean) ?? []) as Launch[];
+  const config = useConfig();
+  const idKey = ids.join(",");
+  const chunks = useMemo(() => {
+    const m = new Map<number, number[]>();
+    for (const i of idKey ? idKey.split(",").map(Number) : []) {
+      const c = Math.floor(i / CHUNK);
+      if (!m.has(c)) m.set(c, []);
+      m.get(c)!.push(i);
+    }
+    return [...m.values()].map((xs) => xs.sort((a, b) => a - b));
+  }, [idKey]);
 
-  const meta = useReadContracts({
-    contracts: ls.flatMap((l) => [
-      { address: l.token, abi: erc20Abi, functionName: "name" },
-      { address: l.token, abi: erc20Abi, functionName: "symbol" },
-      { address: l.token, abi: erc20Abi, functionName: "totalSupply" },
-      { address: l.quote, abi: erc20Abi, functionName: "symbol" },
-      { address: l.quote, abi: erc20Abi, functionName: "decimals" },
-      { address: V4.stateView, abi: stateViewAbi, functionName: "getSlot0", args: [l.poolId] },
-    ]),
-    query: { enabled: ls.length > 0 },
+  const statics = useQueries({
+    queries: chunks.map((chunk) => ({
+      queryKey: ["launch-static", FACTORY, chunk.join(",")],
+      enabled: !!factory,
+      staleTime: Infinity,
+      gcTime: Infinity,
+      meta: IMMUTABLE,
+      queryFn: async (): Promise<Static[]> => {
+        const ls = (await readContracts(config, {
+          allowFailure: false,
+          contracts: chunk.map((i) => ({ ...factory!, functionName: "getLaunch", args: [BigInt(i)] }) as const),
+        })) as Launch[];
+        const meta = await readContracts(config, {
+          allowFailure: false,
+          contracts: ls.flatMap((l) => [
+            { address: l.token, abi: erc20Abi, functionName: "name" } as const,
+            { address: l.token, abi: erc20Abi, functionName: "symbol" } as const,
+            { address: l.token, abi: erc20Abi, functionName: "totalSupply" } as const,
+          ]),
+        });
+        return ls.map((launch, k) => ({
+          id: chunk[k],
+          launch,
+          name: meta[k * 3] as string,
+          symbol: meta[k * 3 + 1] as string,
+          supply: meta[k * 3 + 2] as bigint,
+        }));
+      },
+    })),
+  });
+  const byId = new Map<number, Static>();
+  for (const q of statics) for (const s of q.data ?? []) byId.set(s.id, s);
+  const known = ids.map((i) => byId.get(i)).filter((s): s is Static => !!s);
+
+  // A handful of quote assets serve every launch: read each one's symbol and decimals once.
+  const quoteKey = [...new Set(known.map((s) => s.launch.quote.toLowerCase()))].sort().join(",");
+  const quotes = useQuery({
+    queryKey: ["quote-meta", quoteKey],
+    enabled: !!quoteKey,
+    staleTime: Infinity,
+    gcTime: Infinity,
+    meta: IMMUTABLE,
+    queryFn: async () => {
+      const qs = quoteKey.split(",") as Address[];
+      const r = await readContracts(config, {
+        allowFailure: false,
+        contracts: qs.flatMap((a) => [
+          { address: a, abi: erc20Abi, functionName: "symbol" } as const,
+          { address: a, abi: erc20Abi, functionName: "decimals" } as const,
+        ]),
+      });
+      return Object.fromEntries(qs.map((a, i) => [a, { symbol: r[i * 2] as string, decimals: r[i * 2 + 1] as number }]));
+    },
   });
 
-  const rows: LaunchRow[] = ls.map((launch, i) => {
-    const m = meta.data?.slice(i * 6, i * 6 + 6).map((r) => r.result);
-    const supply = m?.[2] as bigint | undefined;
-    const quoteDecimals = m?.[4] as number | undefined;
-    const slot0 = m?.[5] as readonly [bigint, number, number, number] | undefined;
-    const tokenIs0 = launch.token.toLowerCase() < launch.quote.toLowerCase();
-    const price = slot0 && quoteDecimals !== undefined ? priceFromSqrt(slot0[0], tokenIs0, quoteDecimals) : undefined;
+  // Live: one slot0 per pool, in a single batched multicall, refreshed every 30 s.
+  const poolKey = known.map((s) => s.launch.poolId).join(",");
+  const prices = useQuery({
+    queryKey: ["pool-prices", poolKey],
+    enabled: !!poolKey,
+    staleTime: 15_000,
+    refetchInterval: 30_000,
+    queryFn: async () => {
+      const r = await readContracts(config, {
+        contracts: known.map((s) => ({ address: V4.stateView, abi: stateViewAbi, functionName: "getSlot0", args: [s.launch.poolId] }) as const),
+      });
+      return Object.fromEntries(known.map((s, i) => [s.launch.poolId, (r[i].result as readonly [bigint, number, number, number] | undefined)?.[0]]));
+    },
+  });
+
+  const rows: LaunchRow[] = known.map((s) => {
+    const q = quotes.data?.[s.launch.quote.toLowerCase()];
+    const sqrt = prices.data?.[s.launch.poolId];
+    const tokenIs0 = s.launch.token.toLowerCase() < s.launch.quote.toLowerCase();
+    const price = sqrt !== undefined && q ? priceFromSqrt(sqrt, tokenIs0, q.decimals) : undefined;
     return {
-      id: ids[i],
-      launch,
-      name: m?.[0] as string | undefined,
-      symbol: m?.[1] as string | undefined,
-      supply,
-      quoteSymbol: m?.[3] as string | undefined,
-      quoteDecimals,
+      id: s.id,
+      launch: s.launch,
+      name: s.name,
+      symbol: s.symbol,
+      supply: s.supply,
+      quoteSymbol: q?.symbol,
+      quoteDecimals: q?.decimals,
       price,
-      fdv: price !== undefined && supply !== undefined ? price * (Number(supply) / 1e18) : undefined,
+      fdv: price !== undefined ? price * (Number(s.supply) / 1e18) : undefined,
     };
   });
 
   return {
     rows,
-    isLoading: launches.isLoading || meta.isLoading,
-    error: launches.error ?? meta.error,
+    isLoading: statics.some((q) => q.isLoading) || quotes.isLoading,
+    error: statics.find((q) => q.error)?.error ?? quotes.error ?? prices.error,
     refetch: () => {
-      launches.refetch();
-      meta.refetch();
+      prices.refetch();
     },
   };
 }
 
-/** Every launch, newest first. shortcut: reads all ids in one multicall; add paging past a few hundred launches. */
-export function useAllLaunches() {
+/** Launches newest first: all of them, or only the latest `limit`. */
+export function useAllLaunches(limit?: number) {
   const p = useProtocol();
   const n = Number(p.count ?? 0n);
-  const ids = Array.from({ length: n }, (_, i) => n - 1 - i);
+  const k = limit === undefined ? n : Math.min(n, limit);
+  const ids = Array.from({ length: k }, (_, i) => n - 1 - i);
   const r = useLaunchRows(ids);
   return { ...r, deployed: p.deployed, isLoading: p.isLoading || r.isLoading, error: p.error ?? r.error };
 }

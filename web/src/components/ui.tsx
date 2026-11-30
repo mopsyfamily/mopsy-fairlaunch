@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import gsap from "gsap";
 import { useGSAP } from "@gsap/react";
-import { BaseError, type Hash } from "viem";
+import { BaseError, ContractFunctionRevertedError, UserRejectedRequestError, type Hash } from "viem";
 import { useQueryClient } from "@tanstack/react-query";
 import { usePublicClient } from "wagmi";
 import { explorer } from "@/lib/chain";
@@ -60,9 +60,10 @@ export function PageHead({ kicker, title, dek, children }: { kicker: string; tit
   );
 }
 
-export function Figure({ label, value, note, tone }: { label: string; value: ReactNode; note?: ReactNode; tone?: "copper" }) {
+/** One dt/dd group; must sit directly inside a <dl>. `fig` marks it for the token page's entrance reveal. */
+export function Figure({ label, value, note, tone, fig }: { label: string; value: ReactNode; note?: ReactNode; tone?: "copper"; fig?: boolean }) {
   return (
-    <div>
+    <div data-fig={fig || undefined}>
       <dt className="label">{label}</dt>
       <dd className={`num mt-2 text-[22px] leading-tight ${tone === "copper" ? "text-copper-hi" : ""}`}>{value}</dd>
       {note && <dd className="mt-1 text-[12.5px] text-text-3">{note}</dd>}
@@ -268,12 +269,45 @@ export function useMagnetic<T extends HTMLElement>(strength = 0.25) {
   return ref;
 }
 
-export const errorText = (e: unknown) =>
-  e instanceof BaseError ? e.shortMessage : e instanceof Error ? e.message.split("\n")[0] : "Transaction failed";
+export const errorText = (e: unknown) => {
+  if (e instanceof BaseError && e.walk((x) => x instanceof UserRejectedRequestError)) return "Cancelled in your wallet. Nothing was sent.";
+  return e instanceof BaseError ? e.shortMessage : e instanceof Error ? e.message.split("\n")[0] : "Transaction failed";
+};
 
-type TxState = { s: "idle" } | { s: "signing" } | { s: "mining"; hash: Hash } | { s: "done"; hash: Hash } | { s: "error"; msg: string };
+/** True when a read failed because the contract reverted, as opposed to the RPC being unreachable. */
+export const isRevert = (e: unknown) => e instanceof BaseError && !!e.walk((x) => x instanceof ContractFunctionRevertedError);
 
-/** Every write goes through here: wallet prompt, wait for the receipt, then show the result with a link. */
+// Sent transactions are remembered until their receipt is seen, so a reload or a dropped RPC never loses one.
+const PENDING = "mopsy:pending-tx";
+type Sent = { hash: Hash; label: string; at: number };
+const readSent = (): Sent[] => {
+  try {
+    return (JSON.parse(localStorage.getItem(PENDING) ?? "[]") as Sent[]).filter((t) => Date.now() - t.at < 86_400_000);
+  } catch {
+    return [];
+  }
+};
+const writeSent = (xs: Sent[]) => {
+  try {
+    localStorage.setItem(PENDING, JSON.stringify(xs));
+  } catch {}
+};
+const rememberSent = (t: Sent) => writeSent([...readSent().filter((x) => x.hash !== t.hash), t]);
+const forgetSent = (hash: Hash) => writeSent(readSent().filter((x) => x.hash !== hash));
+
+type Receipt = Awaited<ReturnType<NonNullable<ReturnType<typeof usePublicClient>>["waitForTransactionReceipt"]>>;
+type TxState =
+  | { s: "idle" }
+  | { s: "signing" }
+  | { s: "mining"; hash: Hash }
+  | { s: "done"; hash: Hash }
+  | { s: "reverted"; hash: Hash }
+  | { s: "unknown"; hash: Hash; msg: string }
+  | { s: "error"; msg: string };
+
+/** Every write goes through here: wallet prompt, wait for the receipt, then show the result with a link.
+ * Once a transaction is sent the button never offers to send it again until its outcome is known: if the RPC
+ * drops while waiting it turns into "Check status", so a swap can't be paid twice by accident. */
 export function TxButton({
   label,
   send,
@@ -285,7 +319,7 @@ export function TxButton({
 }: {
   label: string;
   send: () => Promise<Hash>;
-  onDone?: (receipt: Awaited<ReturnType<NonNullable<ReturnType<typeof usePublicClient>>["waitForTransactionReceipt"]>>) => void;
+  onDone?: (receipt: Receipt) => void;
   disabled?: boolean;
   primary?: boolean;
   block?: boolean;
@@ -295,43 +329,145 @@ export function TxButton({
   const queries = useQueryClient();
   const { ready } = useReady();
   const [st, setSt] = useState<TxState>({ s: "idle" });
+  const inFlight = useRef(false); // a second click can land before React re-renders the disabled button
   const busy = st.s === "signing" || st.s === "mining";
 
-  async function run() {
+  async function settle(hash: Hash) {
+    setSt({ s: "mining", hash });
+    let cancelled = false;
+    let receipt: Receipt;
     try {
-      setSt({ s: "signing" });
-      const hash = await send();
-      setSt({ s: "mining", hash });
-      const receipt = await client!.waitForTransactionReceipt({ hash });
-      if (receipt.status !== "success") throw new Error("Reverted on chain");
-      setSt({ s: "done", hash });
-      // Any confirmed write can change any read (lists, balances, rewards): refresh them all.
-      await queries.invalidateQueries();
-      onDone?.(receipt);
+      receipt = await client!.waitForTransactionReceipt({
+        hash,
+        onReplaced: (r) => {
+          // A wallet "speed up" keeps the action; a wallet "cancel" replaces it with an empty transfer.
+          cancelled = r.reason === "cancelled";
+        },
+      });
     } catch (e) {
-      setSt({ s: "error", msg: errorText(e) });
+      setSt({ s: "unknown", hash, msg: errorText(e) });
+      return;
+    }
+    forgetSent(hash);
+    if (cancelled) return setSt({ s: "error", msg: "Cancelled in your wallet. Nothing was changed." });
+    if (receipt.status !== "success") return setSt({ s: "reverted", hash: receipt.transactionHash });
+    setSt({ s: "done", hash: receipt.transactionHash });
+    // Any confirmed write can change any read (lists, balances, rewards): refresh them all, without blocking the
+    // next click on slow ones (price history scans logs).
+    void queries.invalidateQueries({ predicate: (q) => q.meta?.immutable !== true });
+    onDone?.(receipt);
+  }
+
+  async function run() {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    try {
+      if (st.s === "unknown") return await settle(st.hash);
+      setSt({ s: "signing" });
+      let hash: Hash;
+      try {
+        hash = await send();
+      } catch (e) {
+        return setSt({ s: "error", msg: errorText(e) });
+      }
+      rememberSent({ hash, label, at: Date.now() });
+      await settle(hash);
+    } finally {
+      inFlight.current = false;
     }
   }
+
+  const link = (h: Hash, text: string) => (
+    <a className="num link text-text-2" href={explorer("tx", h)} target="_blank" rel="noreferrer">
+      {text} · {h.slice(0, 12)}…
+    </a>
+  );
 
   return (
     <div className={className}>
       <button
         className={`btn ${primary ? "btn-primary" : "btn-ghost"} ${block ? "w-full" : ""}`}
         onClick={run}
-        disabled={disabled || busy || !ready}
+        disabled={st.s === "unknown" ? false : disabled || busy || !ready}
         aria-busy={busy}
       >
-        {st.s === "signing" ? "Confirm in wallet…" : st.s === "mining" ? "Waiting for block…" : label}
+        {st.s === "signing" ? "Confirm in wallet…" : st.s === "mining" ? "Waiting for block…" : st.s === "unknown" ? "Check status" : label}
       </button>
       <p className="mt-2 min-h-[1.25em] text-[12.5px]" aria-live="polite">
-        {!ready && <span className="text-text-3">Connect a wallet on Elysium to continue.</span>}
-        {ready && (st.s === "mining" || st.s === "done") && (
-          <a className="num link text-text-2" href={explorer("tx", st.hash)} target="_blank" rel="noreferrer">
-            {st.s === "done" ? "Confirmed" : "Sent"} · {st.hash.slice(0, 12)}…
-          </a>
+        {!ready && st.s !== "unknown" && <span className="text-text-3">Connect a wallet on Elysium to continue.</span>}
+        {ready && st.s === "mining" && link(st.hash, "Sent")}
+        {ready && st.s === "done" && link(st.hash, "Confirmed")}
+        {st.s === "reverted" && <span className="text-down">Reverted on chain; only gas was spent. {link(st.hash, "View")}</span>}
+        {st.s === "unknown" && (
+          <span className="text-down">
+            Sent, but its result could not be read ({st.msg}). Check status before sending again. {link(st.hash, "View")}
+          </span>
         )}
         {ready && st.s === "error" && <span className="text-down">{st.msg}</span>}
       </p>
     </div>
+  );
+}
+
+type Recovered = Sent & { status: "pending" | "success" | "reverted" | "unknown" };
+
+/** Transactions sent before the last reload whose outcome was never seen: resolved here, shown until dismissed. */
+export function RecoveredTxs() {
+  const client = usePublicClient();
+  const queries = useQueryClient();
+  const [items, setItems] = useState<Recovered[]>([]);
+
+  useEffect(() => {
+    if (!client) return;
+    let live = true;
+    (async () => {
+      const sent = readSent();
+      if (!sent.length) return;
+      setItems(sent.map((t) => ({ ...t, status: "pending" })));
+      for (const t of sent) {
+        let status: Recovered["status"];
+        try {
+          const r = await client.waitForTransactionReceipt({ hash: t.hash, timeout: 60_000 });
+          status = r.status === "success" ? "success" : "reverted";
+          forgetSent(t.hash);
+        } catch {
+          status = "unknown";
+        }
+        if (!live) return;
+        setItems((xs) => xs.map((x) => (x.hash === t.hash ? { ...x, status } : x)));
+      }
+      await queries.invalidateQueries({ predicate: (q) => q.meta?.immutable !== true });
+    })();
+    return () => {
+      live = false;
+    };
+  }, [client, queries]);
+
+  if (!items.length) return null;
+  const word = { pending: "Waiting for block…", success: "Confirmed", reverted: "Reverted", unknown: "Not found yet" };
+  return (
+    <aside className="glass fixed bottom-4 left-1/2 z-50 w-[min(92vw,420px)] -translate-x-1/2 rounded-2xl p-4 text-[13px]" aria-live="polite">
+      <div className="flex items-baseline justify-between gap-3">
+        <p className="label">Sent before you reloaded</p>
+        <button className="link min-h-11 px-2 text-text-3 hover:text-text" onClick={() => setItems([])}>
+          Dismiss
+        </button>
+      </div>
+      <ul className="mt-1 space-y-1.5">
+        {items.map((t) => (
+          <li key={t.hash} className="flex items-baseline justify-between gap-3">
+            <span className="truncate">{t.label}</span>
+            <a
+              className={`num link shrink-0 ${t.status === "reverted" ? "text-down" : "text-text-2"}`}
+              href={explorer("tx", t.hash)}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {word[t.status]} · {t.hash.slice(0, 10)}…
+            </a>
+          </li>
+        ))}
+      </ul>
+    </aside>
   );
 }

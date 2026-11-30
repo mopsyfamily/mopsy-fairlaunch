@@ -25,9 +25,12 @@ export const transports = {
 
 // Elysium makes ~9 blocks a second: poll for receipts and block updates every second, not wagmi's default 4 s.
 export const POLLING_MS = 1_000;
+// viem packs only 1 KB of calldata per multicall by default, so a list of a thousand launches becomes 100+ RPC
+// requests. 16 KB keeps each eth_call to a few million gas while cutting requests ~16x.
+export const BATCH = { multicall: { batchSize: 16_384 } } as const;
 
 /** Browser-wallet fallback when Privy is not configured. */
-export const wagmiConfig = createConfig({ chains: [chain], connectors: [injected()], transports, ssr: true, pollingInterval: POLLING_MS });
+export const wagmiConfig = createConfig({ chains: [chain], connectors: [injected()], transports, ssr: true, pollingInterval: POLLING_MS, batch: BATCH });
 
 declare module "wagmi" {
   interface Register {

@@ -4,10 +4,10 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { formatUnits, maxUint160, maxUint256, parseUnits, type Address } from "viem";
 import { useAccount, useBalance, usePublicClient, useReadContracts, useWriteContract } from "wagmi";
-import { Segmented, TxButton, errorText } from "@/components/ui";
-import { V4, WHYPE } from "@/lib/chain";
+import { Segmented, TxButton, errorText, isRevert } from "@/components/ui";
+import { V4, WHYPE, chain } from "@/lib/chain";
 import { erc20Abi, permit2Abi, quoterAbi, universalRouterAbi, whypeAbi } from "@/lib/external";
-import { useNow, type LaunchRow } from "@/lib/hooks";
+import { useChainNow, type LaunchRow } from "@/lib/hooks";
 import { exactInSwap, fmt, fmtNum, pct, poolKey } from "@/lib/mopsy";
 
 const SLIPPAGES = ["50", "100", "200"] as const; // bps
@@ -80,9 +80,14 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
       });
       return result[0];
     },
-    retry: false,
+    // A revert means the pool can't fill this size: final. A network error is worth retrying.
+    retry: (n, e) => n < 2 && !isRevert(e),
+    // Re-quote while the form is open, so the minimum shown (and signed) tracks the live pool.
+    staleTime: 0,
+    refetchInterval: 8_000,
   });
-  const out = debounced === amountIn ? quote.data : undefined;
+  // Never sign a minimum from a failed refresh: an errored query keeps its old data.
+  const out = debounced === amountIn && !quote.isError ? quote.data : undefined;
   const minOut = out !== undefined && slipBps !== undefined ? (out * BigInt(10_000 - slipBps)) / 10_000n : undefined;
   const execPrice =
     out !== undefined && amountIn > 0n
@@ -92,7 +97,8 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
       : undefined;
   const impact = execPrice !== undefined && row.price ? (side === "buy" ? execPrice / row.price - 1 : 1 - execPrice / row.price) * 100 : undefined;
 
-  const now = useNow();
+  // Chain time, not this computer's clock: the router deadline and Permit2 expiry are checked against blocks.
+  const now = useChainNow();
   const needErc20 = amountIn > 0n && ((erc20Allow as bigint | undefined) ?? 0n) < amountIn;
   const needP2 = amountIn > 0n && (!p2a || p2a[0] < amountIn || p2a[1] <= now + 60);
   const short = balIn !== undefined && amountIn > balIn;
@@ -107,7 +113,7 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
     step = {
       n: 1,
       label: `Allow Permit2 to move ${symIn ?? ""}`,
-      send: () => writeContractAsync({ address: tokenIn, abi: erc20Abi, functionName: "approve", args: [V4.permit2, maxUint256] }),
+      send: () => writeContractAsync({ chainId: chain.id, address: tokenIn, abi: erc20Abi, functionName: "approve", args: [V4.permit2, maxUint256] }),
     };
   else if (needP2)
     step = {
@@ -115,10 +121,11 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
       label: "Allow the Uniswap router · 30 days",
       send: () =>
         writeContractAsync({
+          chainId: chain.id,
           address: V4.permit2,
           abi: permit2Abi,
           functionName: "approve",
-          args: [tokenIn, V4.universalRouter, maxUint160, Math.floor(Date.now() / 1000) + 30 * 86_400],
+          args: [tokenIn, V4.universalRouter, maxUint160, now + 30 * 86_400],
         }),
     };
   else
@@ -128,10 +135,11 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
       send: () => {
         const { commands, inputs } = exactInSwap(key, zeroForOne, amountIn, minOut!);
         return writeContractAsync({
+          chainId: chain.id,
           address: V4.universalRouter,
           abi: universalRouterAbi,
           functionName: "execute",
-          args: [commands, inputs, BigInt(Math.floor(Date.now() / 1000) + 20 * 60)],
+          args: [commands, inputs, BigInt(now + 20 * 60)],
         });
       },
     };
@@ -189,7 +197,7 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
       <div className="mt-2 rounded-2xl border border-line p-4">
         <p className="text-[12.5px] text-text-3">You receive, at least</p>
         <p className="num mt-2 text-[24px] leading-none" aria-live="polite">
-          {quote.isFetching ? <span className="text-text-3">quoting…</span> : minOut !== undefined ? fmt(minOut, decOut, 6) : "—"}{" "}
+          {quote.isFetching && minOut === undefined ? <span className="text-text-3">quoting…</span> : minOut !== undefined ? fmt(minOut, decOut, 6) : "—"}{" "}
           <span className="text-[14px] text-text-2">{symOut}</span>
         </p>
       </div>
@@ -228,7 +236,13 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
         {row2("Pool LP fee", "1%, to the locked position")}
         {row2("Route", "Universal Router 2.2.0 · Uniswap v4")}
       </dl>
-      {quote.error && <p className="mt-2 text-[12.5px] text-down">No quote: {errorText(quote.error)}. The pool may not hold enough on this side.</p>}
+      {quote.error && (
+        <p className="mt-2 text-[12.5px] text-down">
+          {isRevert(quote.error)
+            ? "No quote: the pool cannot fill this amount on this side."
+            : `Could not reach Elysium for a quote (${errorText(quote.error)}). Retrying.`}
+        </p>
+      )}
       {short && <p className="mt-2 text-[12.5px] text-down">That is more than your balance.</p>}
 
       {amountIn > 0n && (
@@ -253,7 +267,7 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
         block
         label={step.label}
         send={step.send}
-        disabled={amountIn === 0n || short || slipBps === undefined || (!needErc20 && !needP2 && minOut === undefined)}
+        disabled={now === 0 || amountIn === 0n || short || slipBps === undefined || (!needErc20 && !needP2 && minOut === undefined)}
         onDone={() => {
           refresh();
           if (!needErc20 && !needP2) {
@@ -280,7 +294,7 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
             <TxButton
               label="Wrap"
               disabled={!wrapAmt || Number(wrapAmt) <= 0}
-              send={() => writeContractAsync({ address: WHYPE, abi: whypeAbi, functionName: "deposit", value: parseUnits(wrapAmt || "0", 18) })}
+              send={() => writeContractAsync({ chainId: chain.id, address: WHYPE, abi: whypeAbi, functionName: "deposit", value: parseUnits(wrapAmt || "0", 18) })}
               onDone={() => {
                 setWrapAmt("");
                 refresh();

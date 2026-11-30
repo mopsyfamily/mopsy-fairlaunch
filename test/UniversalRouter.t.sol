@@ -122,7 +122,7 @@ contract UniversalRouterForkTest is ForkBase {
         fee = hook.pendingFees(pid) - f0;
         assertEq(t.balanceOf(alice) - tb, 1_000_000 ether);
         assertEq(wb - w.balanceOf(alice), q);
-        assertEq(fee, (q - fee) * 200 / 10_000);
+        assertEq(fee, (q - fee) * 200 / 9_800);
 
         // exact-out sell: exactly 0.01 WHYPE out, fee exactly 3% of it.
         wb = w.balanceOf(alice);
@@ -132,7 +132,7 @@ contract UniversalRouterForkTest is ForkBase {
         _ur(ur, alice, id, false, false, 0.01 ether, uint128(q));
         assertEq(w.balanceOf(alice) - wb, 0.01 ether);
         assertEq(tb - t.balanceOf(alice), q);
-        assertEq(hook.pendingFees(pid) - f0, 0.01 ether * 300 / 10_000);
+        assertEq(hook.pendingFees(pid) - f0, uint256(0.01 ether) * 300 / 9_700);
 
         // Router keeps nothing; hook claims back every pending fee.
         assertEq(w.balanceOf(ur), 0);

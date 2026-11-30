@@ -1,4 +1,4 @@
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page, type Request } from "@playwright/test";
 import { getAddress, parseEther, parseAbi, type Address } from "viem";
 import { fairLaunchFactoryAbi, fairLaunchHookAbi, launchTokenAbi, vestingVaultAbi } from "../src/lib/abi";
 import { HOLDER, TRADER, erc20, rpc, warp } from "./chain";
@@ -67,7 +67,7 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
 
     await rejectNextTx(A);
     await launch.click();
-    await expect(A.getByText("User rejected the request.")).toBeVisible();
+    await expect(A.getByText("Cancelled in your wallet. Nothing was sent.")).toBeVisible();
     expect(await launchCount()).toBe(before);
 
     await launch.click();
@@ -127,50 +127,110 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     expect(await bal(fair, TRADER)).toBeLessThan(t0);
   });
 
-  test("slippage protection: a stale quote reverts instead of filling at a worse price", async ({ browser }) => {
+  test("transaction lifecycle: one send per click, dropped RPC, reload recovery, quote outage", async () => {
+    const nErr = errorsA.length;
+    const isRpc = (u: URL) => u.port === "8545";
+    const method = (r: Request) => (JSON.parse(r.postData() ?? "{}") as { method?: string }).method;
     await A.getByRole("radio", { name: "Buy" }).click();
-    await A.getByRole("radio", { name: "0.5%" }).click();
-    await A.getByLabel("You pay").fill("1");
+    const pay = A.getByLabel("You pay");
     const buy = A.getByRole("button", { name: "Buy FFAIR" });
-    await expect(buy).toBeEnabled(); // quoted
 
-    // Another wallet moves the price before A sends.
+    // Double click: exactly one transaction.
+    let sent = await sentCount(A);
+    await pay.fill("0.5");
+    await expect(buy).toBeEnabled();
+    const tA = await bal(fair, TRADER);
+    await buy.dblclick();
+    await expect.poll(() => bal(fair, TRADER)).toBeGreaterThan(tA);
+    await expect(pay).toHaveValue(""); // cleared once confirmed
+    expect(await sentCount(A)).toBe(sent + 1);
+
+    // The RPC drops while waiting for the receipt: the button turns into "Check status", never a second send.
+    sent = await sentCount(A);
+    const t0 = await bal(fair, TRADER);
+    await A.route(isRpc, (route) => (method(route.request()) === "eth_getTransactionReceipt" ? route.abort() : route.continue()));
+    await pay.fill("0.5");
+    await expect(buy).toBeEnabled();
+    await buy.click();
+    const check = A.getByRole("button", { name: "Check status" });
+    await expect(check).toBeVisible();
+    await expect(A.getByText(/Check status before sending again/)).toBeVisible();
+    await expect.poll(() => bal(fair, TRADER)).toBeGreaterThan(t0); // it did land
+    expect(await sentCount(A)).toBe(sent + 1);
+    await A.unroute(isRpc);
+    await check.click();
+    await expect(check).toHaveCount(0); // resolved: the receipt was found
+    await expect(pay).toHaveValue(""); // and handled as a confirmed trade
+    expect(await sentCount(A)).toBe(sent + 1);
+
+    // Reload while a transaction is unresolved: it is picked up again and resolved after the reload.
+    const t1 = await bal(fair, TRADER);
+    await A.route(isRpc, (route) => (method(route.request()) === "eth_getTransactionReceipt" ? route.abort() : route.continue()));
+    await pay.fill("0.5");
+    await expect(buy).toBeEnabled();
+    await buy.click();
+    await expect(A.getByRole("button", { name: "Check status" })).toBeVisible();
+    await expect.poll(() => bal(fair, TRADER)).toBeGreaterThan(t1);
+    await A.unroute(isRpc);
+    await A.reload();
+    const panel = A.getByRole("complementary").filter({ hasText: "Sent before you reloaded" });
+    await expect(panel).toContainText("Buy FFAIR");
+    await expect(panel).toContainText("Confirmed");
+    await panel.getByRole("button", { name: "Dismiss" }).click();
+    await expect(panel).toHaveCount(0);
+
+    // Quote outage: a network failure is reported as such and the trade cannot be sent without a live quote.
+    await A.getByRole("radio", { name: "Buy" }).click();
+    const quoter = "379f556c5a748bd7cc9baf0f7a344094ac1814f5";
+    const quoteCall = (r: Request) => method(r) === "eth_call" && (r.postData() ?? "").toLowerCase().includes(quoter);
+    await A.route(isRpc, (route) => (quoteCall(route.request()) ? route.abort() : route.continue()));
+    await A.getByLabel("You pay").fill("0.25");
+    await expect(A.getByText(/Could not reach Elysium for a quote/)).toBeVisible();
+    await expect(A.getByRole("button", { name: "Buy FFAIR" })).toBeDisabled();
+    await A.unroute(isRpc);
+    await expect(A.getByRole("button", { name: "Buy FFAIR" })).toBeEnabled({ timeout: 20_000 }); // next refresh
+    await A.getByLabel("You pay").fill("");
+
+    // The deliberate aborts above log network errors; nothing else may.
+    const mine = errorsA.splice(nErr);
+    expect(mine.filter((e) => !/Failed to load resource|ERR_FAILED|Failed to fetch|HTTP request failed/i.test(e)), mine.join("\n")).toEqual([]);
+  });
+
+  test("slippage protection: a quote made stale by another trade reverts instead of filling worse", async ({ browser }) => {
+    // B gets ready to buy 20 WHYPE of FFAIR.
     const ctxB = await browser.newContext();
     await injectWallet(ctxB, HOLDER);
     const B = await ctxB.newPage();
-    const errorsB: string[] = [];
-    B.on("console", (m) => m.type() === "error" && errorsB.push(m.text()));
     await B.goto(`/token/${fair}`);
     await B.getByRole("button", { name: "Connect wallet" }).click();
     await expect(B.getByRole("button", { name: /Connected to Elysium/ })).toBeVisible();
     await B.getByLabel("HYPE to wrap").fill("30");
     await B.getByRole("button", { name: "Wrap", exact: true }).click();
-    await B.waitForTimeout(6000);
-    if ((await bal(WHYPE, HOLDER)) === 0n)
-      console.log(
-        "DIAG wallet B sent",
-        await sentCount(B),
-        "| panel:",
-        (await B.locator("section", { has: B.locator("#trade-title") }).innerText()).replace(/\s+/g, " "),
-        "| console:",
-        errorsB.join(" | "),
-      );
     await expect.poll(() => bal(WHYPE, HOLDER)).toBe(parseEther("30"));
     await B.getByLabel("You pay").fill("20");
     await B.getByRole("button", { name: "Allow Permit2 to move WHYPE" }).click();
     await expect(B.getByRole("button", { name: /Allow the Uniswap router/ })).toBeEnabled();
     await B.getByRole("button", { name: /Allow the Uniswap router/ }).click();
-    await expect(B.getByRole("button", { name: "Buy FFAIR" })).toBeEnabled();
-    await B.getByRole("button", { name: "Buy FFAIR" }).click();
-    await expect.poll(() => bal(fair, HOLDER)).toBeGreaterThan(0n);
-    await ctxB.close();
+    const buyB = B.getByRole("button", { name: "Buy FFAIR" });
+    await expect(buyB).toBeEnabled();
 
+    // A quotes 1 WHYPE at 0.5% slippage.
+    await A.getByRole("radio", { name: "Buy" }).click();
+    await A.getByRole("radio", { name: "0.5%" }).click();
+    await A.getByLabel("You pay").fill("1");
+    const buy = A.getByRole("button", { name: "Buy FFAIR" });
+    await expect(buy).toBeEnabled();
+
+    // B's trade goes first; A sends a moment later, before any re-quote can see it.
     const t0 = await bal(fair, TRADER);
     const w0 = await bal(WHYPE, TRADER);
+    await buyB.click();
     await buy.click();
+    await expect.poll(() => bal(fair, HOLDER)).toBeGreaterThan(0n);
     await expect(A.getByText(/reverted|TooLittleReceived|execution/i).first()).toBeVisible();
     expect(await bal(fair, TRADER)).toBe(t0);
     expect(await bal(WHYPE, TRADER)).toBe(w0);
+    await ctxB.close();
   });
 
   test("holder rewards: the other wallet's trade credited A, and A claims it from Portfolio", async () => {

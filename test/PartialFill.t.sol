@@ -86,7 +86,7 @@ contract PartialFillForkTest is ForkBase {
         uint256 paid = uint256(-_q(d));
         assertLt(got, 500_000_000 ether, "partial fill");
         assertGt(got, 0);
-        assertEq(fee, (paid - fee) * 200 / 10_000, "2% of executed quote");
+        assertEq(fee, (paid - fee) * 200 / 9_800, "2% of the gross executed quote");
     }
 
     /// Any mode, size and price limit: either the swap reverts with PartialFill (quote-specified modes only),
@@ -109,9 +109,9 @@ contract PartialFillForkTest is ForkBase {
             uint256 q = _q(d) < 0 ? uint256(-_q(d)) : uint256(_q(d));
             if (quoteSpecified) {
                 assertEq(q, amount, "full fill of the specified quote");
-                assertEq(fee, amount * bps / 10_000);
+                assertEq(fee, exactIn ? amount * bps / 10_000 : amount * bps / (10_000 - bps));
             } else if (buy) {
-                assertEq(fee, (q - fee) * bps / 10_000); // caller paid executed + fee
+                assertEq(fee, (q - fee) * bps / (10_000 - bps)); // caller paid executed + fee; fee is bps of that gross
             } else {
                 assertEq(fee, (q + fee) * bps / 10_000); // caller got executed - fee
             }

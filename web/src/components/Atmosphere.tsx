@@ -73,37 +73,66 @@ void main() {
 
 const VERT = `attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }`;
 
-function compile(gl: WebGLRenderingContext, type: number, src: string) {
-  const s = gl.createShader(type)!;
-  gl.shaderSource(s, src);
-  gl.compileShader(s);
-  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) ?? "shader");
-  return s;
-}
-
 export default function Atmosphere() {
   const ref = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
-    const canvas = ref.current!;
-    delete canvas.dataset.fallback;
-    const gl = canvas.getContext("webgl", { antialias: false, alpha: false, powerPreference: "low-power" });
-    if (!gl || gl.isContextLost()) {
-      canvas.dataset.fallback = "1"; // CSS gradient fallback takes over
-      return;
-    }
-    let prog: WebGLProgram;
-    try {
-      prog = gl.createProgram()!;
-      gl.attachShader(prog, compile(gl, gl.VERTEX_SHADER, VERT));
-      gl.attachShader(prog, compile(gl, gl.FRAGMENT_SHADER, FRAG));
-      gl.linkProgram(prog);
-      gl.useProgram(prog);
-    } catch {
+    // Creating the first WebGL context starts the GPU process and can block for hundreds of ms: do it after the first
+    // frame is painted, so it never delays first paint.
+    let cleanup = () => {};
+    let t = 0;
+    const f = requestAnimationFrame(() => {
+      t = window.setTimeout(() => (cleanup = start(ref.current!)));
+    });
+    return () => {
+      cancelAnimationFrame(f);
+      clearTimeout(t);
+      cleanup();
+    };
+  }, []);
+
+  return (
+    <div aria-hidden className="atmosphere">
+      <canvas ref={ref} className="atmosphere-canvas" />
+    </div>
+  );
+}
+
+/** Starts the light field on `canvas`; returns its cleanup. */
+function start(canvas: HTMLCanvasElement): () => void {
+  delete canvas.dataset.fallback;
+  const gl = canvas.getContext("webgl", { antialias: false, alpha: false, powerPreference: "low-power" });
+  if (!gl || gl.isContextLost()) {
+    canvas.dataset.fallback = "1"; // CSS gradient fallback takes over
+    return () => {};
+  }
+  // Compiling this shader can take ~0.7 s on some GPUs. Queue the compile and link without asking for their status
+  // (asking forces the browser to wait), then start once the driver is done: with KHR_parallel_shader_compile
+  // that happens off the main thread, otherwise on the next frame, after first paint. Until then the page shows
+  // its plain background.
+  const vs = gl.createShader(gl.VERTEX_SHADER)!;
+  const fs = gl.createShader(gl.FRAGMENT_SHADER)!;
+  const prog = gl.createProgram()!;
+  gl.shaderSource(vs, VERT);
+  gl.shaderSource(fs, FRAG);
+  gl.compileShader(vs);
+  gl.compileShader(fs);
+  gl.attachShader(prog, vs);
+  gl.attachShader(prog, fs);
+  gl.linkProgram(prog);
+  const parallel = gl.getExtension("KHR_parallel_shader_compile");
+
+  let raf = 0;
+  let buf: WebGLBuffer | null = null;
+  let stop = () => {};
+
+  const begin = () => {
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
       canvas.dataset.fallback = "1";
       return;
     }
-    const buf = gl.createBuffer();
+    gl.useProgram(prog);
+    buf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     const loc = gl.getAttribLocation(prog, "p");
@@ -115,7 +144,9 @@ export default function Atmosphere() {
     // The glow is soft by nature: render at reduced resolution and let the browser upscale.
     const mobile = window.matchMedia("(max-width: 767px)").matches;
     const scale = Math.min(window.devicePixelRatio, 2) * (mobile ? 0.45 : 0.6);
+    let last = ""; // under reduced motion the frame only changes with the palette or size: skip identical redraws
     const resize = () => {
+      last = "";
       canvas.width = Math.round(window.innerWidth * scale);
       canvas.height = Math.round(window.innerHeight * scale);
       gl.viewport(0, 0, canvas.width, canvas.height);
@@ -126,14 +157,18 @@ export default function Atmosphere() {
 
     const still = prefersReducedMotion();
     const start = performance.now();
-    let raf = 0;
     const frame = () => {
+      raf = requestAnimationFrame(frame);
+      if (still) {
+        const key = `${atmosphere.palette},${atmosphere.intensity},${atmosphere.drift}`;
+        if (key === last) return;
+        last = key;
+      }
       gl.uniform1f(uTime, still ? 12.0 : (performance.now() - start) / 1000);
       gl.uniform1f(uPal, atmosphere.palette);
       gl.uniform1f(uInt, atmosphere.intensity);
       gl.uniform1f(uDrift, atmosphere.drift);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
-      raf = requestAnimationFrame(frame);
     };
     const onVis = () => {
       cancelAnimationFrame(raf);
@@ -142,21 +177,26 @@ export default function Atmosphere() {
     document.addEventListener("visibilitychange", onVis);
     raf = requestAnimationFrame(frame);
     canvas.dataset.ready = "1";
-
-    return () => {
-      // Don't force-lose the context: effects can re-run on the same canvas (React dev Strict Mode),
-      // and a lost context would leave a dead canvas over the page. The browser frees it with the canvas.
-      cancelAnimationFrame(raf);
+    stop = () => {
       window.removeEventListener("resize", resize);
       document.removeEventListener("visibilitychange", onVis);
-      gl.deleteBuffer(buf);
-      gl.deleteProgram(prog);
     };
-  }, []);
+  };
 
-  return (
-    <div aria-hidden className="atmosphere">
-      <canvas ref={ref} className="atmosphere-canvas" />
-    </div>
-  );
+  const wait = () => {
+    if (parallel && !gl.getProgramParameter(prog, parallel.COMPLETION_STATUS_KHR)) raf = requestAnimationFrame(wait);
+    else begin();
+  };
+  raf = requestAnimationFrame(wait);
+
+  return () => {
+    // Don't force-lose the context: effects can re-run on the same canvas (React dev Strict Mode),
+    // and a lost context would leave a dead canvas over the page. The browser frees it with the canvas.
+    cancelAnimationFrame(raf);
+    stop();
+    if (buf) gl.deleteBuffer(buf);
+    gl.deleteProgram(prog);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+  };
 }

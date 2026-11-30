@@ -9,7 +9,7 @@ import { usePublicClient, useWriteContract } from "wagmi";
 import { NotDeployed, PageHead, Segmented, Select, TxButton } from "@/components/ui";
 import { useReady } from "@/components/Wallet";
 import { fairLaunchFactoryAbi } from "@/lib/abi";
-import { FACTORY } from "@/lib/chain";
+import { FACTORY, chain } from "@/lib/chain";
 import { useQuoteAssets } from "@/lib/hooks";
 import { MAX_ALLOCATIONS, MAX_FEE_BPS, fdvAtTick, fmtNum, pct, startTickFor } from "@/lib/mopsy";
 
@@ -142,7 +142,7 @@ export default function CreateWizard() {
     // Simulate first: contract errors (BadTick, FeeTooHigh, …) surface by name before the wallet opens.
     const call = { address: FACTORY!, abi: fairLaunchFactoryAbi, functionName: "launch", args: [params()] } as const;
     await client!.simulateContract({ ...call, account: address });
-    return writeContractAsync(call);
+    return writeContractAsync({ ...call, chainId: chain.id });
   }
 
   const set = (i: number, k: keyof Alloc, v: string) => setAllocs((xs) => xs.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
@@ -182,10 +182,10 @@ export default function CreateWizard() {
                   onClick={() => (i <= step ? go(i) : go(step + 1))}
                   disabled={i > step + 1}
                   aria-current={i === step ? "step" : undefined}
-                  className="group block w-full text-left disabled:cursor-not-allowed"
+                  className="group block w-full py-3 text-left disabled:cursor-not-allowed sm:py-0"
                 >
                   <span className={`block h-[3px] rounded-full transition-colors duration-500 ${i < step ? "bg-copper" : i === step ? "bg-text" : "bg-white/10"}`} />
-                  <span className={`mt-2.5 hidden text-[12px] font-semibold sm:block ${i === step ? "text-text" : "text-text-3 group-enabled:group-hover:text-text-2"}`}>
+                  <span className={`sr-only text-[12px] font-semibold sm:not-sr-only sm:mt-2.5 sm:block ${i === step ? "text-text" : "text-text-3 group-enabled:group-hover:text-text-2"}`}>
                     {String(i + 1).padStart(2, "0")} · {s.title}
                   </span>
                 </button>

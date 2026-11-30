@@ -6,6 +6,7 @@ import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import {IUnlockCallback} from "@uniswap/v4-core/src/interfaces/callback/IUnlockCallback.sol";
 import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
 import {SafeCast} from "@uniswap/v4-core/src/libraries/SafeCast.sol";
+import {TransientStateLibrary} from "@uniswap/v4-core/src/libraries/TransientStateLibrary.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {PoolId, PoolIdLibrary} from "@uniswap/v4-core/src/types/PoolId.sol";
 import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
@@ -27,13 +28,15 @@ import {LaunchToken} from "./LaunchToken.sol";
 /// the specified side (exact-in buy, exact-out sell) the swap must fill completely or it reverts; when the quote is
 /// the unspecified side the fee is computed from the executed delta, so partial fills pay pro rata.
 /// The holder share (`rewardBps`) is credited to holders inside the swap, before the trader's own balance changes,
-/// so nobody can join just before a lump-sum payout. `distribute` (permissionless) only moves the already-allocated
+/// so nobody can join just before a lump-sum payout. It is credited only when the PoolManager has no open deltas
+/// (no flash-borrowed reserves); otherwise it goes to the fee recipient. Every mode charges bps of the gross quote. `distribute` (permissionless) only moves the already-allocated
 /// quote out of the PoolManager: holder share to the token contract, the rest to the launch's fee recipient.
 /// Only the factory can register and initialize pools with this hook. No owner, no setters, no upgrade path.
 /// The hook never touches liquidity (no liquidity callbacks), so it cannot affect LP principal.
 contract FairLaunchHook is IHooks, IUnlockCallback {
     using PoolIdLibrary for PoolKey;
     using SafeCast for uint256;
+    using TransientStateLibrary for IPoolManager;
     using SafeERC20 for IERC20;
 
     uint16 public constant MAX_FEE_BPS = 500;
@@ -158,7 +161,7 @@ contract FairLaunchHook is IHooks, IUnlockCallback {
         bool specifiedIs0 = (params.amountSpecified < 0) == params.zeroForOne;
         if (specifiedIs0 != c.quoteIs0) return (IHooks.beforeSwap.selector, BeforeSwapDeltaLibrary.ZERO_DELTA, 0);
         uint256 amount = params.amountSpecified < 0 ? uint256(-params.amountSpecified) : uint256(params.amountSpecified);
-        uint256 fee = _take(id, c, key, params.zeroForOne, amount);
+        uint256 fee = _take(id, c, key, params.zeroForOne, amount, params.amountSpecified > 0);
         return (IHooks.beforeSwap.selector, toBeforeSwapDelta(fee.toInt128(), 0), 0);
     }
 
@@ -176,7 +179,7 @@ contract FairLaunchHook is IHooks, IUnlockCallback {
         if (specifiedIs0 == c.quoteIs0) {
             uint256 abs =
                 params.amountSpecified < 0 ? uint256(-params.amountSpecified) : uint256(params.amountSpecified);
-            uint256 charged = abs * _bps(c, params.zeroForOne) / BPS;
+            uint256 charged = _fee(c, params.zeroForOne, abs, params.amountSpecified > 0);
             int128 executed = specifiedIs0 ? delta.amount0() : delta.amount1();
             // exact-in: executed = amountSpecified + fee (< 0); exact-out: executed = amountSpecified + fee (> 0).
             if (charged != 0 && int256(executed) != params.amountSpecified + int256(charged)) revert PartialFill();
@@ -184,23 +187,42 @@ contract FairLaunchHook is IHooks, IUnlockCallback {
         }
         int128 q = c.quoteIs0 ? delta.amount0() : delta.amount1();
         uint256 amount = q < 0 ? uint256(uint128(-q)) : uint256(uint128(q));
-        uint256 fee = _take(id, c, key, params.zeroForOne, amount);
+        uint256 fee = _take(id, c, key, params.zeroForOne, amount, params.amountSpecified > 0);
         return (IHooks.afterSwap.selector, fee.toInt128());
     }
 
-    function _take(PoolId id, PoolConfig storage c, PoolKey calldata key, bool zeroForOne, uint256 amount)
-        private
-        returns (uint256 fee)
-    {
-        fee = amount * _bps(c, zeroForOne) / BPS;
+    function _take(
+        PoolId id,
+        PoolConfig storage c,
+        PoolKey calldata key,
+        bool zeroForOne,
+        uint256 amount,
+        bool exactOut
+    ) private returns (uint256 fee) {
+        fee = _fee(c, zeroForOne, amount, exactOut);
         if (fee == 0) return 0;
+        // Holder credit is pro rata to balances at this moment. Inside an unlock the PoolManager's reserves (excluded
+        // from rewards) can be borrowed for free, inflating the caller's share of their own fee. Any such borrow is
+        // an unsettled delta, so credit holders only when none is open; otherwise the share goes to the recipient.
+        // Read before the mint below, which opens the hook's own delta.
+        bool canCredit = poolManager.getNonzeroDeltaCount() == 0;
         Currency quote = c.quoteIs0 ? key.currency0 : key.currency1;
         poolManager.mint(address(this), quote.toId(), fee);
         pendingFees[id] += fee;
         uint256 toHolders = fee * c.rewardBps / BPS;
         // Credited now, before the trader's tokens move. Refused (too little eligible supply) -> fee recipient.
-        if (toHolders != 0 && LaunchToken(c.launchToken).notifyReward(toHolders)) pendingHolderFees[id] += toHolders;
+        if (toHolders != 0 && canCredit && LaunchToken(c.launchToken).notifyReward(toHolders)) {
+            pendingHolderFees[id] += toHolders;
+        }
         emit FeeTaken(id, zeroForOne == c.quoteIs0, fee);
+    }
+
+    /// The fee is always `bps` of the trader's gross quote amount. Exact-in amounts (and exact-in sell output) are
+    /// already gross; exact-out amounts are net of the fee (sell output received, buy input reaching the pool), so
+    /// they are grossed up: fee = net * bps / (1 - bps).
+    function _fee(PoolConfig storage c, bool zeroForOne, uint256 amount, bool exactOut) private view returns (uint256) {
+        uint256 bps = _bps(c, zeroForOne);
+        return exactOut ? amount * bps / (BPS - bps) : amount * bps / BPS;
     }
 
     /// Buy = quote in; zeroForOne sends currency0 in.

@@ -10,7 +10,7 @@ import { useAccount, useReadContracts, useWriteContract } from "wagmi";
 import { PriceChart } from "@/components/PriceChart";
 import { Addr, Figure, NotDeployed, Notice, Skeleton, TxButton, Words } from "@/components/ui";
 import { fairLaunchHookAbi, launchTokenAbi, permanentLPLockerAbi, vestingVaultAbi } from "@/lib/abi";
-import { FACTORY, V4, explorer } from "@/lib/chain";
+import { FACTORY, V4, chain, explorer } from "@/lib/chain";
 import { positionManagerAbi } from "@/lib/external";
 import { usePriceHistory } from "@/lib/history";
 import { useLaunchIdOf, useLaunchRows, useChainNow, useProtocol, type LaunchRow } from "@/lib/hooks";
@@ -145,18 +145,10 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
           </p>
         </div>
         <dl className="grid grid-cols-2 gap-x-8 gap-y-6 self-end lg:col-span-4">
-          <div data-fig>
-            <Figure label={`Price · ${row.quoteSymbol}`} value={row.price !== undefined ? fmtNum(row.price, 6) : "…"} tone="copper" />
-          </div>
-          <div data-fig>
-            <Figure label={`Fully diluted · ${row.quoteSymbol}`} value={row.fdv !== undefined ? fmtNum(row.fdv, 4) : "…"} note={`${fmt(row.supply, 18, 0)} supply`} />
-          </div>
-          <div data-fig>
-            <Figure label="Buy / sell fee" value={`${pct(l.buyFeeBps)} / ${pct(l.sellFeeBps)}`} note={`${pct(l.rewardBps)} to holders`} />
-          </div>
-          <div data-fig>
-            <Figure label="Liquidity" value={pct(l.liquidityBps)} note="of supply, locked forever" />
-          </div>
+          <Figure fig label={`Price · ${row.quoteSymbol}`} value={row.price !== undefined ? fmtNum(row.price, 6) : "…"} tone="copper" />
+          <Figure fig label={`Fully diluted · ${row.quoteSymbol}`} value={row.fdv !== undefined ? fmtNum(row.fdv, 4) : "…"} note={`${fmt(row.supply, 18, 0)} supply`} />
+          <Figure fig label="Buy / sell fee" value={`${pct(l.buyFeeBps)} / ${pct(l.sellFeeBps)}`} note={`${pct(l.rewardBps)} to holders`} />
+          <Figure fig label="Liquidity" value={pct(l.liquidityBps)} note="of supply, locked forever" />
         </dl>
       </header>
 
@@ -195,12 +187,12 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
               <TxButton
                 label="Send trading fees"
                 disabled={!pending}
-                send={() => writeContractAsync({ address: hook, abi: fairLaunchHookAbi, functionName: "distribute", args: [l.poolId] })}
+                send={() => writeContractAsync({ chainId: chain.id, address: hook, abi: fairLaunchHookAbi, functionName: "distribute", args: [l.poolId] })}
                 onDone={all}
               />
               <TxButton
                 label="Collect LP fees"
-                send={() => writeContractAsync({ address: locker, abi: permanentLPLockerAbi, functionName: "collectFees", args: [l.positionId] })}
+                send={() => writeContractAsync({ chainId: chain.id, address: locker, abi: permanentLPLockerAbi, functionName: "collectFees", args: [l.positionId] })}
                 onDone={all}
               />
             </div>
@@ -230,7 +222,7 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
                       <TxButton
                         label="Release vested"
                         disabled={Number(s.cliff) > now || s.released === s.total}
-                        send={() => writeContractAsync({ address: vault, abi: vestingVaultAbi, functionName: "release", args: [BigInt(id)] })}
+                        send={() => writeContractAsync({ chainId: chain.id, address: vault, abi: vestingVaultAbi, functionName: "release", args: [BigInt(id)] })}
                         onDone={all}
                       />
                     </li>
@@ -284,7 +276,7 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
                   block
                   label="Claim rewards"
                   disabled={!claimable}
-                  send={() => writeContractAsync({ address: l.token, abi: launchTokenAbi, functionName: "claimRewards" })}
+                  send={() => writeContractAsync({ chainId: chain.id, address: l.token, abi: launchTokenAbi, functionName: "claimRewards" })}
                   onDone={all}
                 />
               )}

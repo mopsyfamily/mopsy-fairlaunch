@@ -1,7 +1,7 @@
 "use client";
 
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import * as THREE from "three";
 import { core, prefersReducedMotion } from "@/lib/atmosphere";
 
@@ -151,7 +151,8 @@ function Core({ detail, still }: { detail: number; still: boolean }) {
     if (!g || !ring.current || !mat.current || !ringMatRef.current) return;
     const t = state.clock.elapsedTime;
     if (!still) uniforms.current.uTime.value = t;
-    const k = 1 - Math.pow(0.0015, dt); // frame-rate independent easing toward the scroll-driven targets
+    // Frame-rate independent easing toward the scroll-driven targets; under reduced motion, straight there.
+    const k = still ? 1 : 1 - Math.pow(0.0015, dt);
     const tx = core.x * (viewport.width / 2);
     const ty = core.y * (viewport.height / 2);
     g.position.x += (tx - g.position.x) * k;
@@ -195,12 +196,33 @@ class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
 }
 
 /** Fixed full-viewport stage for the Core on the landing page. Pointer events pass through. */
+/** Compiles every shader in the scene off the main thread (KHR_parallel_shader_compile) before the first frame,
+ * so the Core never stalls scrolling or input with a synchronous compile. */
+function Warm({ onReady }: { onReady: () => void }) {
+  const { gl, scene, camera, invalidate } = useThree();
+  useEffect(() => {
+    let on = true;
+    const done = () => {
+      if (!on) return;
+      onReady();
+      invalidate();
+    };
+    gl.compileAsync(scene, camera).then(done, done);
+    return () => {
+      on = false;
+    };
+  }, [gl, scene, camera, invalidate, onReady]);
+  return null;
+}
+
 export default function MopsyCore() {
   const mobile = typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches;
   const still = prefersReducedMotion();
   // Building the geometry and compiling the shaders takes a few hundred ms of main thread: start it once the
   // page is idle, after first paint and the intro, so it never blocks loading or the first interactions.
   const [ready, setReady] = useState(false);
+  const [compiled, setCompiled] = useState(false);
+  const onCompiled = useCallback(() => setCompiled(true), []);
   useEffect(() => {
     const ric = window.requestIdleCallback ?? ((cb: () => void) => window.setTimeout(cb, 300));
     const cancel = window.cancelIdleCallback ?? window.clearTimeout;
@@ -212,6 +234,8 @@ export default function MopsyCore() {
     <div aria-hidden className="pointer-events-none fixed inset-0 -z-10">
       <Boundary>
         <Canvas
+          // Reduced motion: the scene is static, so render only when R3F is told something changed (mount, resize).
+          frameloop={!compiled ? "never" : still ? "demand" : "always"}
           dpr={mobile ? [1, 1.25] : [1, 1.75]}
           camera={{ position: [0, 0, 6], fov: 35 }}
           gl={{ antialias: !mobile, alpha: true, powerPreference: "high-performance" }}
@@ -223,6 +247,7 @@ export default function MopsyCore() {
           <StudioEnvironment />
           {/* Icosphere detail n has 60·n² vertices, each running 6 noise evaluations: 40 ≈ 98k on desktop, 28 on phones. */}
           <Core detail={mobile ? 28 : 40} still={still} />
+          <Warm onReady={onCompiled} />
         </Canvas>
       </Boundary>
     </div>

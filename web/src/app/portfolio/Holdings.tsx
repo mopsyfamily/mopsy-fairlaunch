@@ -8,6 +8,7 @@ import { ConnectButton } from "@/components/Wallet";
 import { launchTokenAbi, vestingVaultAbi } from "@/lib/abi";
 import { useAllLaunches, useChainNow, useProtocol } from "@/lib/hooks";
 import { date, fmt, fmtNum } from "@/lib/mopsy";
+import { chain } from "@/lib/chain";
 
 type Schedule = { token: Address; beneficiary: Address; total: bigint; released: bigint; start: bigint; cliff: bigint; end: bigint };
 
@@ -155,7 +156,7 @@ export default function Holdings() {
                 <TxButton
                   label="Claim"
                   disabled={!rew}
-                  send={() => writeContractAsync({ address: r.launch.token, abi: launchTokenAbi, functionName: "claimRewards" })}
+                  send={() => writeContractAsync({ chainId: chain.id, address: r.launch.token, abi: launchTokenAbi, functionName: "claimRewards" })}
                   onDone={refresh}
                 />
               </li>
@@ -192,7 +193,7 @@ export default function Holdings() {
                   <TxButton
                     label="Release vested"
                     disabled={Number(s.cliff) > now || s.released === s.total}
-                    send={() => writeContractAsync({ address: vault!, abi: vestingVaultAbi, functionName: "release", args: [BigInt(id)] })}
+                    send={() => writeContractAsync({ chainId: chain.id, address: vault!, abi: vestingVaultAbi, functionName: "release", args: [BigInt(id)] })}
                     onDone={refresh}
                   />
                 </li>
