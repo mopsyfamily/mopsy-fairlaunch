@@ -8,6 +8,7 @@ import { anvil, rpc } from "./chain";
  * (anvil consumes a snapshot on revert).
  */
 export default async function globalSetup() {
+  if (process.env.E2E_PRELAUNCH) return; // pre-launch build: no factory, no fork state to reset
   const factory = process.env.E2E_FACTORY as `0x${string}` | undefined;
   if (!factory) throw new Error("Set E2E_FACTORY to the factory deployed on the local fork (e2e/README.md).");
   const code = await rpc.getCode({ address: factory });

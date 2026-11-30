@@ -397,6 +397,7 @@ export function TxButton({
         onClick={run}
         disabled={st.s === "unknown" ? false : disabled || busy || !ready}
         aria-busy={busy}
+        data-tx=""
       >
         {st.s === "signing" ? "Confirm in wallet…" : st.s === "mining" ? "Waiting for block…" : st.s === "unknown" ? "Check status" : label}
       </button>

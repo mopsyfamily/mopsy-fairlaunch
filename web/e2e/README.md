@@ -32,6 +32,16 @@ $env:E2E_FACTORY="<FACTORY from step 2>"; npm run e2e
 
 On a fresh fork, step 2 deploys the factory to `0x84eA74d481Ee0A5332c457a4d796187F6Ba67fEB`.
 
+## Pre-launch build
+
+`prelaunch.spec.ts` checks the build Vercel serves before any contract exists. It needs no fork and is skipped in normal runs:
+
+```powershell
+$env:MOPSY_PRELAUNCH="1"; $env:NEXT_DIST_DIR=".next-e2e-prod"; npm run build:production
+$env:NEXT_DIST_DIR=".next-e2e-prod"; npx next start --port 3212
+$env:E2E_PRELAUNCH="1"; $env:E2E_BASE_URL="http://localhost:3212"; npx playwright test prelaunch
+```
+
 ## What is covered
 
 `launch-trade.spec.ts` runs in order, each step on chain:

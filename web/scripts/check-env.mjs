@@ -3,6 +3,7 @@
 // public identifiers. Network checks (chain id, factory code) need the RPCs to answer.
 //   --offline   skip the network checks
 import { existsSync, readFileSync } from "node:fs";
+import { getAddress, keccak256 } from "viem";
 
 const files = [".env.production.local", ".env.local", ".env.production", ".env"];
 const env = {};
@@ -56,6 +57,20 @@ for (const k of ["NEXT_PUBLIC_PRIVY_APP_ID", "NEXT_PUBLIC_PRIVY_CLIENT_ID", "NEX
   if (env[k]) notes.push(`${k} is set but unused (Privy was removed): delete it.`);
 }
 
+// The site may only point at a deployment that script/Verify.s.sol checked on chain and recorded (deployments/99901.json,
+// committed after section C of docs/DEPLOYMENT.md). MOPSY_RECORD overrides the path (fork rehearsals).
+let record;
+if (factory && !prelaunch) {
+  const path = process.env.MOPSY_RECORD ?? "../deployments/99901.json";
+  if (!existsSync(path)) errors.push(`No verified deployment record at ${path}: run Verify with WRITE_RECORD=1 and commit it (DEPLOYMENT.md C).`);
+  else {
+    record = JSON.parse(readFileSync(path, "utf8"));
+    if (record.chainId !== 99901) errors.push(`${path} is for chain ${record.chainId}, not 99901.`);
+    if (/^0x[0-9a-fA-F]{40}$/.test(factory) && getAddress(record.factory) !== getAddress(factory))
+      errors.push(`NEXT_PUBLIC_FACTORY is not the verified factory in ${path} (${record.factory}).`);
+  }
+}
+
 async function rpc(url, method, params = []) {
   const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), signal: AbortSignal.timeout(10_000) });
   const j = await r.json();
@@ -85,6 +100,10 @@ if (!offline) {
           if (hook.length !== 66 || /^0x0*$/.test(hook) || count.length !== 66) {
             errors.push(`NEXT_PUBLIC_FACTORY on ${host} is not a MOPSY factory (no hook() / launchCount()).`);
           } else notes.push(`factory hook 0x${hook.slice(26)}, ${BigInt(count)} launch(es).`);
+          // The code on chain must still be the code that was verified.
+          if (record && keccak256(code) !== record.factoryCodehash) errors.push(`Factory code on ${host} differs from the verified record.`);
+          if (record && hook.length === 66 && getAddress(`0x${hook.slice(26)}`) !== getAddress(record.hook))
+            errors.push(`Factory on ${host} points at hook 0x${hook.slice(26)}, not the verified ${record.hook}.`);
         }
       }
     } catch (e) {
@@ -96,6 +115,5 @@ if (!offline) {
 for (const n of notes) console.log(`note: ${n}`);
 if (errors.length) {
   for (const e of errors) console.error(`error: ${e}`);
-  process.exit(1);
-}
-console.log(`ok: ${prelaunch ? "pre-launch (no factory)" : `factory ${factory}`}, ${rpcs.length} RPC endpoint(s)${offline ? " (offline)" : ""}`);
+  process.exitCode = 1; // not process.exit(): open RPC sockets would abort Node on Windows
+} else console.log(`ok: ${prelaunch ? "pre-launch (no factory)" : `factory ${factory}`}, ${rpcs.length} RPC endpoint(s)${offline ? " (offline)" : ""}`);

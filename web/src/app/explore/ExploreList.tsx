@@ -119,46 +119,49 @@ export default function ExploreList() {
         dek="Read straight from the MOPSY factory on Elysium. Prices come from each pool's live state; nothing is cached, ranked or curated."
       />
 
-      <div className="glass relative z-10 mb-8 grid gap-4 rounded-[24px] p-4 sm:p-5 lg:grid-cols-[1.6fr_1fr_1fr_auto] lg:items-end">
-        <label className="block">
-          <span className="label">Search</span>
-          <input
-            className="field mt-2"
-            type="search"
-            placeholder="Name, symbol or token address"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
+      {/* No filters before the factory exists: there is nothing to search. */}
+      {deployed && (
+        <div className="glass relative z-10 mb-8 grid gap-4 rounded-[24px] p-4 sm:p-5 lg:grid-cols-[1.6fr_1fr_1fr_auto] lg:items-end">
+          <label className="block">
+            <span className="label">Search</span>
+            <input
+              className="field mt-2"
+              type="search"
+              placeholder="Name, symbol or token address"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
+          </label>
+          <Select
+            label="Quote asset"
+            value={quote}
+            onChange={setQuote}
+            options={[{ value: "all", label: "All quote assets" }, ...quotes.map((s) => ({ value: s, label: s }))]}
           />
-        </label>
-        <Select
-          label="Quote asset"
-          value={quote}
-          onChange={setQuote}
-          options={[{ value: "all", label: "All quote assets" }, ...quotes.map((s) => ({ value: s, label: s }))]}
-        />
-        <Select label="Sort" value={sort} onChange={setSort} options={SORTS} />
-        <div className="flex flex-wrap items-end gap-3">
-          <Segmented
-            label="Launch mode"
-            value={mode}
-            onChange={setMode}
-            options={[
-              { value: "all", label: "All" },
-              { value: "fair", label: "Pure Fair" },
-              { value: "flex", label: "Flexible" },
-            ]}
-          />
-          <Segmented
-            label="View"
-            value={view}
-            onChange={setView}
-            options={[
-              { value: "cards", label: "Cards" },
-              { value: "table", label: "Table" },
-            ]}
-          />
+          <Select label="Sort" value={sort} onChange={setSort} options={SORTS} />
+          <div className="flex flex-wrap items-end gap-3">
+            <Segmented
+              label="Launch mode"
+              value={mode}
+              onChange={setMode}
+              options={[
+                { value: "all", label: "All" },
+                { value: "fair", label: "Pure Fair" },
+                { value: "flex", label: "Flexible" },
+              ]}
+            />
+            <Segmented
+              label="View"
+              value={view}
+              onChange={setView}
+              options={[
+                { value: "cards", label: "Cards" },
+                { value: "table", label: "Table" },
+              ]}
+            />
+          </div>
         </div>
-      </div>
+      )}
 
       {deployed && !isLoading && rows.length > 0 && (
         <p className="label mb-4" aria-live="polite">

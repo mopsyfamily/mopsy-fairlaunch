@@ -123,7 +123,7 @@ All four quote assets are upgradeable, and both upgrade paths are controlled by 
    npm run build:production                    # check:env validates the env, then builds
    ```
    `check:env` checks the following:
-   - **Factory:** the address is a MOPSY factory on every configured RPC.
+   - **Factory:** the address is the verified factory in `deployments/99901.json`, and on every configured RPC its code and hook still match that record.
    - **RPCs:** each one is https and serves chain 99901.
    - **Pre-launch mode:** `MOPSY_PRELAUNCH=1` is allowed only while no factory is set; with a factory it is an error.
    - **Secrets:** no secret-looking `NEXT_PUBLIC_` variable.
@@ -170,10 +170,18 @@ The contracts are immutable by design. Know these limits before going live.
 ## Private repository
 
 The code is at `github.com/mopsyfamily/mopsy-fairlaunch` (private). Commits use only the `mopsyfamily` identity.
-Still to switch on in the repository settings (owner's decision):
-- **Branch protection on `main`:** require the CI checks and one review, and block force-pushes.
-- **Secret scanning and push protection:** if the plan includes them for private repositories.
-- **Dependabot alerts.**
+Repository security (checked 2026-12-01; the account is on GitHub Free):
+
+| Feature | Status |
+|---|---|
+| Dependabot alerts | **on** |
+| Dependabot security updates (automatic fix PRs) | **on** |
+| Dependabot version updates | `.github/dependabot.yml`: weekly, npm (`web`) and GitHub Actions |
+| Secret scan | CI job `Secret scan` on every push: no key/env/keystore file names in any commit, no private key or assigned secret in tracked files |
+| GitHub secret scanning and push protection | **not available**: GitHub returns "not available for this repository" (private repo without GitHub Advanced Security) |
+| Branch protection / rulesets on `main` | **not available**: GitHub returns "Upgrade to GitHub Pro or make this repository public" |
+
+With GitHub Pro (or a Team organization), turn on for `main`: required status checks `Secret scan`, `Contracts (Foundry, Elysium fork)` and `Web (lint, types, build, audit)`; block force-pushes and deletion. Requiring a review only makes sense once there is a second maintainer. Until then, the rule is enforced by habit: nothing is merged or deployed with a red CI.
 
 The history scan below must print nothing before any push:
 
@@ -188,7 +196,7 @@ git log --all --name-only --format= | Sort-Object -Unique | Select-String -Patte
 **Wallets.** Browser wallets only: MetaMask, Rabby and any wallet that announces itself (EIP-6963); on phones, the wallet app's built-in browser. No accounts, no sign-up, no third-party wallet SDK. Privy was removed in Phase 6. It added a third-party auth iframe, 15 high-severity dependency advisories and wider CSP exceptions, for a wallet picker the app already has. The one thing given up is WalletConnect QR pairing (a phone wallet signing for a desktop browser). It can be added later with wagmi's `walletConnect` connector and a WalletConnect project ID, if users ask for it.
 
 **Project setup (owner, in the Vercel dashboard; none of this has been done):**
-1. Import `mopsyfamily/mopsy-fairlaunch` with **Root Directory `web`**. Framework and commands come from `vercel.json`.
+1. Import `mopsyfamily/mopsy-fairlaunch` with **Root Directory `web`**. Framework and commands come from `vercel.json`. Keep "Include files outside the root directory in the Build Step" on (the default): the production env check reads `deployments/99901.json`.
 2. Decide when deploys may happen before connecting Git: with the Git integration on, every push to `main` deploys to production.
 3. Domains: add `mopsy.family` and `www.mopsy.family` and set DNS as Vercel instructs. HSTS (`includeSubDomains`, 2 years) is sent, so every subdomain must serve HTTPS.
 4. Turn on **Deployment Protection** for Preview deployments (otherwise they are public URLs).
@@ -197,12 +205,24 @@ git log --all --name-only --format= | Sort-Object -Unique | Select-String -Patte
 | Variable | Before contracts exist | After deployment (D2) |
 |---|---|---|
 | `MOPSY_PRELAUNCH` | `1` | **delete it** |
-| `NEXT_PUBLIC_FACTORY` | unset | factory from `deployments/99901.json` |
+| `NEXT_PUBLIC_FACTORY` | unset | factory from `deployments/99901.json`; `check:env` refuses any other address, and refuses it if the code or hook on chain differ from that record |
 | `NEXT_PUBLIC_RPC_URL` | dedicated endpoint, or unset for the public RPC | dedicated endpoint (origin-restricted key) |
 
 `NEXT_PUBLIC_` values are baked in at build time: after changing one, redeploy.
 
 **Pre-launch state.** With `MOPSY_PRELAUNCH=1` and no factory, every page renders and says "MOPSY is not live on Elysium yet": nothing to launch, trade or claim, nothing simulated. `check:env` refuses a build with no factory unless `MOPSY_PRELAUNCH=1`, and refuses `MOPSY_PRELAUNCH=1` together with a factory, so going live is one deliberate change. CI builds this exact pre-launch configuration on every push.
+
+**What has been validated locally (no deploy):**
+- `vercel.json` passes Vercel's published schema (`https://openapi.vercel.sh/vercel.json`); a misspelled key is rejected. Vercel's own builder (`vercel build`) can't run on this Windows machine (it needs symlink rights), so the build itself was validated as `npm run build:production`, the command Vercel runs.
+- The pre-launch build, served locally, passes `web/e2e/prelaunch.spec.ts` at 375, 768 and 1440 px:
+  - every public page loads, says MOPSY is not live, has no horizontal overflow, and breaks no CSP rule;
+  - no page renders a transaction button except Create's draft form, whose launch button stays disabled; even with a wallet connected, nothing else has an input;
+  - every route sends the security headers, and unknown routes return 404.
+
+  The `www` redirect lives in `vercel.json`, so only Vercel applies it; check it after the first deploy:
+  ```powershell
+  curl.exe -sI https://www.mopsy.family/explore   # expect 308 to https://mopsy.family/explore
+  ```
 
 **After each production deploy:**
 ```powershell

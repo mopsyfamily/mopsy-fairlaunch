@@ -26,7 +26,7 @@ npm run dev
 ```
 
 The variables are documented in [.env.example](.env.example). For production, `npm run build:production` first runs `npm run check:env`, which checks:
-- **Factory:** it is a MOPSY factory on every configured RPC.
+- **Factory:** it is the factory recorded as verified in `deployments/99901.json`, and on every configured RPC its code and hook still match that record.
 - **RPCs:** each is https and serves chain 99901.
 - **Pre-launch:** with no factory the build is refused unless `MOPSY_PRELAUNCH=1`; pages then say MOPSY is not live yet.
 - **Secrets:** no secret-looking `NEXT_PUBLIC_` variable is set.
