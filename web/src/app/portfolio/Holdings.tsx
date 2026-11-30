@@ -6,7 +6,7 @@ import { useAccount, useReadContracts, useWriteContract } from "wagmi";
 import { Figure, NotDeployed, Notice, PageHead, Skeleton, TxButton } from "@/components/ui";
 import { ConnectButton } from "@/components/Wallet";
 import { launchTokenAbi, vestingVaultAbi } from "@/lib/abi";
-import { useAllLaunches, useNow, useProtocol } from "@/lib/hooks";
+import { useAllLaunches, useChainNow, useProtocol } from "@/lib/hooks";
 import { date, fmt, fmtNum } from "@/lib/mopsy";
 
 type Schedule = { token: Address; beneficiary: Address; total: bigint; released: bigint; start: bigint; cliff: bigint; end: bigint };
@@ -16,7 +16,7 @@ export default function Holdings() {
   const { vault } = useProtocol();
   const { rows, deployed, isLoading, error } = useAllLaunches();
   const { writeContractAsync } = useWriteContract();
-  const now = useNow();
+  const now = useChainNow(); // vesting is measured in chain time, not this computer's clock
 
   const pos = useReadContracts({
     contracts: address

@@ -1,7 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { useReadContract, useReadContracts } from "wagmi";
+import { useBlock, useReadContract, useReadContracts } from "wagmi";
 import type { Address } from "viem";
 import { fairLaunchFactoryAbi } from "./abi";
 import { erc20Abi, stateViewAbi } from "./external";
@@ -21,7 +21,8 @@ export function useProtocol() {
           { ...factory, functionName: "launchCount" },
         ]
       : [],
-    query: { enabled: !!factory },
+    // New launches from anyone appear without a reload.
+    query: { enabled: !!factory, refetchInterval: 12_000 },
   });
   const [hook, locker, vault, count] = q.data?.map((r) => r.result) ?? [];
   return {
@@ -165,4 +166,12 @@ function subscribeNow(l: () => void) {
 /** Current unix time in seconds (0 until the browser has mounted). */
 export function useNow() {
   return useSyncExternalStore(subscribeNow, () => nowCache, () => 0);
+}
+
+/** Chain time: the latest block's timestamp, which is what vesting and locks are measured against.
+ *  Falls back to the wall clock until the first block arrives. */
+export function useChainNow() {
+  const wall = useNow();
+  const { data } = useBlock({ watch: true });
+  return data ? Number(data.timestamp) : wall;
 }

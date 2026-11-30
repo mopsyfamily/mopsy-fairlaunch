@@ -70,8 +70,9 @@ export function usePriceHistory(row: LaunchRow | undefined) {
         address: FACTORY!,
         event: LAUNCHED,
         args: { id: BigInt(row!.id) },
+        // Several Elysium blocks share a timestamp (~9 a second): the launch is within a few blocks after launchBlock.
         fromBlock: launchBlock,
-        toBlock: launchBlock + 2n,
+        toBlock: launchBlock + 64n < head.number ? launchBlock + 64n : head.number,
       });
       const swaps = await logsIn(
         (from, to) => client!.getLogs({ address: V4.poolManager, event: SWAP, args: { id: l.poolId }, fromBlock: from, toBlock: to }),

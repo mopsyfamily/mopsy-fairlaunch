@@ -1,0 +1,275 @@
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { getAddress, parseEther, parseAbi, type Address } from "viem";
+import { fairLaunchFactoryAbi, fairLaunchHookAbi, launchTokenAbi, vestingVaultAbi } from "../src/lib/abi";
+import { HOLDER, TRADER, erc20, rpc, warp } from "./chain";
+import { injectWallet, rejectNextTx, sentCount } from "./wallet";
+
+const FACTORY = getAddress(process.env.E2E_FACTORY ?? "0x0000000000000000000000000000000000000000");
+const WHYPE: Address = "0xbA876237B0F021A6c6D852d6c26E107997cC5E81";
+const POSM: Address = "0x1d1C51b9d07fD27d36412A2b66CC23D19Eb3E518";
+const posmAbi = parseAbi([
+  "function ownerOf(uint256) view returns (address)",
+  "function getPositionLiquidity(uint256) view returns (uint128)",
+  "function transferFrom(address from, address to, uint256 id)",
+]);
+
+const bal = (token: Address, who: Address) => rpc.readContract({ address: token, abi: erc20, functionName: "balanceOf", args: [who] });
+const launchCount = () => rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "launchCount" });
+const getLaunch = (id: bigint) => rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "getLaunch", args: [id] });
+
+test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
+  let ctxA: BrowserContext;
+  let A: Page; // TRADER: creator, trader, holder
+  const errorsA: string[] = [];
+  let fair: Address;
+  let flex: Address;
+
+  test.beforeAll(async ({ browser }) => {
+    expect(FACTORY, "set E2E_FACTORY").not.toBe("0x0000000000000000000000000000000000000000");
+    ctxA = await browser.newContext();
+    await injectWallet(ctxA, TRADER, 1); // the wallet starts on Ethereum mainnet: the app must ask to switch
+    A = await ctxA.newPage();
+    A.on("console", (m) => m.type() === "error" && errorsA.push(m.text()));
+    A.on("pageerror", (e) => errorsA.push(e.message));
+  });
+
+  test.afterAll(async () => {
+    await ctxA?.close();
+  });
+
+  test("wallet on the wrong network is asked to switch, then connects on Elysium", async () => {
+    await A.goto("/");
+    await expect(A.getByRole("heading", { level: 1 })).toContainText("Liquidity");
+    await A.getByRole("button", { name: "Connect wallet" }).click();
+    const sw = A.getByRole("button", { name: "Switch to Elysium" });
+    await expect(sw).toBeVisible();
+    await sw.click();
+    await expect(A.getByRole("button", { name: /Connected to Elysium/ })).toBeVisible();
+    expect(errorsA, errorsA.join("\n")).toEqual([]);
+  });
+
+  test("Pure Fair launch: a wallet rejection changes nothing, then the launch lands on chain", async () => {
+    const before = await launchCount();
+    await A.getByRole("link", { name: "Create" }).first().click();
+    await A.getByLabel("Name").fill("Fork Fair");
+    await A.getByLabel("Symbol").fill("FFAIR");
+    await A.getByRole("button", { name: "Continue" }).click();
+    await A.getByLabel(/Opening fully diluted value/).fill("10");
+    await expect(A.getByText("Start tick")).toBeVisible();
+    await A.getByRole("button", { name: "Continue" }).click();
+    await A.getByLabel("Buy fee, %").fill("2");
+    await A.getByLabel("Sell fee, %").fill("3");
+    await A.getByLabel("To holders, % of fees").fill("50");
+    await A.getByRole("button", { name: "Continue" }).click();
+    await A.getByRole("button", { name: "Continue" }).click(); // Pure Fair is the default
+    const launch = A.getByRole("button", { name: "Launch on Elysium" });
+    await expect(launch).toBeEnabled();
+
+    await rejectNextTx(A);
+    await launch.click();
+    await expect(A.getByText("User rejected the request.")).toBeVisible();
+    expect(await launchCount()).toBe(before);
+
+    await launch.click();
+    await A.waitForURL(/\/token\/0x[0-9a-fA-F]{40}$/);
+    fair = getAddress(A.url().split("/token/")[1]);
+    expect(await launchCount()).toBe(before + 1n);
+    const l = await getLaunch(before);
+    expect(l.token).toBe(fair);
+    expect(l.pureFair).toBe(true);
+    expect(l.liquidityBps).toBe(10_000);
+    expect([l.buyFeeBps, l.sellFeeBps, l.rewardBps]).toEqual([200, 300, 5_000]);
+    expect(l.creator).toBe(TRADER);
+    const locker = await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "locker" });
+    expect(await rpc.readContract({ address: POSM, abi: posmAbi, functionName: "ownerOf", args: [l.positionId] })).toBe(locker);
+    await expect(A.getByRole("heading", { level: 1 })).toContainText("Fork Fair");
+  });
+
+  test("buy through the Universal Router: wrap, Permit2 approvals, swap", async () => {
+    await A.getByLabel("HYPE to wrap").fill("40");
+    await A.getByRole("button", { name: "Wrap", exact: true }).click();
+    await expect.poll(() => bal(WHYPE, TRADER)).toBe(parseEther("40"));
+
+    await A.getByLabel("You pay").fill("1");
+    const step1 = A.getByRole("button", { name: "Allow Permit2 to move WHYPE" });
+    await expect(step1).toBeEnabled();
+    await step1.click();
+    const step2 = A.getByRole("button", { name: /Allow the Uniswap router/ });
+    await expect(step2).toBeEnabled();
+    await step2.click();
+    const buy = A.getByRole("button", { name: "Buy FFAIR" });
+    await expect(buy).toBeEnabled();
+    await buy.click();
+    await expect.poll(() => bal(fair, TRADER)).toBeGreaterThan(0n);
+    expect(await bal(WHYPE, TRADER)).toBe(parseEther("39"));
+    expect(await sentCount(A)).toBeGreaterThanOrEqual(5); // launch, wrap, two approvals, swap
+  });
+
+  test("sell back, exact-in, through the same router", async () => {
+    const t0 = await bal(fair, TRADER);
+    const w0 = await bal(WHYPE, TRADER);
+    await A.getByRole("radio", { name: "Sell" }).click();
+    const half = (Number(t0 / 2n) / 1e18).toFixed(2);
+    const pay = A.getByLabel("You pay");
+    await expect(pay).toHaveValue(""); // switching side clears the amount
+    await pay.fill(half);
+    await expect(pay).toHaveValue(half);
+    const p1 = A.getByRole("button", { name: "Allow Permit2 to move FFAIR" });
+    await expect(p1).toBeEnabled();
+    await p1.click();
+    const p2 = A.getByRole("button", { name: /Allow the Uniswap router/ });
+    await expect(p2).toBeEnabled();
+    await p2.click();
+    const sell = A.getByRole("button", { name: "Sell FFAIR" });
+    await expect(sell).toBeEnabled();
+    await sell.click();
+    await expect.poll(() => bal(WHYPE, TRADER)).toBeGreaterThan(w0);
+    expect(await bal(fair, TRADER)).toBeLessThan(t0);
+  });
+
+  test("slippage protection: a stale quote reverts instead of filling at a worse price", async ({ browser }) => {
+    await A.getByRole("radio", { name: "Buy" }).click();
+    await A.getByRole("radio", { name: "0.5%" }).click();
+    await A.getByLabel("You pay").fill("1");
+    const buy = A.getByRole("button", { name: "Buy FFAIR" });
+    await expect(buy).toBeEnabled(); // quoted
+
+    // Another wallet moves the price before A sends.
+    const ctxB = await browser.newContext();
+    await injectWallet(ctxB, HOLDER);
+    const B = await ctxB.newPage();
+    const errorsB: string[] = [];
+    B.on("console", (m) => m.type() === "error" && errorsB.push(m.text()));
+    await B.goto(`/token/${fair}`);
+    await B.getByRole("button", { name: "Connect wallet" }).click();
+    await expect(B.getByRole("button", { name: /Connected to Elysium/ })).toBeVisible();
+    await B.getByLabel("HYPE to wrap").fill("30");
+    await B.getByRole("button", { name: "Wrap", exact: true }).click();
+    await B.waitForTimeout(6000);
+    if ((await bal(WHYPE, HOLDER)) === 0n)
+      console.log(
+        "DIAG wallet B sent",
+        await sentCount(B),
+        "| panel:",
+        (await B.locator("section", { has: B.locator("#trade-title") }).innerText()).replace(/\s+/g, " "),
+        "| console:",
+        errorsB.join(" | "),
+      );
+    await expect.poll(() => bal(WHYPE, HOLDER)).toBe(parseEther("30"));
+    await B.getByLabel("You pay").fill("20");
+    await B.getByRole("button", { name: "Allow Permit2 to move WHYPE" }).click();
+    await expect(B.getByRole("button", { name: /Allow the Uniswap router/ })).toBeEnabled();
+    await B.getByRole("button", { name: /Allow the Uniswap router/ }).click();
+    await expect(B.getByRole("button", { name: "Buy FFAIR" })).toBeEnabled();
+    await B.getByRole("button", { name: "Buy FFAIR" }).click();
+    await expect.poll(() => bal(fair, HOLDER)).toBeGreaterThan(0n);
+    await ctxB.close();
+
+    const t0 = await bal(fair, TRADER);
+    const w0 = await bal(WHYPE, TRADER);
+    await buy.click();
+    await expect(A.getByText(/reverted|TooLittleReceived|execution/i).first()).toBeVisible();
+    expect(await bal(fair, TRADER)).toBe(t0);
+    expect(await bal(WHYPE, TRADER)).toBe(w0);
+  });
+
+  test("holder rewards: the other wallet's trade credited A, and A claims it from Portfolio", async () => {
+    const owed = await rpc.readContract({ address: fair, abi: launchTokenAbi, functionName: "claimable", args: [TRADER] });
+    expect(owed).toBeGreaterThan(0n);
+    // Claiming pulls pending fees out of the PoolManager (hook.distribute), which also pays the fee recipient's
+    // share. A is this launch's fee recipient, so A gains its holder rewards plus that pending recipient share.
+    const l = await getLaunch(0n);
+    const hook = await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "hook" });
+    const pending = await rpc.readContract({ address: hook, abi: fairLaunchHookAbi, functionName: "pendingFees", args: [l.poolId] });
+    const toHolders = await rpc.readContract({ address: hook, abi: fairLaunchHookAbi, functionName: "pendingHolderFees", args: [l.poolId] });
+    const tokenHeld = await bal(WHYPE, fair);
+    const pulls = tokenHeld < owed; // the token only pulls from the hook when it holds too little to pay
+    const w0 = await bal(WHYPE, TRADER);
+    await A.getByRole("link", { name: "Portfolio" }).first().click();
+    await expect(A.getByText("Fork Fair").first()).toBeVisible();
+    await A.getByRole("button", { name: "Claim", exact: true }).first().click();
+    await expect.poll(() => bal(WHYPE, TRADER)).toBe(w0 + owed + (pulls ? pending - toHolders : 0n));
+    expect(await rpc.readContract({ address: fair, abi: launchTokenAbi, functionName: "claimedRewards", args: [TRADER] })).toBe(owed);
+    expect(await rpc.readContract({ address: fair, abi: launchTokenAbi, functionName: "claimable", args: [TRADER] })).toBe(0n);
+  });
+
+  test("fees move out and the LP lock holds: distribute, collect, principal unchanged", async () => {
+    const l = await getLaunch(0n);
+    const hook = await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "hook" });
+    const liq0 = await rpc.readContract({ address: POSM, abi: posmAbi, functionName: "getPositionLiquidity", args: [l.positionId] });
+    await A.goto(`/token/${fair}`);
+    const pending = await rpc.readContract({ address: hook, abi: fairLaunchHookAbi, functionName: "pendingFees", args: [l.poolId] });
+    if (pending > 0n) {
+      await A.getByRole("button", { name: "Send trading fees" }).click();
+      await expect.poll(() => rpc.readContract({ address: hook, abi: fairLaunchHookAbi, functionName: "pendingFees", args: [l.poolId] })).toBe(0n);
+    }
+    const w0 = await bal(WHYPE, TRADER);
+    await A.getByRole("button", { name: "Collect LP fees" }).click();
+    await expect.poll(() => bal(WHYPE, TRADER)).toBeGreaterThan(w0); // 1% LP fee on the quote side, to the recipient
+    expect(await rpc.readContract({ address: POSM, abi: posmAbi, functionName: "getPositionLiquidity", args: [l.positionId] })).toBe(liq0);
+    // Nobody, creator included, can move the position out of the locker.
+    const locker = await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "locker" });
+    await expect(
+      rpc.simulateContract({ account: TRADER, address: POSM, abi: posmAbi, functionName: "transferFrom", args: [locker, TRADER, l.positionId] }),
+    ).rejects.toThrow();
+    await expect(A.getByText("intact, read live from the PositionManager")).toBeVisible();
+  });
+
+  test("Flexible launch with a vesting allocation; release after the schedule", async () => {
+    await A.getByRole("link", { name: "Create" }).first().click();
+    await A.getByLabel("Name").fill("Fork Flex");
+    await A.getByLabel("Symbol").fill("FFLEX");
+    await A.getByRole("button", { name: "Continue" }).click();
+    await A.getByLabel(/Opening fully diluted value/).fill("20");
+    await A.getByRole("button", { name: "Continue" }).click();
+    await A.getByRole("button", { name: "Continue" }).click();
+    await A.getByRole("radio", { name: "Flexible" }).click();
+    await A.getByRole("button", { name: "Add allocation" }).click();
+    await A.getByLabel("% supply").fill("20");
+    await A.getByLabel("Cliff, days").fill("1");
+    await A.getByLabel("Vest, days").fill("2");
+    await A.getByRole("button", { name: "Continue" }).click();
+    await A.getByRole("button", { name: "Launch on Elysium" }).click();
+    await A.waitForURL(/\/token\/0x[0-9a-fA-F]{40}$/);
+    flex = getAddress(A.url().split("/token/")[1]);
+    const l = await getLaunch(1n);
+    expect(l.pureFair).toBe(false);
+    expect(l.liquidityBps).toBe(8_000);
+    const vault = await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "vault" });
+    const total = (await rpc.readContract({ address: flex, abi: erc20, functionName: "totalSupply" })) / 5n;
+    expect(await bal(flex, vault)).toBe(total);
+    await expect(A.getByRole("heading", { name: "Allocations." })).toBeVisible();
+
+    await warp(3 * 86_400 + 60); // past cliff and vesting end
+    await A.getByRole("link", { name: "Portfolio" }).first().click();
+    const release = A.getByRole("button", { name: "Release vested" });
+    await expect(release).toBeEnabled();
+    await release.click();
+    await expect.poll(() => bal(flex, TRADER)).toBe(total);
+    const s = await rpc.readContract({ address: vault, abi: vestingVaultAbi, functionName: "getSchedule", args: [0n] });
+    expect(s.released).toBe(total);
+  });
+
+  test("discovery reads both launches: Explore search and My launches", async () => {
+    await A.getByRole("link", { name: "Explore" }).first().click();
+    await expect(A.getByText("2 of 2 launches")).toBeVisible();
+    await A.getByLabel("Search").fill("FFLEX");
+    await expect(A.getByText("1 of 2 launches")).toBeVisible();
+    await expect(A.getByText("Fork Flex").first()).toBeVisible();
+    await A.getByRole("link", { name: "My launches" }).first().click();
+    await expect(A.getByText("Created by you · 2")).toBeVisible();
+    expect(errorsA.filter((e) => !/reverted|TooLittleReceived|User rejected|ContractFunctionExecutionError/i.test(e)), errorsA.join("\n")).toEqual([]);
+  });
+
+  test("every route fits a phone screen with no horizontal overflow", async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
+    const p = await ctx.newPage();
+    for (const path of ["/", "/explore", "/create", "/launches", "/portfolio", `/token/${fair}`]) {
+      await p.goto(path);
+      await p.waitForLoadState("networkidle");
+      const overflow = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      expect(overflow, path).toBeLessThanOrEqual(0);
+    }
+    await ctx.close();
+  });
+});

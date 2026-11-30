@@ -1,0 +1,51 @@
+# Browser E2E on a local Elysium fork
+
+The app runs against a private, in-memory copy of Elysium mainnet:
+- **Real contracts:** the real Uniswap v4 PoolManager, PositionManager, Universal Router 2.2.0, V4Quoter, Permit2, WHYPE and Kinetiq tokens, plus MOPSY deployed onto the fork.
+- **Nothing leaves your machine:** no transaction reaches the real chain and no real funds are involved.
+
+## How it works
+
+- **Wallet:** `wallet.ts` injects a minimal EIP-1193 wallet as `window.ethereum`, so the app runs its normal injected-wallet code. Requests go to the fork, where anvil signs with its public test accounts.
+  - It can start on another chain, to test the switch-network flow.
+  - It can reject the next transaction with error 4001, like a user pressing "Reject".
+- **Assertions:** they read the chain directly (`chain.ts`), so a test passes only when the contracts actually changed state.
+- **Fresh state:** each run starts from the same snapshot, taken right after deployment (`global-setup.ts`).
+
+## Run
+
+```powershell
+# 1. Fork Elysium mainnet locally
+anvil --fork-url https://rpc.elysium.kinetiq.xyz --port 8545 --chain-id 99901 --block-time 1
+
+# 2. Deploy MOPSY onto the fork (refuses anything but anvil's test account and test balance)
+forge script script/DeployLocal.s.sol --rpc-url http://127.0.0.1:8545 --broadcast --unlocked --sender 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266
+
+# 3. Build and serve the app against the fork (separate output folder; port 3211)
+cd web
+$env:NEXT_DIST_DIR=".next-e2e"; $env:NEXT_PUBLIC_FACTORY="<FACTORY from step 2>"; $env:NEXT_PUBLIC_RPC_URL="http://127.0.0.1:8545"; npx next build
+$env:NEXT_DIST_DIR=".next-e2e"; npx next start --port 3211
+
+# 4. Run (uses your installed Chrome)
+$env:E2E_FACTORY="<FACTORY from step 2>"; npm run e2e
+```
+
+On a fresh fork, step 2 deploys the factory to `0x84eA74d481Ee0A5332c457a4d796187F6Ba67fEB`.
+
+## What is covered
+
+`launch-trade.spec.ts` runs in order, each step on chain:
+1. **Wrong network:** a wallet on the wrong network is asked to switch, then connects.
+2. **Pure Fair launch:** a wallet rejection leaves the chain untouched, then the launch lands. Terms, fees and the locker owning the position are checked.
+3. **Buy:** through the Universal Router, with WHYPE wrapping and both Permit2 approvals.
+4. **Sell:** back through the same router.
+5. **Slippage protection:** another wallet moves the price, and the stale quote reverts with balances unchanged.
+6. **Holder rewards:** credited by the other wallet's trade, then claimed from Portfolio for the exact amount.
+7. **Fees and the LP lock:**
+   - Fees are distributed, and LP fees collected with liquidity unchanged.
+   - Moving the position out of the locker reverts.
+8. **Flexible launch:** a vesting allocation is released after the schedule, measured in chain time.
+9. **Discovery:** Explore search and My launches show both launches.
+10. **Phone layout:** every route fits a phone screen.
+
+`perf.spec.ts` covers Core Web Vitals, main-thread long tasks, JS downloaded and landing-page frame rate, at desktop and phone sizes.

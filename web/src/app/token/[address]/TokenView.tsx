@@ -13,7 +13,7 @@ import { fairLaunchHookAbi, launchTokenAbi, permanentLPLockerAbi, vestingVaultAb
 import { FACTORY, V4, explorer } from "@/lib/chain";
 import { positionManagerAbi } from "@/lib/external";
 import { usePriceHistory } from "@/lib/history";
-import { useLaunchIdOf, useLaunchRows, useNow, useProtocol, type LaunchRow } from "@/lib/hooks";
+import { useLaunchIdOf, useLaunchRows, useChainNow, useProtocol, type LaunchRow } from "@/lib/hooks";
 import { date, fmt, fmtNum, pct } from "@/lib/mopsy";
 import Trade from "./Trade";
 
@@ -73,7 +73,7 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
   const { address } = useAccount();
   const { writeContractAsync } = useWriteContract();
   const qd = row.quoteDecimals ?? 18;
-  const now = useNow();
+  const now = useChainNow(); // vesting is measured in chain time, not this computer's clock
   const history = usePriceHistory(row);
   const root = useRef<HTMLElement>(null);
 

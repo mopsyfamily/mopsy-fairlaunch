@@ -257,7 +257,9 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
         onDone={() => {
           refresh();
           if (!needErc20 && !needP2) {
-            setAmount("");
+            // This handler belongs to the render where the swap was sent, so `amount` is the traded amount:
+            // clear only that, never a newer amount typed while the receipt was pending.
+            setAmount((a) => (a === amount ? "" : a));
             onTraded();
           }
         }}

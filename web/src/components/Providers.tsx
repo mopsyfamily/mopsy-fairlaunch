@@ -1,17 +1,15 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useState, type ReactNode } from "react";
 import { WagmiProvider } from "wagmi";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { PrivyProvider } from "@privy-io/react-auth";
-import { WagmiProvider as PrivyWagmiProvider, createConfig as createPrivyWagmiConfig } from "@privy-io/wagmi";
-import { chain, transports, wagmiConfig } from "@/lib/chain";
-import { PRIVY_APP_ID, PRIVY_CLIENT_ID, PRIVY_ENABLED, privyConfig } from "@/lib/privy";
+import { wagmiConfig } from "@/lib/chain";
+import { PRIVY_ENABLED } from "@/lib/privy";
 
-// Same chain and transports either way; only the connector list differs, so hook types stay identical.
-const privyWagmiConfig = PRIVY_ENABLED
-  ? (createPrivyWagmiConfig({ chains: [chain], transports, ssr: true }) as unknown as typeof wagmiConfig)
-  : undefined;
+// NEXT_PUBLIC_ values are inlined at build time: without a Privy app id this branch is dead code and the
+// Privy, WalletConnect and Coinbase SDKs are left out of the bundle entirely.
+const PrivyShell = process.env.NEXT_PUBLIC_PRIVY_APP_ID ? dynamic(() => import("./PrivyShell")) : null;
 
 export default function Providers({ children }: { children: ReactNode }) {
   const [qc] = useState(
@@ -19,20 +17,11 @@ export default function Providers({ children }: { children: ReactNode }) {
   );
   // wagmi's ssr mode starts disconnected on server and client alike, so pages render on the server and
   // wallet state fills in after hydration.
-  const app = children;
-
-  if (privyWagmiConfig)
-    return (
-      <PrivyProvider appId={PRIVY_APP_ID} clientId={PRIVY_CLIENT_ID} config={privyConfig}>
-        <QueryClientProvider client={qc}>
-          <PrivyWagmiProvider config={privyWagmiConfig}>{app}</PrivyWagmiProvider>
-        </QueryClientProvider>
-      </PrivyProvider>
-    );
+  if (PRIVY_ENABLED && PrivyShell) return <PrivyShell client={qc}>{children}</PrivyShell>;
 
   return (
     <WagmiProvider config={wagmiConfig}>
-      <QueryClientProvider client={qc}>{app}</QueryClientProvider>
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
     </WagmiProvider>
   );
 }

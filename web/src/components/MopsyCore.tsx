@@ -1,7 +1,7 @@
 "use client";
 
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { Component, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import * as THREE from "three";
 import { core, prefersReducedMotion } from "@/lib/atmosphere";
 
@@ -198,6 +198,16 @@ class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
 export default function MopsyCore() {
   const mobile = typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches;
   const still = prefersReducedMotion();
+  // Building the geometry and compiling the shaders takes a few hundred ms of main thread: start it once the
+  // page is idle, after first paint and the intro, so it never blocks loading or the first interactions.
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const ric = window.requestIdleCallback ?? ((cb: () => void) => window.setTimeout(cb, 300));
+    const cancel = window.cancelIdleCallback ?? window.clearTimeout;
+    const id = ric(() => setReady(true), { timeout: 1500 });
+    return () => cancel(id);
+  }, []);
+  if (!ready) return null;
   return (
     <div aria-hidden className="pointer-events-none fixed inset-0 -z-10">
       <Boundary>
@@ -211,8 +221,8 @@ export default function MopsyCore() {
           }}
         >
           <StudioEnvironment />
-          {/* Icosphere detail n has 60·n² vertices, each running 6 noise evaluations: 64 ≈ 246k on desktop, 28 on phones. */}
-          <Core detail={mobile ? 28 : 64} still={still} />
+          {/* Icosphere detail n has 60·n² vertices, each running 6 noise evaluations: 40 ≈ 98k on desktop, 28 on phones. */}
+          <Core detail={mobile ? 28 : 40} still={still} />
         </Canvas>
       </Boundary>
     </div>

@@ -23,8 +23,11 @@ export const transports = {
   [chain.id]: fallback(rpcs.map((u) => http(u, { timeout: 12_000, retryCount: 2 }))),
 } as Record<typeof chain.id, ReturnType<typeof fallback>>;
 
+// Elysium makes ~9 blocks a second: poll for receipts and block updates every second, not wagmi's default 4 s.
+export const POLLING_MS = 1_000;
+
 /** Browser-wallet fallback when Privy is not configured. */
-export const wagmiConfig = createConfig({ chains: [chain], connectors: [injected()], transports, ssr: true });
+export const wagmiConfig = createConfig({ chains: [chain], connectors: [injected()], transports, ssr: true, pollingInterval: POLLING_MS });
 
 declare module "wagmi" {
   interface Register {

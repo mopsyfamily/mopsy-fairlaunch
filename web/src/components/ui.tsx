@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import gsap from "gsap";
 import { useGSAP } from "@gsap/react";
 import { BaseError, type Hash } from "viem";
+import { useQueryClient } from "@tanstack/react-query";
 import { usePublicClient } from "wagmi";
 import { explorer } from "@/lib/chain";
 import { useReady } from "./Wallet";
@@ -291,6 +292,7 @@ export function TxButton({
   className?: string;
 }) {
   const client = usePublicClient();
+  const queries = useQueryClient();
   const { ready } = useReady();
   const [st, setSt] = useState<TxState>({ s: "idle" });
   const busy = st.s === "signing" || st.s === "mining";
@@ -303,6 +305,8 @@ export function TxButton({
       const receipt = await client!.waitForTransactionReceipt({ hash });
       if (receipt.status !== "success") throw new Error("Reverted on chain");
       setSt({ s: "done", hash });
+      // Any confirmed write can change any read (lists, balances, rewards): refresh them all.
+      await queries.invalidateQueries();
       onDone?.(receipt);
     } catch (e) {
       setSt({ s: "error", msg: errorText(e) });

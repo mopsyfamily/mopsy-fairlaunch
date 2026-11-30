@@ -1,16 +1,20 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
-import { useAccount, useBalance, useChainId, useConnect, useDisconnect, useSwitchChain } from "wagmi";
-import { usePrivy } from "@privy-io/react-auth";
+import { useAccount, useBalance, useConnect, useDisconnect, useSwitchChain } from "wagmi";
 import { chain, explorer } from "@/lib/chain";
 import { PRIVY_ENABLED } from "@/lib/privy";
+
 import { fmt, short } from "@/lib/mopsy";
+
+// Inlined at build time: builds without a Privy app id never include the Privy SDK.
+const PrivyConnect = process.env.NEXT_PUBLIC_PRIVY_APP_ID ? dynamic(() => import("./PrivyConnect")) : null;
 
 /** Connected wallet: a glass chip that opens a glass menu (balance, copy, explorer, disconnect). */
 function Connected() {
-  const { address } = useAccount();
-  const chainId = useChainId();
+  // The wallet's own chain (useChainId() would report the app's configured chain, hiding a wrong network).
+  const { address, chainId } = useAccount();
   const { switchChain, isPending } = useSwitchChain();
   const { disconnect } = useDisconnect();
   const { data: bal } = useBalance({ address });
@@ -101,15 +105,6 @@ function Connected() {
   );
 }
 
-function PrivyConnect() {
-  const { connectWallet, ready } = usePrivy();
-  return (
-    <button className="btn btn-primary h-10" onClick={() => connectWallet()} disabled={!ready}>
-      Connect wallet
-    </button>
-  );
-}
-
 function InjectedConnect() {
   const { connect, connectors, isPending, error } = useConnect();
   const injected = connectors[0];
@@ -126,12 +121,11 @@ function InjectedConnect() {
 export function ConnectButton() {
   const { isConnected } = useAccount();
   if (isConnected) return <Connected />;
-  return PRIVY_ENABLED ? <PrivyConnect /> : <InjectedConnect />;
+  return PRIVY_ENABLED && PrivyConnect ? <PrivyConnect /> : <InjectedConnect />;
 }
 
 /** True when a write can be sent: connected and on Elysium. */
 export function useReady() {
-  const { address, isConnected } = useAccount();
-  const chainId = useChainId();
+  const { address, isConnected, chainId } = useAccount();
   return { address, ready: isConnected && chainId === chain.id };
 }
