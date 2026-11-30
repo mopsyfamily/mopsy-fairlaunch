@@ -138,7 +138,7 @@ All four quote assets are upgradeable, and both upgrade paths are controlled by 
 4. **Privy, if used:**
    - In the Privy dashboard: allowed origins exactly `https://mopsy.family` (and `www` if it's served); login method "wallet" only; embedded wallets off; a production app client.
    - In WalletConnect Cloud: allowlist the same domains.
-   - Then connect MetaMask, Rabby and one WalletConnect mobile wallet on the production URL.
+   - Then connect MetaMask, Rabby and one WalletConnect mobile wallet on the production URL, with the browser console open. Any `Content-Security-Policy` error means an origin must be added in `web/next.config.ts`.
 
 ## E. GO / NO-GO
 
@@ -200,5 +200,5 @@ After the first push, set up protection:
 ## Known open items
 
 - **zod advisory (high):** GHSA-mrhx-c7xc-m3w5, a memory-exhaustion DoS in zod < 4.6.6. It comes in through Privy → WalletConnect/Reown and Coinbase SDKs, which require zod 3, so it can't be overridden safely. It only ships when a Privy app ID is set. CI fails on critical advisories only.
-- **Content-Security-Policy:** no CSP header yet. Add one once Privy and WalletConnect are configured. They need `frame-src` and `connect-src` entries that must be tested in a real browser with the production IDs.
+- **Content-Security-Policy:** `web/next.config.ts` sends a CSP built from the configured RPCs. It allows Privy's and WalletConnect's documented origins only when a Privy app ID is set. Without Privy it is tested end to end (no violations in the browser suite). With Privy it is untested until real IDs exist, so watch the browser console for `Content-Security-Policy` errors during D4.
 - **xStocks:** not deployed on Elysium. Add them as quote assets only after reviewing them like the existing ones.

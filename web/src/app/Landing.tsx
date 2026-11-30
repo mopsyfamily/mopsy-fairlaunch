@@ -42,7 +42,7 @@ function Latest() {
   if (error)
     return (
       <Notice title="The ledger could not be read." tone="error">
-        The Elysium RPC did not answer: {error.message.split("\n")[0]}. Reload to try again.
+        The Elysium RPC did not answer: {error.message.split("\n")[0]}. Retrying automatically.
       </Notice>
     );
   if (isLoading) return <Skeleton rows={2} />;

@@ -12,6 +12,15 @@ import { priceFromSqrt, type Launch } from "./mopsy";
 
 const factory = FACTORY ? ({ address: FACTORY, abi: fairLaunchFactoryAbi } as const) : undefined;
 
+/** For batched reads that should all succeed: wagmi reports a failed call (RPC down, timeout) inside a successful
+ * result, which reads as "zero" or "none". This turns any failed call into a query error, so pages say the chain
+ * could not be read (and RecoverReads retries) instead of showing an empty state that isn't true. */
+export function strictReads<T extends readonly { status: "success" | "failure"; error?: Error }[]>(data: T): T {
+  const failed = data.find((r) => r.status === "failure");
+  if (failed) throw failed.error ?? new Error("A read failed");
+  return data;
+}
+
 /** Factory wiring: hook, locker and vault are created by (or bound to) the factory and never change. */
 export function useProtocol() {
   const q = useReadContracts({
@@ -24,7 +33,7 @@ export function useProtocol() {
         ]
       : [],
     // New launches from anyone appear without a reload.
-    query: { enabled: !!factory, refetchInterval: 12_000 },
+    query: { enabled: !!factory, refetchInterval: 12_000, select: strictReads },
   });
   const [hook, locker, vault, count] = q.data?.map((r) => r.result) ?? [];
   return {
@@ -189,6 +198,7 @@ export function useQuoteAssets() {
       { address: a, abi: erc20Abi, functionName: "symbol" } as const,
       { address: a, abi: erc20Abi, functionName: "decimals" } as const,
     ]),
+    query: { select: strictReads },
   });
   const k = factory ? 3 : 2;
   const assets = QUOTE_CANDIDATES.map((address, i) => {

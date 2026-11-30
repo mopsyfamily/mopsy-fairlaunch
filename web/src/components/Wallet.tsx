@@ -1,9 +1,9 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAccount, useBalance, useConnect, useDisconnect, useSwitchChain } from "wagmi";
-import { chain, explorer } from "@/lib/chain";
+import { PUBLIC_RPC, chain, explorer } from "@/lib/chain";
 import { PRIVY_ENABLED } from "@/lib/privy";
 
 import { fmt, short } from "@/lib/mopsy";
@@ -15,7 +15,9 @@ const PrivyConnect = process.env.NEXT_PUBLIC_PRIVY_APP_ID ? dynamic(() => import
 function Connected() {
   // The wallet's own chain (useChainId() would report the app's configured chain, hiding a wrong network).
   const { address, chainId } = useAccount();
-  const { switchChain, isPending } = useSwitchChain();
+  const { switchChainAsync, isPending } = useSwitchChain();
+  const [note, setNote] = useState("");
+  const clear = useCallback(() => setNote(""), []);
   const { disconnect } = useDisconnect();
   const { data: bal } = useBalance({ address });
   const [open, setOpen] = useState(false);
@@ -42,9 +44,27 @@ function Connected() {
 
   if (chainId !== chain.id)
     return (
-      <button className="btn btn-primary h-10" onClick={() => switchChain({ chainId: chain.id })} disabled={isPending}>
-        {isPending ? "Switching…" : "Switch to Elysium"}
-      </button>
+      <span className="relative inline-flex">
+        <button
+          className="btn btn-primary h-10"
+          disabled={isPending}
+          onClick={() =>
+            switchChainAsync({
+              chainId: chain.id,
+              // If the wallet doesn't know Elysium yet it adds it with the public RPC, never this site's own endpoint.
+              addEthereumChainParameter: {
+                chainName: chain.name,
+                nativeCurrency: chain.nativeCurrency,
+                rpcUrls: [PUBLIC_RPC],
+                blockExplorerUrls: [chain.blockExplorers.default.url],
+              },
+            }).catch((e) => setNote(walletError(e)))
+          }
+        >
+          {isPending ? "Switching…" : "Switch to Elysium"}
+        </button>
+        {note && <WalletNote text={note} onClose={clear} />}
+      </span>
     );
 
   return (
@@ -105,15 +125,92 @@ function Connected() {
   );
 }
 
-function InjectedConnect() {
-  const { connect, connectors, isPending, error } = useConnect();
-  const injected = connectors[0];
+/** Wallet errors in plain words: what happened and what to do. */
+function walletError(e: unknown): string {
+  const err = e as { name?: string; code?: number; shortMessage?: string; message?: string } | undefined;
+  const msg = `${err?.name ?? ""} ${err?.shortMessage ?? err?.message ?? ""}`;
+  if (err?.code === 4001 || /UserRejected|rejected|denied/i.test(msg)) return "Cancelled in your wallet.";
+  if (/ProviderNotFound|Provider not found/i.test(msg)) return "No browser wallet found. Install MetaMask or Rabby, then reload.";
+  if (err?.code === -32002 || /already pending/i.test(msg)) return "Your wallet already has a request open. Check the wallet window.";
+  if (/Unrecognized chain|4902|not been added|wallet_addEthereumChain/i.test(msg)) return "Your wallet could not add Elysium. Add chain 99901 in the wallet and try again.";
+  return (err?.shortMessage ?? err?.message ?? "The wallet did not answer.").split("\n")[0];
+}
+
+/** A short message under the button, visible on every screen size, read out by screen readers. */
+function WalletNote({ text, onClose }: { text: string; onClose: () => void }) {
+  useEffect(() => {
+    const t = setTimeout(onClose, 8000);
+    return () => clearTimeout(t);
+  }, [text, onClose]);
   return (
-    <span className="inline-flex items-center gap-3">
-      {error && <span className="hidden max-w-[220px] truncate text-[12px] text-down lg:inline">{error.message.split("\n")[0]}</span>}
-      <button className="btn btn-primary h-10" onClick={() => injected && connect({ connector: injected })} disabled={isPending || !injected}>
+    <p role="alert" className="glass glass-strong absolute right-0 top-12 z-50 w-64 rounded-2xl px-4 py-3 text-[12.5px] text-text-2">
+      {text}
+    </p>
+  );
+}
+
+/** Browser wallets. With several installed (EIP-6963), the user picks one; with one, it connects straight away. */
+function InjectedConnect() {
+  const { connectAsync, connectors, isPending } = useConnect();
+  const [note, setNote] = useState("");
+  const [choosing, setChoosing] = useState(false);
+  const clear = useCallback(() => setNote(""), []);
+  // Discovered wallets announce themselves (each has an rdns id); the generic connector is window.ethereum, which is
+  // one of them whenever any were discovered, so it is only offered when nothing announced itself.
+  const announced = connectors.filter((c) => c.id !== "injected");
+  const options = announced.length ? announced : connectors.filter((c) => c.id === "injected");
+  const box = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!choosing) return;
+    const onDown = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setChoosing(false);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setChoosing(false);
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [choosing]);
+
+  async function go(c: (typeof connectors)[number]) {
+    setChoosing(false);
+    setNote("");
+    try {
+      // A wallet on another network still connects; the header then asks to switch, as a separate, visible step.
+      await connectAsync({ connector: c });
+    } catch (e) {
+      setNote(walletError(e));
+    }
+  }
+
+  return (
+    <span ref={box} className="relative inline-flex">
+      <button
+        className="btn btn-primary h-10"
+        aria-haspopup={options.length > 1 ? "menu" : undefined}
+        aria-expanded={options.length > 1 ? choosing : undefined}
+        onClick={() => (options.length > 1 ? setChoosing((o) => !o) : options[0] ? go(options[0]) : setNote(walletError({ name: "ProviderNotFoundError" })))}
+        disabled={isPending}
+      >
         {isPending ? "Connecting…" : "Connect wallet"}
       </button>
+      {choosing && (
+        <div role="menu" aria-label="Choose a wallet" className="glass glass-strong absolute right-0 top-12 z-50 w-60 rounded-[20px] p-2">
+          {options.map((c) => (
+            <button
+              key={c.uid}
+              role="menuitem"
+              className="flex h-11 w-full items-center gap-3 rounded-xl px-3 text-left text-[14px] hover:bg-white/[0.06]"
+              onClick={() => go(c)}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element -- wallet-provided data: URI icon */}
+              {c.icon && <img src={c.icon} alt="" width={20} height={20} className="rounded" />}
+              {c.name}
+            </button>
+          ))}
+        </div>
+      )}
+      {note && <WalletNote text={note} onClose={clear} />}
     </span>
   );
 }

@@ -55,6 +55,14 @@ On a fresh fork, step 2 deploys the factory to `0x84eA74d481Ee0A5332c457a4d79618
 
 `perf.spec.ts` covers Core Web Vitals, main-thread long tasks, JS downloaded and landing-page frame rate, at desktop and phone sizes.
 
+`wallet.spec.ts` covers the wallet connection itself:
+- no wallet installed, and a refused connection;
+- choosing between several EIP-6963 wallets;
+- the session restoring on reload, and a disconnect that survives a reload;
+- account and network switches made in the wallet;
+- an RPC outage that is reported and then recovers by itself;
+- the security headers, with no Content-Security-Policy violations anywhere in the run.
+
 `a11y.spec.ts` runs an axe-core WCAG 2.2 AA scan of every route at desktop and phone size, checks keyboard focus, and checks that under reduced motion nothing keeps animating and neither WebGL layer redraws while idle.
 
 `discovery.spec.ts` measures Explore and Portfolio with many launches. It is skipped unless `E2E_STRESS=1`, and in that mode the fork is not reset:

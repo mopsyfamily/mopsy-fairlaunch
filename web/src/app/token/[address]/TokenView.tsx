@@ -13,7 +13,7 @@ import { fairLaunchHookAbi, launchTokenAbi, permanentLPLockerAbi, vestingVaultAb
 import { FACTORY, V4, chain, explorer } from "@/lib/chain";
 import { positionManagerAbi } from "@/lib/external";
 import { usePriceHistory } from "@/lib/history";
-import { useLaunchIdOf, useLaunchRows, useChainNow, useProtocol, type LaunchRow } from "@/lib/hooks";
+import { strictReads, useLaunchIdOf, useLaunchRows, useChainNow, useProtocol, type LaunchRow } from "@/lib/hooks";
 import { date, fmt, fmtNum, pct } from "@/lib/mopsy";
 import { RewardRules } from "@/components/RewardRules";
 import Trade from "./Trade";
@@ -45,7 +45,7 @@ export default function TokenView() {
   if (idQ.error)
     return shell(
       <Notice title="Elysium did not answer." tone="error">
-        {idQ.error.message.split("\n")[0]}. Reload to try again.
+        {idQ.error.message.split("\n")[0]}. Retrying automatically.
       </Notice>,
     );
   if (id === undefined || !row)
@@ -88,13 +88,14 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
       { address: V4.positionManager, abi: positionManagerAbi, functionName: "getPositionLiquidity", args: [l.positionId] },
       { address: vault, abi: vestingVaultAbi, functionName: "scheduleCount" },
     ],
+    query: { select: strictReads },
   });
   const mine = useReadContracts({
     contracts: [
       { address: l.token, abi: launchTokenAbi, functionName: "balanceOf", args: [address!] },
       { address: l.token, abi: launchTokenAbi, functionName: "claimable", args: [address!] },
     ],
-    query: { enabled: !!address },
+    query: { enabled: !!address, select: strictReads },
   });
   const [pending, pendingHolders, rewardsTotal, eligible, lockedLiq, liveLiq, schedCount] = (live.data?.map((r) => r.result) ?? []) as (bigint | undefined)[];
   const [bal, claimable] = (mine.data?.map((r) => r.result) ?? []) as (bigint | undefined)[];
@@ -103,7 +104,7 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
   const n = Number(schedCount ?? 0n);
   const scheds = useReadContracts({
     contracts: l.pureFair ? [] : Array.from({ length: n }, (_, i) => ({ address: vault, abi: vestingVaultAbi, functionName: "getSchedule", args: [BigInt(i)] }) as const),
-    query: { enabled: !l.pureFair && n > 0 },
+    query: { enabled: !l.pureFair && n > 0, select: strictReads },
   });
   const schedules = (scheds.data ?? [])
     .map((r, i) => ({ id: i, s: r.result as Schedule | undefined }))

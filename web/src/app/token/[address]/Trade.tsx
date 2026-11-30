@@ -7,7 +7,7 @@ import { useAccount, useBalance, usePublicClient, useReadContracts, useWriteCont
 import { Segmented, TxButton, errorText, isRevert } from "@/components/ui";
 import { V4, WHYPE, chain } from "@/lib/chain";
 import { erc20Abi, permit2Abi, quoterAbi, universalRouterAbi, whypeAbi } from "@/lib/external";
-import { useChainNow, type LaunchRow } from "@/lib/hooks";
+import { strictReads, useChainNow, type LaunchRow } from "@/lib/hooks";
 import { exactInSwap, fmt, fmtNum, pct, poolKey } from "@/lib/mopsy";
 
 const SLIPPAGES = ["50", "100", "200"] as const; // bps
@@ -60,7 +60,7 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
           { address: V4.permit2, abi: permit2Abi, functionName: "allowance", args: [address, tokenIn, V4.universalRouter] },
         ]
       : [],
-    query: { enabled: !!address },
+    query: { enabled: !!address, select: strictReads },
   });
   const [qBal, tBal, erc20Allow, p2] = state.data?.map((r) => r.result) ?? [];
   const balIn = (side === "buy" ? qBal : tBal) as bigint | undefined;
@@ -244,6 +244,7 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
         </p>
       )}
       {short && <p className="mt-2 text-[12.5px] text-down">That is more than your balance.</p>}
+      {state.error && <p className="mt-2 text-[12.5px] text-down">Your balances could not be read from Elysium. Retrying automatically.</p>}
 
       {amountIn > 0n && (
         <ol className="mt-5 flex gap-2 text-[11.5px]" aria-label="Transaction steps">
@@ -267,7 +268,8 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
         block
         label={step.label}
         send={step.send}
-        disabled={now === 0 || amountIn === 0n || short || slipBps === undefined || (!needErc20 && !needP2 && minOut === undefined)}
+        // Balances and allowances must be known: never offer an approval (or a swap) on a failed read.
+        disabled={now === 0 || !state.data || amountIn === 0n || short || slipBps === undefined || (!needErc20 && !needP2 && minOut === undefined)}
         onDone={() => {
           refresh();
           if (!needErc20 && !needP2) {

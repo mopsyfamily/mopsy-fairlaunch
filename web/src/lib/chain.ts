@@ -5,10 +5,14 @@ import { injected } from "wagmi/connectors";
 // Kinetiq Elysium mainnet. Chain id verified with eth_chainId; Uniswap v4 is deployed only on mainnet.
 // Not viem's `elysiumTestnet`, which is an unrelated chain (id 1338).
 export const PUBLIC_RPC = "https://rpc.elysium.kinetiq.xyz";
-const rpcs = (process.env.NEXT_PUBLIC_RPC_URL || PUBLIC_RPC)
+const configured = (process.env.NEXT_PUBLIC_RPC_URL || PUBLIC_RPC)
   .split(",")
   .map((u) => u.trim())
   .filter(Boolean);
+// Failover order: the configured endpoints, then the public RPC as a last resort. Only for https (mainnet)
+// configurations: a local fork must never silently fall back to mainnet state.
+export const RPCS = configured.every((u) => u.startsWith("https://")) ? [...new Set([...configured, PUBLIC_RPC])] : configured;
+const rpcs = RPCS;
 
 export const chain = defineChain({
   id: 99901,
@@ -19,8 +23,14 @@ export const chain = defineChain({
   contracts: { multicall3: { address: "0xcA11bde05977b3631167028862bE2a173976CA11", blockCreated: 1343 } },
 });
 
+// Each endpoint: 10 s timeout, one retry with backoff, and only for failures viem deems safe to repeat (network
+// errors, timeouts, 429/5xx on reads). Then the next endpoint. Transactions never go through here: the wallet
+// sends them, so nothing here can submit one twice.
 export const transports = {
-  [chain.id]: fallback(rpcs.map((u) => http(u, { timeout: 12_000, retryCount: 2 }))),
+  [chain.id]: fallback(
+    rpcs.map((u) => http(u, { timeout: 10_000, retryCount: 1, retryDelay: 400 })),
+    { retryCount: 1 },
+  ),
 } as Record<typeof chain.id, ReturnType<typeof fallback>>;
 
 // Elysium makes ~9 blocks a second: poll for receipts and block updates every second, not wagmi's default 4 s.

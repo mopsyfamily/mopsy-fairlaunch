@@ -32,7 +32,7 @@ export default function MyLaunches() {
   else if (error)
     body = (
       <Notice title="The ledger could not be read." tone="error">
-        {error.message.split("\n")[0]}. Reload to try again.
+        {error.message.split("\n")[0]}. Retrying automatically.
       </Notice>
     );
   else if (isLoading) body = <Skeleton rows={3} />;

@@ -327,8 +327,15 @@ export function TxButton({
 }) {
   const client = usePublicClient();
   const queries = useQueryClient();
-  const { ready } = useReady();
+  const { ready, address } = useReady();
   const [st, setSt] = useState<TxState>({ s: "idle" });
+  // A finished result belongs to the account that sent it: clear it when the wallet switches account.
+  // An unresolved send ("unknown") is kept, so it can still be checked.
+  const [owner, setOwner] = useState(address);
+  if (owner !== address) {
+    setOwner(address);
+    if (st.s === "done" || st.s === "reverted" || st.s === "error") setSt({ s: "idle" });
+  }
   const inFlight = useRef(false); // a second click can land before React re-renders the disabled button
   const busy = st.s === "signing" || st.s === "mining";
 
@@ -410,6 +417,22 @@ export function TxButton({
 }
 
 type Recovered = Sent & { status: "pending" | "success" | "reverted" | "unknown" };
+
+/** Reads that failed (RPC down, rate-limited, offline) retry themselves: every 10 s while any is failing, and at once
+ * when the browser comes back online. Pages then recover without a reload. */
+export function RecoverReads() {
+  const queries = useQueryClient();
+  useEffect(() => {
+    const retry = () => queries.refetchQueries({ type: "active", predicate: (q) => q.state.status === "error" });
+    const t = setInterval(() => queries.getQueryCache().findAll({ type: "active", predicate: (q) => q.state.status === "error" }).length && retry(), 10_000);
+    window.addEventListener("online", retry);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener("online", retry);
+    };
+  }, [queries]);
+  return null;
+}
 
 /** Transactions sent before the last reload whose outcome was never seen: resolved here, shown until dismissed. */
 export function RecoveredTxs() {

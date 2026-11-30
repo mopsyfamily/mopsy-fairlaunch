@@ -6,7 +6,7 @@ import { useAccount, useReadContracts, useWriteContract } from "wagmi";
 import { Figure, NotDeployed, Notice, PageHead, Skeleton, TxButton } from "@/components/ui";
 import { ConnectButton } from "@/components/Wallet";
 import { launchTokenAbi, vestingVaultAbi } from "@/lib/abi";
-import { useAllLaunches, useChainNow, useProtocol } from "@/lib/hooks";
+import { strictReads, useAllLaunches, useChainNow, useProtocol } from "@/lib/hooks";
 import { date, fmt, fmtNum } from "@/lib/mopsy";
 import { chain } from "@/lib/chain";
 
@@ -26,17 +26,17 @@ export default function Holdings() {
           { address: r.launch.token, abi: launchTokenAbi, functionName: "claimable", args: [address] } as const,
         ])
       : [],
-    query: { enabled: !!address && rows.length > 0 },
+    query: { enabled: !!address && rows.length > 0, select: strictReads },
   });
   const count = useReadContracts({
     contracts: vault ? [{ address: vault, abi: vestingVaultAbi, functionName: "scheduleCount" }] : [],
-    query: { enabled: !!vault },
+    query: { enabled: !!vault, select: strictReads },
   });
   const n = Number((count.data?.[0]?.result as bigint | undefined) ?? 0n);
   // shortcut: scans every vault schedule; index by beneficiary (ScheduleCreated logs) past a few hundred.
   const scheds = useReadContracts({
     contracts: vault ? Array.from({ length: n }, (_, i) => ({ address: vault, abi: vestingVaultAbi, functionName: "getSchedule", args: [BigInt(i)] }) as const) : [],
-    query: { enabled: !!vault && !!address && n > 0 },
+    query: { enabled: !!vault && !!address && n > 0, select: strictReads },
   });
 
   const head = (
@@ -65,16 +65,18 @@ export default function Holdings() {
         </Notice>
       </>
     );
-  if (error)
+  const readError = error ?? pos.error ?? count.error ?? scheds.error;
+  if (readError)
     return (
       <>
         {head}
         <Notice title="The ledger could not be read." tone="error">
-          {error.message.split("\n")[0]}. Reload to try again.
+          {readError.message.split("\n")[0]}. Retrying automatically.
         </Notice>
       </>
     );
-  if (isLoading || pos.isLoading)
+  // Never conclude "no tokens" from balances that haven't been read.
+  if (isLoading || pos.isLoading || (rows.length > 0 && !pos.data))
     return (
       <>
         {head}

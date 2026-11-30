@@ -2,22 +2,46 @@ import type { BrowserContext, Page } from "@playwright/test";
 
 export const FORK_RPC = "http://127.0.0.1:8545";
 
+type Opts = {
+  account: string;
+  startChainId: number;
+  rpc: string;
+  /** Also announce the wallet through EIP-6963 under these names (several installed wallets). */
+  announce: string[];
+  /** No window.ethereum at all: no wallet installed. */
+  none: boolean;
+};
+
 /**
  * A minimal EIP-1193 wallet injected as window.ethereum, so the app runs its normal injected-wallet path.
  * Every request is forwarded to the local anvil fork, which signs with its unlocked test accounts:
- * no private keys in the test. Two test hooks:
- *   window.__wallet.rejectNext = true  -> the next eth_sendTransaction fails like a user rejection (4001)
- *   start on another chain              -> exercises "Switch to Elysium" (wallet_switchEthereumChain)
+ * no private keys in the test. Test hooks on window.__wallet:
+ *   rejectNext = true        -> the next eth_sendTransaction fails like a user rejection (4001)
+ *   rejectConnect = true     -> the next eth_requestAccounts fails the same way
+ *   setAccount(a) / setChain(id) -> the wallet switches account or network itself, emitting the events
  */
-function provider({ account, startChainId, rpc }: { account: string; startChainId: number; rpc: string }) {
+function provider({ account, startChainId, rpc, announce, none }: Opts) {
+  if (none) return;
   const listeners: Record<string, ((...a: unknown[]) => void)[]> = {};
   const emit = (ev: string, ...a: unknown[]) => (listeners[ev] ?? []).forEach((f) => f(...a));
-  const key = `__wallet_${account}`;
+  const key = "__wallet";
   const state = {
+    account: sessionStorage.getItem(`${key}_account`) ?? account,
     chainId: Number(sessionStorage.getItem(`${key}_chain`) ?? startChainId),
     connected: sessionStorage.getItem(`${key}_connected`) === "1",
     rejectNext: false,
+    rejectConnect: false,
     sent: [] as string[],
+    setAccount(a: string) {
+      state.account = a;
+      sessionStorage.setItem(`${key}_account`, a);
+      emit("accountsChanged", [a]);
+    },
+    setChain(id: number) {
+      state.chainId = id;
+      sessionStorage.setItem(`${key}_chain`, String(id));
+      emit("chainChanged", `0x${id.toString(16)}`);
+    },
   };
   let id = 0;
   const rpcCall = async (method: string, params: unknown) => {
@@ -37,23 +61,23 @@ function provider({ account, startChainId, rpc }: { account: string; startChainI
     async request({ method, params }: { method: string; params?: unknown[] }) {
       switch (method) {
         case "eth_requestAccounts":
+          if (state.rejectConnect) {
+            state.rejectConnect = false;
+            throw Object.assign(new Error("User rejected the request."), { code: 4001 });
+          }
           state.connected = true;
           sessionStorage.setItem(`${key}_connected`, "1");
-          emit("accountsChanged", [account]);
-          return [account];
+          emit("accountsChanged", [state.account]);
+          return [state.account];
         case "eth_accounts":
-          return state.connected ? [account] : [];
+          return state.connected ? [state.account] : [];
         case "eth_chainId":
           return `0x${state.chainId.toString(16)}`;
         case "net_version":
           return String(state.chainId);
-        case "wallet_switchEthereumChain": {
-          const next = parseInt((params?.[0] as { chainId: string }).chainId, 16);
-          state.chainId = next;
-          sessionStorage.setItem(`${key}_chain`, String(next));
-          emit("chainChanged", `0x${next.toString(16)}`);
+        case "wallet_switchEthereumChain":
+          state.setChain(parseInt((params?.[0] as { chainId: string }).chainId, 16));
           return null;
-        }
         case "wallet_requestPermissions":
         case "wallet_revokePermissions":
           return [];
@@ -63,7 +87,8 @@ function provider({ account, startChainId, rpc }: { account: string; startChainI
             throw Object.assign(new Error("User rejected the request."), { code: 4001 });
           }
           if (state.chainId !== 99901) throw Object.assign(new Error("Wallet is on another chain"), { code: 4901 });
-          const hash = await rpcCall(method, params);
+          const tx = { ...(params?.[0] as object), from: state.account };
+          const hash = await rpcCall(method, [tx]);
           state.sent.push(hash);
           return hash;
         }
@@ -74,16 +99,48 @@ function provider({ account, startChainId, rpc }: { account: string; startChainI
   };
   (window as unknown as { ethereum: unknown; __wallet: unknown }).ethereum = eth;
   (window as unknown as { __wallet: unknown }).__wallet = state;
+
+  // EIP-6963: announce on load and whenever the app asks.
+  const icon = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAxIDEnLz4=";
+  const announceAll = () =>
+    announce.forEach((name, i) =>
+      window.dispatchEvent(
+        new CustomEvent("eip6963:announceProvider", {
+          detail: Object.freeze({ info: { uuid: `00000000-0000-4000-8000-00000000000${i}`, name, icon, rdns: `test.wallet.${i}` }, provider: eth }),
+        }),
+      ),
+    );
+  window.addEventListener("eip6963:requestProvider", announceAll);
+  announceAll();
 }
 
-export async function injectWallet(ctx: BrowserContext, account: string, startChainId = 99901) {
-  await ctx.addInitScript(provider, { account, startChainId, rpc: FORK_RPC });
+export async function injectWallet(
+  ctx: BrowserContext,
+  account: string,
+  startChainId = 99901,
+  extra: Partial<Pick<Opts, "announce" | "none">> = {},
+) {
+  await ctx.addInitScript(provider, { account, startChainId, rpc: FORK_RPC, announce: extra.announce ?? [], none: extra.none ?? false });
 }
+
+const w = (page: Page) => page.evaluate.bind(page);
 
 export async function rejectNextTx(page: Page) {
-  await page.evaluate(() => ((window as unknown as { __wallet: { rejectNext: boolean } }).__wallet.rejectNext = true));
+  await w(page)(() => ((window as unknown as { __wallet: { rejectNext: boolean } }).__wallet.rejectNext = true));
+}
+
+export async function rejectNextConnect(page: Page) {
+  await w(page)(() => ((window as unknown as { __wallet: { rejectConnect: boolean } }).__wallet.rejectConnect = true));
 }
 
 export async function sentCount(page: Page) {
   return page.evaluate(() => (window as unknown as { __wallet: { sent: string[] } }).__wallet.sent.length);
+}
+
+export async function walletSetAccount(page: Page, account: string) {
+  await page.evaluate((a) => (window as unknown as { __wallet: { setAccount: (a: string) => void } }).__wallet.setAccount(a), account);
+}
+
+export async function walletSetChain(page: Page, id: number) {
+  await page.evaluate((c) => (window as unknown as { __wallet: { setChain: (c: number) => void } }).__wallet.setChain(c), id);
 }
