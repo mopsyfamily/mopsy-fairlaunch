@@ -195,7 +195,15 @@ git log --all --name-only --format= | Sort-Object -Unique | Select-String -Patte
 
 **Wallets.** Browser wallets only: MetaMask, Rabby and any wallet that announces itself (EIP-6963); on phones, the wallet app's built-in browser. No accounts, no sign-up, no third-party wallet SDK. Privy was removed in Phase 6. It added a third-party auth iframe, 15 high-severity dependency advisories and wider CSP exceptions, for a wallet picker the app already has. The one thing given up is WalletConnect QR pairing (a phone wallet signing for a desktop browser). It can be added later with wagmi's `walletConnect` connector and a WalletConnect project ID, if users ask for it.
 
-**Project setup (owner, in the Vercel dashboard; none of this has been done):**
+**Current deployment (2026-12-01):**
+- **Production URL:** https://mopsy-fairlaunch.vercel.app (pre-launch build of `eaefc0d`; no custom domain).
+- **Project:** `mopsy-fairlaunch` in the Vercel team gLabs (`gonzlabs`). Root Directory `web`, files outside the root included, Node 24.x, framework Next.js.
+- **Environment:** `MOPSY_PRELAUNCH=1` for Production and Preview. `NEXT_PUBLIC_FACTORY` and `NEXT_PUBLIC_RPC_URL` are unset (public Elysium RPC).
+- **Deployment Protection:** Vercel Authentication on Preview deployments only, so production is public and previews redirect to a Vercel login.
+- **Deployed from the CLI,** from a `git archive` of the commit, so no local files are uploaded. The GitHub repository is **not connected**: Vercel answered "add a Login Connection to your GitHub account first". To deploy on push, the team owner adds a GitHub login connection in Vercel and installs the Vercel GitHub app on `mopsyfamily/mopsy-fairlaunch`. After that, every push to `main` deploys to production.
+- **`mopsy.family` is not registered.** The site uses the `.vercel.app` domain by decision. The `www` redirect in `vercel.json` stays inert until that domain exists.
+
+**Project setup for a custom domain later (steps 1, 2 and 4 are done for the current project):**
 1. Import `mopsyfamily/mopsy-fairlaunch` with **Root Directory `web`**. Framework and commands come from `vercel.json`. Keep "Include files outside the root directory in the Build Step" on (the default): the production env check reads `deployments/99901.json`.
 2. Decide when deploys may happen before connecting Git: with the Git integration on, every push to `main` deploys to production.
 3. Domains: add `mopsy.family` and `www.mopsy.family` and set DNS as Vercel instructs. HSTS (`includeSubDomains`, 2 years) is sent, so every subdomain must serve HTTPS.
