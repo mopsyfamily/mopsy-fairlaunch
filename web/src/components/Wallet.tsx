@@ -1,36 +1,110 @@
 "use client";
 
-import { useAccount, useChainId, useConnect, useDisconnect, useSwitchChain } from "wagmi";
+import { useEffect, useRef, useState } from "react";
+import { useAccount, useBalance, useChainId, useConnect, useDisconnect, useSwitchChain } from "wagmi";
 import { usePrivy } from "@privy-io/react-auth";
-import { chain } from "@/lib/chain";
+import { chain, explorer } from "@/lib/chain";
 import { PRIVY_ENABLED } from "@/lib/privy";
-import { short } from "@/lib/mopsy";
+import { fmt, short } from "@/lib/mopsy";
 
-const btn =
-  "inline-flex h-9 items-center gap-2 border border-ink px-3.5 text-[13px] font-medium transition-colors hover:bg-ink hover:text-paper disabled:opacity-50";
-
+/** Connected wallet: a glass chip that opens a glass menu (balance, copy, explorer, disconnect). */
 function Connected() {
   const { address } = useAccount();
   const chainId = useChainId();
   const { switchChain, isPending } = useSwitchChain();
   const { disconnect } = useDisconnect();
+  const { data: bal } = useBalance({ address });
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+        btn.current?.focus();
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
   if (chainId !== chain.id)
     return (
-      <button className={btn} onClick={() => switchChain({ chainId: chain.id })} disabled={isPending}>
+      <button className="btn btn-primary h-10" onClick={() => switchChain({ chainId: chain.id })} disabled={isPending}>
         {isPending ? "Switching…" : "Switch to Elysium"}
       </button>
     );
+
   return (
-    <button className={btn} onClick={() => disconnect()} title="Disconnect">
-      <span className="num">{address ? short(address) : ""}</span>
-    </button>
+    <div ref={box} className="relative">
+      <button
+        ref={btn}
+        className="btn btn-ghost h-10 gap-2.5 px-4"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <span className="h-1.5 w-1.5 rounded-full bg-up" aria-hidden />
+        <span className="num text-[13px]">{address ? short(address) : ""}</span>
+        <span className="sr-only">Connected to Elysium. Open wallet menu</span>
+      </button>
+      {open && address && (
+        <div role="menu" className="glass glass-strong absolute right-0 top-12 w-72 rounded-[20px] p-2">
+          <div className="px-3 pb-3 pt-2">
+            <p className="label">Connected · Elysium</p>
+            <p className="num mt-1 break-all text-[12.5px] text-text-2">{address}</p>
+            <p className="num mt-2 text-[15px]">{fmt(bal?.value, 18, 4)} HYPE</p>
+          </div>
+          <div className="border-t border-line pt-1">
+            <button
+              role="menuitem"
+              className="flex h-11 w-full items-center rounded-xl px-3 text-left text-[14px] hover:bg-white/[0.06]"
+              onClick={async () => {
+                await navigator.clipboard.writeText(address);
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1500);
+              }}
+            >
+              {copied ? "Copied" : "Copy address"}
+            </button>
+            <a
+              role="menuitem"
+              className="flex h-11 items-center rounded-xl px-3 text-[14px] hover:bg-white/[0.06]"
+              href={explorer("address", address)}
+              target="_blank"
+              rel="noreferrer"
+            >
+              View on explorer
+            </a>
+            <button
+              role="menuitem"
+              className="flex h-11 w-full items-center rounded-xl px-3 text-left text-[14px] text-down hover:bg-white/[0.06]"
+              onClick={() => {
+                setOpen(false);
+                disconnect();
+              }}
+            >
+              Disconnect
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
 function PrivyConnect() {
   const { connectWallet, ready } = usePrivy();
   return (
-    <button className={btn} onClick={() => connectWallet()} disabled={!ready}>
+    <button className="btn btn-primary h-10" onClick={() => connectWallet()} disabled={!ready}>
       Connect wallet
     </button>
   );
@@ -41,8 +115,8 @@ function InjectedConnect() {
   const injected = connectors[0];
   return (
     <span className="inline-flex items-center gap-3">
-      {error && <span className="text-[12px] text-brick">{error.message.split("\n")[0]}</span>}
-      <button className={btn} onClick={() => injected && connect({ connector: injected })} disabled={isPending || !injected}>
+      {error && <span className="hidden max-w-[220px] truncate text-[12px] text-down lg:inline">{error.message.split("\n")[0]}</span>}
+      <button className="btn btn-primary h-10" onClick={() => injected && connect({ connector: injected })} disabled={isPending || !injected}>
         {isPending ? "Connecting…" : "Connect wallet"}
       </button>
     </span>

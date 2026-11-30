@@ -1,29 +1,70 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import gsap from "gsap";
+import { useGSAP } from "@gsap/react";
 import { BaseError, type Hash } from "viem";
 import { usePublicClient } from "wagmi";
 import { explorer } from "@/lib/chain";
 import { useReady } from "./Wallet";
 
-export function PageHead({ kicker, title, dek }: { kicker: string; title: ReactNode; dek?: ReactNode }) {
+gsap.registerPlugin(useGSAP);
+
+/** Splits a string into words wrapped for the blur-to-sharp reveal. */
+export function Words({ text, className = "" }: { text: string; className?: string }) {
   return (
-    <div className="grid gap-6 pb-10 pt-12 md:grid-cols-12 md:pt-16">
-      <p className="label settle md:col-span-3 md:pt-3">{kicker}</p>
-      <div className="md:col-span-9">
-        <h1 className="display settle-2 text-[clamp(44px,7vw,92px)]">{title}</h1>
-        {dek && <p className="settle-3 mt-5 max-w-[60ch] text-[17px] text-ink-2">{dek}</p>}
+    <>
+      {text.split(" ").map((w, i) => (
+        <span key={i} className={`reveal-word ${className}`}>
+          {w}
+          {" "}
+        </span>
+      ))}
+    </>
+  );
+}
+
+/** Page heading for app routes: words resolve from blur, the dek follows. */
+export function PageHead({ kicker, title, dek, children }: { kicker: string; title: string; dek?: ReactNode; children?: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useGSAP(
+    () => {
+      const mm = gsap.matchMedia();
+      mm.add("(prefers-reduced-motion: no-preference)", () => {
+        gsap.from(".reveal-word", { opacity: 0, filter: "blur(14px)", y: 18, duration: 1.1, ease: "expo.out", stagger: 0.06 });
+        gsap.from("[data-fade]", { opacity: 0, y: 14, duration: 0.9, ease: "power3.out", delay: 0.35, stagger: 0.08 });
+      });
+    },
+    { scope: ref },
+  );
+  return (
+    <div ref={ref} className="legible grid gap-8 pb-12 pt-36 md:grid-cols-12 md:pt-44">
+      <div className="md:col-span-8">
+        <p data-fade className="label">
+          {kicker}
+        </p>
+        <h1 className="display mt-5 text-[clamp(52px,8.4vw,124px)]">
+          <Words text={title} />
+        </h1>
+      </div>
+      <div className="flex flex-col justify-end gap-5 md:col-span-4">
+        {dek && (
+          <p data-fade className="max-w-[44ch] text-[15.5px] text-text-2">
+            {dek}
+          </p>
+        )}
+        {children && <div data-fade>{children}</div>}
       </div>
     </div>
   );
 }
 
-export function Figure({ label, value, note }: { label: string; value: ReactNode; note?: ReactNode }) {
+export function Figure({ label, value, note, tone }: { label: string; value: ReactNode; note?: ReactNode; tone?: "copper" }) {
   return (
-    <div className="border-t border-rule-strong pt-2">
+    <div>
       <dt className="label">{label}</dt>
-      <dd className="num mt-1 text-[22px] leading-tight">{value}</dd>
-      {note && <dd className="mt-0.5 text-[12.5px] text-ink-3">{note}</dd>}
+      <dd className={`num mt-2 text-[22px] leading-tight ${tone === "copper" ? "text-copper-hi" : ""}`}>{value}</dd>
+      {note && <dd className="mt-1 text-[12.5px] text-text-3">{note}</dd>}
     </div>
   );
 }
@@ -31,9 +72,9 @@ export function Figure({ label, value, note }: { label: string; value: ReactNode
 /** Empty, waiting and error states: say why, and what to do next. */
 export function Notice({ title, children, tone = "plain" }: { title: string; children?: ReactNode; tone?: "plain" | "error" }) {
   return (
-    <div className={`border-y py-8 ${tone === "error" ? "border-brick" : "border-rule-strong"}`} role={tone === "error" ? "alert" : "status"}>
-      <p className={`display text-[28px] ${tone === "error" ? "text-brick" : ""}`}>{title}</p>
-      {children && <div className="mt-2 max-w-[62ch] text-ink-2">{children}</div>}
+    <div className="glass rounded-[22px] px-7 py-8 sm:px-9" role={tone === "error" ? "alert" : "status"}>
+      <p className={`display text-[34px] leading-tight ${tone === "error" ? "text-down" : ""}`}>{title}</p>
+      {children && <div className="mt-3 max-w-[62ch] text-[14.5px] text-text-2">{children}</div>}
     </div>
   );
 }
@@ -42,17 +83,188 @@ export function NotDeployed() {
   return (
     <Notice title="MOPSY is not deployed yet.">
       The contracts are built and tested on an Elysium mainnet fork, but no factory exists on chain. Once it is deployed,
-      set <code className="num">NEXT_PUBLIC_FACTORY</code> and this page shows live launches. Nothing here is simulated.
+      set <code className="num text-text">NEXT_PUBLIC_FACTORY</code> and this page shows live launches. Nothing here is
+      simulated.
     </Notice>
   );
 }
 
-export function Addr({ a, href }: { a: string; href?: string }) {
+export function Skeleton({ rows = 3 }: { rows?: number }) {
   return (
-    <a className="num link break-all" href={href ?? explorer("address", a)} target="_blank" rel="noreferrer">
-      {a}
+    <div className="space-y-3" aria-busy="true" aria-label="Loading">
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} className="h-16 animate-pulse rounded-2xl bg-white/[0.04] motion-reduce:animate-none" />
+      ))}
+    </div>
+  );
+}
+
+export function Addr({ a, href, full }: { a: string; href?: string; full?: boolean }) {
+  return (
+    <a className="num link break-all text-text-2 hover:text-text" href={href ?? explorer("address", a)} target="_blank" rel="noreferrer">
+      {full ? a : `${a.slice(0, 8)}…${a.slice(-6)}`}
     </a>
   );
+}
+
+/** Glass segmented control (Buy/Sell, view modes, launch mode). */
+export function Segmented<T extends string>({
+  value,
+  options,
+  onChange,
+  label,
+}: {
+  value: T;
+  options: readonly { value: T; label: string }[];
+  onChange: (v: T) => void;
+  label: string;
+}) {
+  return (
+    <div role="radiogroup" aria-label={label} className="inline-flex rounded-full border border-line bg-white/[0.03] p-1">
+      {options.map((o) => (
+        <button
+          key={o.value}
+          role="radio"
+          aria-checked={value === o.value}
+          onClick={() => onChange(o.value)}
+          className={`h-9 rounded-full px-4 text-[12.5px] font-semibold transition-colors duration-200 ${
+            value === o.value ? "bg-text text-void" : "text-text-2 hover:text-text"
+          }`}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Accessible glass dropdown (listbox) with keyboard support. */
+export function Select<T extends string>({
+  value,
+  options,
+  onChange,
+  label,
+  className = "",
+}: {
+  value: T;
+  options: readonly { value: T; label: string; hint?: string }[];
+  onChange: (v: T) => void;
+  label: string;
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [hi, setHi] = useState(0);
+  const id = useId();
+  const box = useRef<HTMLDivElement>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const current = options.find((o) => o.value === value) ?? options[0];
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [open]);
+
+  const choose = (i: number) => {
+    onChange(options[i].value);
+    setOpen(false);
+    btn.current?.focus();
+  };
+
+  return (
+    <div ref={box} className={`relative ${className}`}>
+      <span id={`${id}-l`} className="label">
+        {label}
+      </span>
+      <button
+        ref={btn}
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-labelledby={`${id}-l ${id}-v`}
+        onClick={() => {
+          setHi(Math.max(0, options.indexOf(current)));
+          setOpen((o) => !o);
+        }}
+        onKeyDown={(e) => {
+          if (!open && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+            e.preventDefault();
+            setHi(Math.max(0, options.indexOf(current)));
+            setOpen(true);
+            return;
+          }
+          if (!open) return;
+          if (["ArrowDown", "ArrowUp", "Enter", " ", "Escape"].includes(e.key)) e.preventDefault();
+          if (e.key === "ArrowDown") setHi((h) => Math.min(options.length - 1, h + 1));
+          else if (e.key === "ArrowUp") setHi((h) => Math.max(0, h - 1));
+          else if (e.key === "Enter" || e.key === " ") choose(hi);
+          else if (e.key === "Escape") setOpen(false);
+        }}
+        className="field mt-2 flex items-center justify-between gap-3 text-left"
+      >
+        <span id={`${id}-v`} className="truncate">
+          {current?.label}
+        </span>
+        <span aria-hidden className={`text-text-3 transition-transform duration-200 ${open ? "rotate-180" : ""}`}>
+          ⌄
+        </span>
+      </button>
+      {open && (
+        <ul
+          role="listbox"
+          aria-labelledby={`${id}-l`}
+          aria-activedescendant={`${id}-o${hi}`}
+          className="glass glass-strong absolute left-0 right-0 top-[calc(100%+6px)] z-40 max-h-72 overflow-auto rounded-2xl p-1.5"
+        >
+          {options.map((o, i) => (
+            <li
+              id={`${id}-o${i}`}
+              key={o.value}
+              role="option"
+              aria-selected={o.value === value}
+              onMouseEnter={() => setHi(i)}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => choose(i)}
+              className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-[14px] ${
+                i === hi ? "bg-white/[0.07]" : ""
+              } ${o.value === value ? "text-copper-hi" : ""}`}
+            >
+              <span>{o.label}</span>
+              {o.hint && <span className="num text-[12px] text-text-3">{o.hint}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** Pulls an element toward the pointer a few pixels: a tactile hint on primary actions. Off under reduced motion. */
+export function useMagnetic<T extends HTMLElement>(strength = 0.25) {
+  const ref = useRef<T>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || window.matchMedia("(prefers-reduced-motion: reduce), (pointer: coarse)").matches) return;
+    const xTo = gsap.quickTo(el, "x", { duration: 0.6, ease: "power3.out" });
+    const yTo = gsap.quickTo(el, "y", { duration: 0.6, ease: "power3.out" });
+    const move = (e: PointerEvent) => {
+      const r = el.getBoundingClientRect();
+      xTo((e.clientX - (r.left + r.width / 2)) * strength);
+      yTo((e.clientY - (r.top + r.height / 2)) * strength);
+    };
+    const leave = () => {
+      xTo(0);
+      yTo(0);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerleave", leave);
+    return () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerleave", leave);
+    };
+  }, [strength]);
+  return ref;
 }
 
 export const errorText = (e: unknown) =>
@@ -67,6 +279,7 @@ export function TxButton({
   onDone,
   disabled,
   primary,
+  block,
   className = "",
 }: {
   label: string;
@@ -74,6 +287,7 @@ export function TxButton({
   onDone?: (receipt: Awaited<ReturnType<NonNullable<ReturnType<typeof usePublicClient>>["waitForTransactionReceipt"]>>) => void;
   disabled?: boolean;
   primary?: boolean;
+  block?: boolean;
   className?: string;
 }) {
   const client = usePublicClient();
@@ -95,26 +309,24 @@ export function TxButton({
     }
   }
 
-  const base = primary
-    ? "bg-vermilion text-paper hover:bg-vermilion-ink"
-    : "border border-ink text-ink hover:bg-ink hover:text-paper";
   return (
     <div className={className}>
       <button
-        className={`inline-flex h-11 items-center px-5 text-[14px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${base}`}
+        className={`btn ${primary ? "btn-primary" : "btn-ghost"} ${block ? "w-full" : ""}`}
         onClick={run}
         disabled={disabled || busy || !ready}
+        aria-busy={busy}
       >
         {st.s === "signing" ? "Confirm in wallet…" : st.s === "mining" ? "Waiting for block…" : label}
       </button>
-      <p className="mt-2 min-h-[1.2em] text-[12.5px]" aria-live="polite">
-        {!ready && <span className="text-ink-3">Connect a wallet on Elysium to continue.</span>}
+      <p className="mt-2 min-h-[1.25em] text-[12.5px]" aria-live="polite">
+        {!ready && <span className="text-text-3">Connect a wallet on Elysium to continue.</span>}
         {ready && (st.s === "mining" || st.s === "done") && (
-          <a className="num link text-ink-2" href={explorer("tx", st.hash)} target="_blank" rel="noreferrer">
+          <a className="num link text-text-2" href={explorer("tx", st.hash)} target="_blank" rel="noreferrer">
             {st.s === "done" ? "Confirmed" : "Sent"} · {st.hash.slice(0, 12)}…
           </a>
         )}
-        {ready && st.s === "error" && <span className="text-brick">{st.msg}</span>}
+        {ready && st.s === "error" && <span className="text-down">{st.msg}</span>}
       </p>
     </div>
   );

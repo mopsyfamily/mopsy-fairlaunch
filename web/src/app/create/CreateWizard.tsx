@@ -1,0 +1,403 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useRef, useState, type ReactNode } from "react";
+import gsap from "gsap";
+import { useGSAP } from "@gsap/react";
+import { isAddress, parseEventLogs, parseUnits, type Address } from "viem";
+import { usePublicClient, useWriteContract } from "wagmi";
+import { NotDeployed, PageHead, Segmented, Select, TxButton } from "@/components/ui";
+import { useReady } from "@/components/Wallet";
+import { fairLaunchFactoryAbi } from "@/lib/abi";
+import { FACTORY } from "@/lib/chain";
+import { useQuoteAssets } from "@/lib/hooks";
+import { MAX_ALLOCATIONS, MAX_FEE_BPS, fdvAtTick, fmtNum, pct, startTickFor } from "@/lib/mopsy";
+
+type Alloc = { beneficiary: string; percent: string; cliffDays: string; vestDays: string };
+const DAY = 86_400;
+const bps = (v: string) => Math.round(Number(v) * 100);
+
+const STEPS = [
+  { key: "token", title: "The token", hint: "Fixed supply, 18 decimals, minted once. Nothing about it can change later." },
+  { key: "pool", title: "The pool", hint: "Trading opens at this valuation on Uniswap v4. The price is rounded to the pool's tick spacing." },
+  { key: "fees", title: "Trading fees", hint: "Charged in the quote asset on every trade, fixed at launch, never above 5%." },
+  { key: "split", title: "Supply split", hint: "Pure Fair puts everything in the pool. Flexible keeps up to half, locked or vested." },
+  { key: "review", title: "On the record", hint: "Exactly what the factory will store. None of it can be edited after launch." },
+] as const;
+
+function Field({ label, error, hint, children }: { label: string; error?: string; hint?: ReactNode; children: ReactNode }) {
+  return (
+    <label className="block">
+      <span className="label">{label}</span>
+      <div className="mt-2">{children}</div>
+      {error ? (
+        <span className="mt-1.5 block text-[12.5px] text-down">{error}</span>
+      ) : (
+        hint && <span className="mt-1.5 block text-[12.5px] text-text-3">{hint}</span>
+      )}
+    </label>
+  );
+}
+
+export default function CreateWizard() {
+  const router = useRouter();
+  const client = usePublicClient();
+  const { writeContractAsync } = useWriteContract();
+  const { address } = useReady();
+  const { assets } = useQuoteAssets();
+  const panel = useRef<HTMLDivElement>(null);
+
+  const [step, setStep] = useState(0);
+  const [tried, setTried] = useState<Record<number, boolean>>({});
+  const [name, setName] = useState("");
+  const [symbol, setSymbol] = useState("");
+  const [supply, setSupply] = useState("1000000000");
+  const [quote, setQuote] = useState<Address>(assets[0].address);
+  const [fdv, setFdv] = useState("");
+  const [buyFee, setBuyFee] = useState("1");
+  const [sellFee, setSellFee] = useState("1");
+  const [holderShare, setHolderShare] = useState("0");
+  const [recipient, setRecipient] = useState("");
+  const [flexible, setFlexible] = useState(false);
+  const [allocs, setAllocs] = useState<Alloc[]>([]);
+
+  const q = assets.find((a) => a.address === quote) ?? assets[0];
+  const usable = assets.filter((a) => a.allowed);
+  const supplyN = Number(supply);
+  const tick = q.decimals !== undefined ? startTickFor(Number(fdv), supplyN, q.decimals) : undefined;
+  const openFdv = tick !== undefined && q.decimals !== undefined ? fdvAtTick(tick, supplyN, q.decimals) : undefined;
+  const feeTo = (recipient || address || "") as string;
+  const allocBps = flexible ? allocs.reduce((s, a) => s + bps(a.percent || "0"), 0) : 0;
+
+  const errors: Record<string, string | undefined> = {
+    name: !name.trim() ? "Required." : undefined,
+    symbol: !symbol.trim() ? "Required." : symbol.length > 11 ? "Keep it to 11 characters." : undefined,
+    supply: !(supplyN >= 1 && supplyN <= 1e15) || !Number.isInteger(supplyN) ? "A whole number from 1 to 1,000,000,000,000,000." : undefined,
+    quote: q.allowed === false ? "The factory does not accept this quote asset." : undefined,
+    fdv: !fdv ? "Required." : tick === undefined ? "Outside the range a pool can open at." : undefined,
+    buyFee: !(bps(buyFee) >= 0 && bps(buyFee) <= MAX_FEE_BPS) ? "Between 0% and 5%." : undefined,
+    sellFee: !(bps(sellFee) >= 0 && bps(sellFee) <= MAX_FEE_BPS) ? "Between 0% and 5%." : undefined,
+    holderShare: !(bps(holderShare) >= 0 && bps(holderShare) <= 10_000) ? "Between 0% and 100%." : undefined,
+    recipient: !isAddress(feeTo) ? "Connect a wallet or enter an address." : undefined,
+    allocs: !flexible
+      ? undefined
+      : allocs.length === 0
+        ? "Add an allocation or switch to Pure Fair."
+        : allocBps > 5_000
+          ? "Allocations can total at most 50% of supply."
+          : allocs.some((a) => !isAddress(a.beneficiary))
+            ? "Every allocation needs a valid address."
+            : allocs.some((a) => !(bps(a.percent) > 0))
+              ? "Every allocation needs a share above 0%."
+              : allocs.some((a) => !(Number(a.cliffDays || 0) * DAY + Number(a.vestDays || 0) * DAY > 0))
+                ? "Every allocation must be locked or vested: set a cliff or a vesting period."
+                : undefined,
+  };
+  const stepKeys: string[][] = [["name", "symbol", "supply"], ["quote", "fdv"], ["buyFee", "sellFee", "holderShare", "recipient"], ["allocs"], []];
+  const stepOk = (i: number) => stepKeys[i].every((k) => !errors[k]);
+  const allOk = stepKeys.every((_, i) => stepOk(i));
+  const show = (k: string) => (tried[step] ? errors[k] : undefined);
+
+  // Step change: the panel content slides and resolves from a slight blur, in the direction of travel.
+  const dir = useRef(1);
+  useGSAP(
+    () => {
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      gsap.from("[data-step-body]", { x: 40 * dir.current, opacity: 0, filter: "blur(6px)", duration: 0.6, ease: "expo.out" });
+    },
+    { scope: panel, dependencies: [step] },
+  );
+
+  const go = (to: number) => {
+    if (to > step && !stepOk(step)) {
+      setTried((t) => ({ ...t, [step]: true }));
+      return;
+    }
+    dir.current = to > step ? 1 : -1;
+    setStep(to);
+    panel.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const params = () => ({
+    name: name.trim(),
+    symbol: symbol.trim(),
+    totalSupply: parseUnits(String(supplyN), 18),
+    quote,
+    startTick: tick!,
+    buyFeeBps: bps(buyFee),
+    sellFeeBps: bps(sellFee),
+    rewardBps: bps(holderShare),
+    feeRecipient: feeTo as Address,
+    allocations: flexible
+      ? allocs.map((a) => ({
+          beneficiary: a.beneficiary as Address,
+          bps: bps(a.percent),
+          cliff: Math.round(Number(a.cliffDays || 0) * DAY),
+          vesting: Math.round(Number(a.vestDays || 0) * DAY),
+        }))
+      : [],
+  });
+
+  async function send() {
+    // Simulate first: contract errors (BadTick, FeeTooHigh, …) surface by name before the wallet opens.
+    const call = { address: FACTORY!, abi: fairLaunchFactoryAbi, functionName: "launch", args: [params()] } as const;
+    await client!.simulateContract({ ...call, account: address });
+    return writeContractAsync(call);
+  }
+
+  const set = (i: number, k: keyof Alloc, v: string) => setAllocs((xs) => xs.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
+
+  const record: [string, string][] = [
+    ["Token", name && symbol ? `${name} (${symbol})` : "—"],
+    ["Supply", supplyN ? fmtNum(supplyN, 0) : "—"],
+    ["Quote", q.symbol ?? "—"],
+    ["Opening value", openFdv ? `${fmtNum(openFdv, 4)} ${q.symbol}` : "—"],
+    ["Buy / sell fee", `${pct(bps(buyFee) || 0)} / ${pct(bps(sellFee) || 0)}`],
+    ["To holders", `${pct(bps(holderShare) || 0)} of fees`],
+    ["Liquidity", `${pct(10_000 - allocBps)}, locked forever`],
+    ["Mode", flexible ? `Flexible · ${allocs.length} allocation${allocs.length === 1 ? "" : "s"}` : "Pure Fair"],
+  ];
+
+  return (
+    <>
+      <PageHead
+        kicker="Create"
+        title="Write the terms once."
+        dek="One transaction creates the token, opens the Uniswap v4 pool, seeds it and locks the position forever. If any step fails, nothing happens at all."
+      />
+      {!FACTORY && (
+        <div className="mb-8">
+          <NotDeployed />
+          <p className="legible mt-3 text-[13.5px] text-text-3">Draft the terms below; launching unlocks once the factory exists.</p>
+        </div>
+      )}
+
+      <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
+        <div ref={panel} className="scroll-mt-28">
+          {/* Progress: every step is a real button; you can go back freely, forward once the step is valid. */}
+          <ol className="legible mb-5 grid grid-cols-5 gap-2" aria-label="Steps">
+            {STEPS.map((s, i) => (
+              <li key={s.key}>
+                <button
+                  onClick={() => (i <= step ? go(i) : go(step + 1))}
+                  disabled={i > step + 1}
+                  aria-current={i === step ? "step" : undefined}
+                  className="group block w-full text-left disabled:cursor-not-allowed"
+                >
+                  <span className={`block h-[3px] rounded-full transition-colors duration-500 ${i < step ? "bg-copper" : i === step ? "bg-text" : "bg-white/10"}`} />
+                  <span className={`mt-2.5 hidden text-[12px] font-semibold sm:block ${i === step ? "text-text" : "text-text-3 group-enabled:group-hover:text-text-2"}`}>
+                    {String(i + 1).padStart(2, "0")} · {s.title}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ol>
+
+          <section className="glass overflow-hidden rounded-[28px] p-6 sm:p-10" aria-labelledby="step-title">
+            <div data-step-body>
+              <p className="label sm:hidden">Step {step + 1} of 5</p>
+              <h2 id="step-title" className="display mt-1 text-[clamp(40px,5vw,64px)]">
+                {STEPS[step].title}
+              </h2>
+              <p className="mt-3 max-w-[56ch] text-[14.5px] text-text-2">{STEPS[step].hint}</p>
+
+              <div className="mt-10 grid gap-6">
+                {step === 0 && (
+                  <>
+                    <div className="grid gap-6 sm:grid-cols-2">
+                      <Field label="Name" error={show("name")}>
+                        <input className="field" aria-invalid={!!show("name")} value={name} onChange={(e) => setName(e.target.value)} placeholder="Token name" maxLength={40} />
+                      </Field>
+                      <Field label="Symbol" error={show("symbol")} hint="Up to 11 characters.">
+                        <input className="field num uppercase" aria-invalid={!!show("symbol")} value={symbol} onChange={(e) => setSymbol(e.target.value.toUpperCase())} placeholder="TICKER" />
+                      </Field>
+                    </div>
+                    <Field label="Total supply" error={show("supply")} hint="Whole tokens. Minted once, never again.">
+                      <input className="field num" inputMode="numeric" aria-invalid={!!show("supply")} value={supply} onChange={(e) => setSupply(e.target.value.replace(/[^0-9]/g, ""))} />
+                    </Field>
+                  </>
+                )}
+
+                {step === 1 && (
+                  <>
+                    <div>
+                      <Select
+                        label="Quote asset"
+                        value={quote}
+                        onChange={setQuote}
+                        options={(usable.length ? usable : assets).map((a) => ({ value: a.address, label: a.symbol ?? a.address, hint: `${a.address.slice(0, 6)}…` }))}
+                      />
+                      {show("quote") && <p className="mt-1.5 text-[12.5px] text-down">{show("quote")}</p>}
+                    </div>
+                    <Field label={`Opening fully diluted value, in ${q.symbol ?? "quote"}`} error={show("fdv")}>
+                      <input className="field num" inputMode="decimal" aria-invalid={!!show("fdv")} value={fdv} onChange={(e) => setFdv(e.target.value.replace(/[^0-9.]/g, ""))} placeholder="Amount" />
+                    </Field>
+                    {openFdv !== undefined && (
+                      <div className="grid gap-4 rounded-2xl border border-line p-5 sm:grid-cols-3">
+                        <div>
+                          <p className="label">Opening price</p>
+                          <p className="num mt-1.5 text-[17px]">
+                            {fmtNum(openFdv / supplyN, 6)} <span className="text-text-3">{q.symbol}</span>
+                          </p>
+                        </div>
+                        <div>
+                          <p className="label">Opens at</p>
+                          <p className="num mt-1.5 text-[17px]">
+                            {fmtNum(openFdv, 4)} <span className="text-text-3">{q.symbol}</span>
+                          </p>
+                        </div>
+                        <div>
+                          <p className="label">Start tick</p>
+                          <p className="num mt-1.5 text-[17px]">{tick}</p>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {step === 2 && (
+                  <>
+                    <div className="grid gap-6 sm:grid-cols-3">
+                      <Field label="Buy fee, %" error={show("buyFee")} hint="0 to 5">
+                        <input className="field num" inputMode="decimal" value={buyFee} onChange={(e) => setBuyFee(e.target.value)} />
+                      </Field>
+                      <Field label="Sell fee, %" error={show("sellFee")} hint="0 to 5">
+                        <input className="field num" inputMode="decimal" value={sellFee} onChange={(e) => setSellFee(e.target.value)} />
+                      </Field>
+                      <Field label="To holders, % of fees" error={show("holderShare")} hint="0 turns rewards off">
+                        <input className="field num" inputMode="decimal" value={holderShare} onChange={(e) => setHolderShare(e.target.value)} />
+                      </Field>
+                    </div>
+                    <Field label="Fee recipient" error={show("recipient")} hint="Receives trading fees and the pool's 1% LP fee. Defaults to your wallet.">
+                      <input className="field num" value={recipient} onChange={(e) => setRecipient(e.target.value.trim())} placeholder={address ?? "0x…"} />
+                    </Field>
+                  </>
+                )}
+
+                {step === 3 && (
+                  <>
+                    <Segmented
+                      label="Launch mode"
+                      value={flexible ? "flex" : "fair"}
+                      onChange={(v) => setFlexible(v === "flex")}
+                      options={[
+                        { value: "fair", label: "Pure Fair" },
+                        { value: "flex", label: "Flexible" },
+                      ]}
+                    />
+                    {!flexible ? (
+                      <p className="max-w-[56ch] text-text-2">Every token goes into the pool. The creator buys at the same opening price as everyone else.</p>
+                    ) : (
+                      <div className="grid gap-4">
+                        {allocs.map((a, i) => (
+                          <fieldset key={i} className="grid gap-4 rounded-2xl border border-line p-4 sm:grid-cols-[1fr_6.5rem_6.5rem_6.5rem] sm:items-end">
+                            <legend className="label px-1">Allocation {i + 1}</legend>
+                            <Field label="Beneficiary">
+                              <input className="field num" value={a.beneficiary} onChange={(e) => set(i, "beneficiary", e.target.value.trim())} placeholder="0x…" />
+                            </Field>
+                            <Field label="% supply">
+                              <input className="field num" inputMode="decimal" value={a.percent} onChange={(e) => set(i, "percent", e.target.value)} />
+                            </Field>
+                            <Field label="Cliff, days">
+                              <input className="field num" inputMode="numeric" value={a.cliffDays} onChange={(e) => set(i, "cliffDays", e.target.value)} />
+                            </Field>
+                            <Field label="Vest, days">
+                              <input className="field num" inputMode="numeric" value={a.vestDays} onChange={(e) => set(i, "vestDays", e.target.value)} />
+                            </Field>
+                            <button className="link w-fit text-[13px] text-text-2 hover:text-text sm:col-span-4" onClick={() => setAllocs((xs) => xs.filter((_, j) => j !== i))}>
+                              Remove allocation
+                            </button>
+                          </fieldset>
+                        ))}
+                        {allocs.length < MAX_ALLOCATIONS && (
+                          <button
+                            className="btn btn-ghost w-fit"
+                            onClick={() => setAllocs((xs) => [...xs, { beneficiary: address ?? "", percent: "10", cliffDays: "30", vestDays: "180" }])}
+                          >
+                            Add allocation
+                          </button>
+                        )}
+                        {show("allocs") && <p className="text-[12.5px] text-down">{show("allocs")}</p>}
+                      </div>
+                    )}
+                    {/* The split, drawn to scale: pool always at least half. */}
+                    <div>
+                      <div className="flex h-2 overflow-hidden rounded-full bg-white/[0.06]" aria-hidden>
+                        <div className="bg-copper transition-[width] duration-500" style={{ width: `${(10_000 - Math.min(allocBps, 10_000)) / 100}%` }} />
+                        <div className="bg-silver/60 transition-[width] duration-500" style={{ width: `${Math.min(allocBps, 10_000) / 100}%` }} />
+                      </div>
+                      <p className="num mt-2 text-[13px] text-text-2">
+                        Pool {pct(10_000 - allocBps)} · allocations {pct(allocBps)}
+                      </p>
+                    </div>
+                  </>
+                )}
+
+                {step === 4 && (
+                  <>
+                    <dl className="grid gap-x-8 gap-y-5 sm:grid-cols-2">
+                      {record.map(([k, v]) => (
+                        <div key={k} className="border-t border-line pt-3">
+                          <dt className="label">{k}</dt>
+                          <dd className="num mt-1.5 text-[15px]">{v}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                    {!allOk && (
+                      <p className="text-[13px] text-down">
+                        Some steps still need attention:{" "}
+                        {STEPS.slice(0, 4)
+                          .filter((_, i) => !stepOk(i))
+                          .map((s) => s.title.toLowerCase())
+                          .join(", ")}
+                        .
+                      </p>
+                    )}
+                    <TxButton
+                      primary
+                      label="Launch on Elysium"
+                      disabled={!FACTORY || !allOk}
+                      send={send}
+                      onDone={(receipt) => {
+                        const [ev] = parseEventLogs({ abi: fairLaunchFactoryAbi, eventName: "Launched", logs: receipt.logs });
+                        if (ev) router.push(`/token/${ev.args.token}`);
+                      }}
+                    />
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="mt-10 flex items-center justify-between gap-4 border-t border-line pt-6">
+              <button className="btn btn-ghost" onClick={() => go(step - 1)} disabled={step === 0}>
+                Back
+              </button>
+              {step < 4 && (
+                <button className="btn btn-primary" onClick={() => go(step + 1)}>
+                  Continue
+                </button>
+              )}
+            </div>
+          </section>
+        </div>
+
+        {/* The record, filling in as you write it. */}
+        <aside className="lg:sticky lg:top-28 lg:self-start">
+          <div className="glass rounded-[28px] p-7">
+            <p className="label">On the record</p>
+            <p className="display mt-3 text-[30px] leading-tight">{name || "Untitled launch"}</p>
+            <dl className="mt-6 divide-y divide-line text-[13.5px]">
+              {record.slice(1).map(([k, v]) => (
+                <div key={k} className="flex justify-between gap-4 py-2.5">
+                  <dt className="text-text-3">{k}</dt>
+                  <dd className="num text-right">{v}</dd>
+                </div>
+              ))}
+            </dl>
+            <p className="mt-5 text-[12.5px] text-text-3">Plus the pool&apos;s 1% LP fee, paid to the fee recipient by the locked position.</p>
+          </div>
+        </aside>
+      </div>
+    </>
+  );
+}

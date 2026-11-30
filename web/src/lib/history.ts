@@ -1,0 +1,103 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import { parseAbiItem, type Log, type PublicClient } from "viem";
+import { usePublicClient } from "wagmi";
+import { FACTORY, V4 } from "./chain";
+import type { LaunchRow } from "./hooks";
+import { priceFromSqrt } from "./mopsy";
+
+const SWAP = parseAbiItem(
+  "event Swap(bytes32 indexed id, address indexed sender, int128 amount0, int128 amount1, uint160 sqrtPriceX96, uint128 liquidity, int24 tick, uint24 fee)",
+);
+const LAUNCHED = parseAbiItem(
+  "event Launched(uint256 indexed id, address indexed token, address indexed creator, address quote, bytes32 poolId, uint256 positionId, uint256 totalSupply, uint256 liquidityTokens, int24 startTick, bool pureFair)",
+);
+
+export type PricePoint = {
+  block: bigint;
+  /** unix seconds; interpolated between two real block timestamps (Elysium produces ~9 blocks a second) */
+  t: number;
+  price: number;
+  side?: "buy" | "sell";
+  /** quote moved by the trade, human units */
+  volume?: number;
+  kind: "open" | "swap" | "now";
+};
+
+/** First block whose timestamp is >= ts (binary search over block headers). */
+async function blockAt(client: PublicClient, ts: bigint, latest: bigint) {
+  let lo = 0n;
+  let hi = latest;
+  while (lo < hi) {
+    const mid = (lo + hi) / 2n;
+    const b = await client.getBlock({ blockNumber: mid });
+    if (b.timestamp < ts) lo = mid + 1n;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** getLogs, splitting the range in half whenever the RPC's 10,000-log cap is hit. */
+async function logsIn<T extends Log>(get: (from: bigint, to: bigint) => Promise<T[]>, from: bigint, to: bigint, depth = 0): Promise<T[]> {
+  try {
+    return await get(from, to);
+  } catch (e) {
+    if (depth > 12 || to - from < 2n) throw e;
+    const mid = (from + to) / 2n;
+    return [...(await logsIn(get, from, mid, depth + 1)), ...(await logsIn(get, mid + 1n, to, depth + 1))];
+  }
+}
+
+export function usePriceHistory(row: LaunchRow | undefined) {
+  const client = usePublicClient();
+  return useQuery({
+    queryKey: ["history", row?.launch.poolId, row?.quoteDecimals],
+    enabled: !!client && !!row && row.quoteDecimals !== undefined && !!FACTORY,
+    staleTime: 30_000,
+    refetchInterval: 30_000,
+    queryFn: async (): Promise<PricePoint[]> => {
+      const l = row!.launch;
+      const qd = row!.quoteDecimals!;
+      const tokenIs0 = l.token.toLowerCase() < l.quote.toLowerCase();
+      const head = await client!.getBlock();
+      const launchBlock = await blockAt(client!, l.launchedAt, head.number);
+      const launchTs = Number(l.launchedAt);
+      const span = Number(head.number - launchBlock) || 1;
+      const timeOf = (b: bigint) => launchTs + (Number(b - launchBlock) / span) * (Number(head.timestamp) - launchTs);
+
+      const [opened] = await client!.getLogs({
+        address: FACTORY!,
+        event: LAUNCHED,
+        args: { id: BigInt(row!.id) },
+        fromBlock: launchBlock,
+        toBlock: launchBlock + 2n,
+      });
+      const swaps = await logsIn(
+        (from, to) => client!.getLogs({ address: V4.poolManager, event: SWAP, args: { id: l.poolId }, fromBlock: from, toBlock: to }),
+        launchBlock,
+        head.number,
+      );
+
+      const points: PricePoint[] = [];
+      if (opened) {
+        const open = 1.0001 ** opened.args.startTick! * 10 ** (18 - qd);
+        points.push({ block: launchBlock, t: launchTs, price: open, kind: "open" });
+      }
+      for (const s of swaps) {
+        const quoteDelta = tokenIs0 ? s.args.amount1! : s.args.amount0!;
+        points.push({
+          block: s.blockNumber!,
+          t: timeOf(s.blockNumber!),
+          price: priceFromSqrt(s.args.sqrtPriceX96!, tokenIs0, qd),
+          // Swap deltas are from the swapper's side: paying quote in (negative) is a buy.
+          side: quoteDelta < 0n ? "buy" : "sell",
+          volume: Math.abs(Number(quoteDelta)) / 10 ** qd,
+          kind: "swap",
+        });
+      }
+      if (row!.price !== undefined) points.push({ block: head.number, t: Number(head.timestamp), price: row!.price, kind: "now" });
+      return points;
+    },
+  });
+}

@@ -1,33 +1,41 @@
 import type { Metadata, Viewport } from "next";
-import { DM_Mono, Newsreader, Schibsted_Grotesk } from "next/font/google";
+import { Cormorant_Garamond, IBM_Plex_Mono, Manrope } from "next/font/google";
 import Providers from "@/components/Providers";
-import Masthead from "@/components/Masthead";
+import Atmosphere from "@/components/Atmosphere";
+import Nav from "@/components/Nav";
 import Footer from "@/components/Footer";
 import "./globals.css";
 
-// Display: an editorial serif with optical sizes; headlines read like a broadsheet, not a dashboard.
-const newsreader = Newsreader({ variable: "--font-newsreader", subsets: ["latin"], style: ["normal", "italic"], display: "swap" });
-// Interface: a grotesk drawn for a newspaper group; compact and clear at 13–15px in forms and tables.
-const schibsted = Schibsted_Grotesk({ variable: "--font-schibsted", subsets: ["latin"], display: "swap" });
+// Display: a thin, high-contrast Garamond light; reads as chiselled metal at oversized sizes.
+const cormorant = Cormorant_Garamond({
+  variable: "--font-cormorant",
+  subsets: ["latin"],
+  weight: ["300", "400"],
+  style: ["normal", "italic"],
+  display: "swap",
+});
+// Interface: an open, quiet grotesk that stays crisp at 13–15px on dark glass.
+const manrope = Manrope({ variable: "--font-manrope", subsets: ["latin"], weight: ["400", "500", "600"], display: "swap" });
 // Figures and addresses: tabular, slashed zero.
-const dmMono = DM_Mono({ variable: "--font-dm-mono", subsets: ["latin"], weight: ["400", "500"], display: "swap" });
+const plexMono = IBM_Plex_Mono({ variable: "--font-plex-mono", subsets: ["latin"], weight: ["400", "500"], display: "swap" });
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://mopsy.family"),
-  title: { default: "MOPSY · Launches on Elysium", template: "%s · MOPSY" },
+  title: { default: "MOPSY · Liquidity cast in metal", template: "%s · MOPSY" },
   description:
     "Launch a fixed-supply token straight into Uniswap v4 on Elysium. Liquidity locked forever, fees capped at 5%, every rule on chain.",
 };
 
-export const viewport: Viewport = { themeColor: "#f2eee5" };
+export const viewport: Viewport = { themeColor: "#050506" };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${newsreader.variable} ${schibsted.variable} ${dmMono.variable}`}>
-      <body className="min-h-dvh antialiased">
+    <html lang="en" className={`${cormorant.variable} ${manrope.variable} ${plexMono.variable}`}>
+      <body className="min-h-dvh">
+        <Atmosphere />
         <Providers>
-          <Masthead />
-          <main className="mx-auto w-full max-w-[1280px] px-5 pb-24 sm:px-8">{children}</main>
+          <Nav />
+          <main className="relative z-[2] mx-auto w-full max-w-[1360px] px-5 sm:px-8 lg:px-12">{children}</main>
           <Footer />
         </Providers>
       </body>

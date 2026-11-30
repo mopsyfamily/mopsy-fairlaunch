@@ -9,12 +9,16 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@gsap/react": "^2.1.2",
     "@privy-io/react-auth": "^3.52.1",
     "@privy-io/wagmi": "^4.0.20",
+    "@react-three/fiber": "^9.8.2",
     "@tanstack/react-query": "^5.108.4",
+    "gsap": "^3.15.1",
     "next": "16.4.6",
     "react": "19.3.0",
     "react-dom": "19.3.0",
+    "three": "^0.187.0",
     "viem": "^2.58.8",
     "wagmi": "^3.7.11"
   },
@@ -23,6 +27,7 @@
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/three": "^0.187.0",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
     "tailwindcss": "4.3.3",

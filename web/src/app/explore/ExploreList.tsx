@@ -1,93 +1,149 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import gsap from "gsap";
+import { useGSAP } from "@gsap/react";
+import { LaunchCard } from "@/components/LaunchCard";
 import { LaunchTable } from "@/components/LaunchTable";
-import { NotDeployed, Notice } from "@/components/ui";
+import { NotDeployed, Notice, PageHead, Segmented, Select, Skeleton } from "@/components/ui";
 import { useAllLaunches } from "@/lib/hooks";
+
+type Sort = "new" | "old" | "fdv" | "price" | "fee";
+const SORTS = [
+  { value: "new", label: "Newest first" },
+  { value: "old", label: "Oldest first" },
+  { value: "fdv", label: "Fully diluted, high to low" },
+  { value: "price", label: "Price, high to low" },
+  { value: "fee", label: "Lowest total fee" },
+] as const;
 
 export default function ExploreList() {
   const { rows, deployed, isLoading, error } = useAllLaunches();
   const [q, setQ] = useState("");
   const [quote, setQuote] = useState("all");
   const [mode, setMode] = useState<"all" | "fair" | "flex">("all");
+  const [sort, setSort] = useState<Sort>("new");
+  const [view, setView] = useState<"cards" | "table">("cards");
+  const list = useRef<HTMLDivElement>(null);
 
   const quotes = useMemo(() => [...new Set(rows.map((r) => r.quoteSymbol).filter(Boolean))] as string[], [rows]);
-  const shown = rows.filter((r) => {
+  const shown = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    const hit =
-      !needle ||
-      r.name?.toLowerCase().includes(needle) ||
-      r.symbol?.toLowerCase().includes(needle) ||
-      r.launch.token.toLowerCase() === needle;
-    const m = mode === "all" || (mode === "fair") === r.launch.pureFair;
-    return hit && m && (quote === "all" || r.quoteSymbol === quote);
-  });
+    const out = rows.filter((r) => {
+      const hit =
+        !needle ||
+        r.name?.toLowerCase().includes(needle) ||
+        r.symbol?.toLowerCase().includes(needle) ||
+        r.launch.token.toLowerCase() === needle;
+      return hit && (mode === "all" || (mode === "fair") === r.launch.pureFair) && (quote === "all" || r.quoteSymbol === quote);
+    });
+    const by: Record<Sort, (a: (typeof out)[number], b: (typeof out)[number]) => number> = {
+      new: (a, b) => b.id - a.id,
+      old: (a, b) => a.id - b.id,
+      fdv: (a, b) => (b.fdv ?? -1) - (a.fdv ?? -1),
+      price: (a, b) => (b.price ?? -1) - (a.price ?? -1),
+      fee: (a, b) => a.launch.buyFeeBps + a.launch.sellFeeBps - (b.launch.buyFeeBps + b.launch.sellFeeBps),
+    };
+    return out.sort(by[sort]);
+  }, [rows, q, mode, quote, sort]);
 
-  if (!deployed) return <NotDeployed />;
-  if (error)
-    return (
-      <Notice title="The ledger could not be read." tone="error">
-        The Elysium RPC did not answer: {error.message.split("\n")[0]}. Reload to try again.
-      </Notice>
-    );
+  // Results settle in whenever the filter or view changes; never on every keystroke frame.
+  useGSAP(
+    () => {
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      gsap.from("[data-item]", { y: 24, opacity: 0, duration: 0.7, ease: "expo.out", stagger: 0.04 });
+    },
+    { scope: list, dependencies: [view, mode, quote, sort, shown.length] },
+  );
+
+  const body = !deployed ? (
+    <NotDeployed />
+  ) : error ? (
+    <Notice title="The ledger could not be read." tone="error">
+      The Elysium RPC did not answer: {error.message.split("\n")[0]}. Reload to try again.
+    </Notice>
+  ) : isLoading ? (
+    <Skeleton rows={4} />
+  ) : rows.length === 0 ? (
+    <Notice title="No launches yet.">
+      The factory is live and nothing has launched.{" "}
+      <Link className="link text-text" href="/create">
+        Create the first one
+      </Link>
+      .
+    </Notice>
+  ) : shown.length === 0 ? (
+    <Notice title="Nothing matches.">No launch fits these filters. Clear the search or set the filters back to All.</Notice>
+  ) : view === "cards" ? (
+    <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+      {shown.map((r) => (
+        <div key={r.id} data-item>
+          <LaunchCard r={r} />
+        </div>
+      ))}
+    </div>
+  ) : (
+    <div data-item>
+      <LaunchTable rows={shown} caption="Launches" />
+    </div>
+  );
 
   return (
-    <section>
-      <div className="mb-6 grid gap-4 border-t border-rule-strong pt-4 sm:grid-cols-[1fr_auto_auto]">
+    <>
+      <PageHead
+        kicker="Explore"
+        title="Every launch, on the record."
+        dek="Read straight from the MOPSY factory on Elysium. Prices come from each pool's live state; nothing is cached, ranked or curated."
+      />
+
+      <div className="glass relative z-10 mb-8 grid gap-4 rounded-[24px] p-4 sm:p-5 lg:grid-cols-[1.6fr_1fr_1fr_auto] lg:items-end">
         <label className="block">
           <span className="label">Search</span>
           <input
-            className="field mt-1"
+            className="field mt-2"
+            type="search"
             placeholder="Name, symbol or token address"
             value={q}
             onChange={(e) => setQ(e.target.value)}
           />
         </label>
-        <label className="block">
-          <span className="label">Quote</span>
-          <select className="field mt-1 pr-8" value={quote} onChange={(e) => setQuote(e.target.value)}>
-            <option value="all">All</option>
-            {quotes.map((s) => (
-              <option key={s}>{s}</option>
-            ))}
-          </select>
-        </label>
-        <fieldset>
-          <legend className="label">Mode</legend>
-          <div className="mt-1 flex h-[43px] border-b border-rule-strong bg-paper-2 text-[13px]">
-            {(["all", "fair", "flex"] as const).map((m) => (
-              <button
-                key={m}
-                onClick={() => setMode(m)}
-                aria-pressed={mode === m}
-                className={`px-3 ${mode === m ? "bg-ink text-paper" : "text-ink-2 hover:text-ink"}`}
-              >
-                {m === "all" ? "All" : m === "fair" ? "Pure Fair" : "Flexible"}
-              </button>
-            ))}
-          </div>
-        </fieldset>
+        <Select
+          label="Quote asset"
+          value={quote}
+          onChange={setQuote}
+          options={[{ value: "all", label: "All quote assets" }, ...quotes.map((s) => ({ value: s, label: s }))]}
+        />
+        <Select label="Sort" value={sort} onChange={setSort} options={SORTS} />
+        <div className="flex flex-wrap items-end gap-3">
+          <Segmented
+            label="Launch mode"
+            value={mode}
+            onChange={setMode}
+            options={[
+              { value: "all", label: "All" },
+              { value: "fair", label: "Pure Fair" },
+              { value: "flex", label: "Flexible" },
+            ]}
+          />
+          <Segmented
+            label="View"
+            value={view}
+            onChange={setView}
+            options={[
+              { value: "cards", label: "Cards" },
+              { value: "table", label: "Table" },
+            ]}
+          />
+        </div>
       </div>
 
-      {isLoading ? (
-        <p className="py-8 text-ink-3">Reading launches from Elysium…</p>
-      ) : rows.length === 0 ? (
-        <Notice title="No launches yet.">
-          The factory is live and nothing has launched. <Link className="link" href="/create">Create the first one</Link>.
-        </Notice>
-      ) : shown.length === 0 ? (
-        <Notice title="Nothing matches.">
-          No launch fits these filters. Clear the search or set the filters back to All.
-        </Notice>
-      ) : (
-        <>
-          <p className="label mb-2">
-            {shown.length} of {rows.length} launches
-          </p>
-          <LaunchTable rows={shown} caption="All launches" />
-        </>
+      {deployed && !isLoading && rows.length > 0 && (
+        <p className="label mb-4" aria-live="polite">
+          {shown.length} of {rows.length} launches
+        </p>
       )}
-    </section>
+      <div ref={list}>{body}</div>
+    </>
   );
 }

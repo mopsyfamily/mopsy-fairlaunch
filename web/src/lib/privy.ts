@@ -24,8 +24,8 @@ export const privyConfig: PrivyClientConfig = {
   supportedChains: [walletChain],
   walletConnectCloudProjectId: wcProjectId,
   appearance: {
-    theme: "light",
-    accentColor: "#b0361a",
+    theme: "dark",
+    accentColor: "#d08a5a",
     landingHeader: "Connect a wallet",
     loginMessage: "Your wallet signs every transaction. MOPSY never holds keys or funds.",
     walletChainType: "ethereum-only",
