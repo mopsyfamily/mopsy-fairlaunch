@@ -1,0 +1,60 @@
+import { defineChain, fallback, getAddress, isAddress, type Address } from "viem";
+import { createConfig, http } from "wagmi";
+import { injected } from "wagmi/connectors";
+
+// Kinetiq Elysium mainnet. Chain id verified with eth_chainId; Uniswap v4 is deployed only on mainnet.
+// Not viem's `elysiumTestnet`, which is an unrelated chain (id 1338).
+export const PUBLIC_RPC = "https://rpc.elysium.kinetiq.xyz";
+const rpcs = (process.env.NEXT_PUBLIC_RPC_URL || PUBLIC_RPC)
+  .split(",")
+  .map((u) => u.trim())
+  .filter(Boolean);
+
+export const chain = defineChain({
+  id: 99901,
+  name: "Elysium",
+  nativeCurrency: { name: "HYPE", symbol: "HYPE", decimals: 18 },
+  rpcUrls: { default: { http: rpcs } },
+  blockExplorers: { default: { name: "Elysium explorer", url: "https://elysium.kinetiq.xyz" } },
+  contracts: { multicall3: { address: "0xcA11bde05977b3631167028862bE2a173976CA11", blockCreated: 1343 } },
+});
+
+export const transports = {
+  [chain.id]: fallback(rpcs.map((u) => http(u, { timeout: 12_000, retryCount: 2 }))),
+} as Record<typeof chain.id, ReturnType<typeof fallback>>;
+
+/** Browser-wallet fallback when Privy is not configured. */
+export const wagmiConfig = createConfig({ chains: [chain], connectors: [injected()], transports, ssr: true });
+
+declare module "wagmi" {
+  interface Register {
+    config: typeof wagmiConfig;
+  }
+}
+
+// Uniswap v4 on Elysium (Uniswap sdks#782; each checked on chain: poolManager() matches).
+export const V4 = {
+  poolManager: "0xE2e105d3F7209A9DA11f83cCf3E7398a753823F1",
+  positionManager: "0x1d1C51b9d07fD27d36412A2b66CC23D19Eb3E518",
+  universalRouter: "0x1B341FDD55d56F8E08409A2C25DDFad93Eb03C1a", // UR 2.2.0, fork-tested with launch pools
+  quoter: "0x379F556c5a748BD7Cc9baF0F7A344094Ac1814f5",
+  stateView: "0x27eD73aE0652fdCf71d6793412A7525f32bE9dfE",
+  permit2: "0x000000000022D473030F116dDEE9F6B43aC78BA3",
+} as const satisfies Record<string, Address>;
+
+export const WHYPE: Address = "0xbA876237B0F021A6c6D852d6c26E107997cC5E81";
+
+/** Candidate quote assets. The factory's isQuoteAsset() is the source of truth; this list only says what to ask about.
+ *  xStocks have no Elysium deployment yet (2026-11-30); the owner adds them on chain once verified. */
+export const QUOTE_CANDIDATES: Address[] = [
+  WHYPE,
+  "0x248888D396A546A69A188f3Deb476964e581E9d0", // kHYPE
+  "0x119e8ab9F722295DC32F284Ef8D4cf95671C485E", // vkHYPE
+  "0xa60a69b0508500a0181C299Ba4EAC4B81E19aC96", // kmHYPE
+];
+
+const factoryEnv = process.env.NEXT_PUBLIC_FACTORY?.trim() ?? "";
+/** Undefined until SOREYA is deployed and NEXT_PUBLIC_FACTORY is set. Pages say so instead of showing anything made up. */
+export const FACTORY: Address | undefined = isAddress(factoryEnv) ? getAddress(factoryEnv) : undefined;
+
+export const explorer = (kind: "address" | "tx" | "token", v: string) => `${chain.blockExplorers.default.url}/${kind}/${v}`;

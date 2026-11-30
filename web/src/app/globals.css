@@ -1,0 +1,151 @@
+@import "tailwindcss";
+
+/* ───── SOREYA · The Launch Ledger ─────
+   A broadsheet for on-chain launches: warm paper, black ink, hairline rules.
+   Vermilion is the one accent and marks only the next thing to do (primary action, focus).
+   Market colours (pine, brick) only ever sit beside words, never alone. */
+:root {
+  --paper: #f2eee5;
+  --paper-2: #e8e2d4; /* inset fields, table hover */
+  --ink: #16140f;
+  --ink-2: #48443b; /* 8.4:1 on paper */
+  --ink-3: #6a6458; /* 5.1:1 on paper, metadata only */
+  --rule: rgb(22 20 15 / 0.14);
+  --rule-strong: rgb(22 20 15 / 0.85);
+  --vermilion: #b0361a; /* 5.4:1 on paper */
+  --vermilion-ink: #8c2a13;
+  --pine: #2d6438;
+  --brick: #9a2f1c;
+  --ease: cubic-bezier(0.2, 0.7, 0.1, 1);
+}
+
+@theme inline {
+  --color-paper: var(--paper);
+  --color-paper-2: var(--paper-2);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-rule: var(--rule);
+  --color-rule-strong: var(--rule-strong);
+  --color-vermilion: var(--vermilion);
+  --color-vermilion-ink: var(--vermilion-ink);
+  --color-pine: var(--pine);
+  --color-brick: var(--brick);
+  --font-display: var(--font-newsreader), Georgia, serif;
+  --font-sans: var(--font-schibsted), system-ui, sans-serif;
+  --font-mono: var(--font-dm-mono), ui-monospace, monospace;
+}
+
+html {
+  background: var(--paper);
+  color: var(--ink);
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.55;
+  font-feature-settings: "ss01", "kern";
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+:focus-visible {
+  outline: 2px solid var(--vermilion);
+  outline-offset: 3px;
+}
+
+/* Display type: Newsreader at large optical size, tight but never cramped. */
+.display {
+  font-family: var(--font-display);
+  font-optical-sizing: auto;
+  font-weight: 400;
+  letter-spacing: -0.02em;
+  line-height: 0.95;
+}
+
+.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums slashed-zero;
+  letter-spacing: -0.01em;
+}
+
+/* Small caps label: the ledger's column heads. Modest tracking, never shouted. */
+.label {
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+/* Links in running text: underline grows from the baseline on hover. */
+.link {
+  background: linear-gradient(currentColor, currentColor) 0 100% / 100% 1px no-repeat;
+  transition: background-size 220ms var(--ease);
+}
+.link:hover {
+  background-size: 100% 2px;
+}
+
+/* One-time entrance: the masthead rule draws across, headlines settle. Purpose: mark the page as loaded. */
+@keyframes rule-in {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes settle {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+.rule-in {
+  transform-origin: left;
+  animation: rule-in 900ms var(--ease) both;
+}
+.settle {
+  animation: settle 700ms var(--ease) both;
+}
+.settle-2 {
+  animation: settle 700ms 120ms var(--ease) both;
+}
+.settle-3 {
+  animation: settle 700ms 240ms var(--ease) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rule-in,
+  .settle,
+  .settle-2,
+  .settle-3 {
+    animation: none;
+  }
+  .link {
+    transition: none;
+  }
+}
+
+/* Form fields: inset paper, ink baseline. */
+.field {
+  width: 100%;
+  background: var(--paper-2);
+  border: 0;
+  border-bottom: 1px solid var(--rule-strong);
+  padding: 10px 12px;
+  font: inherit;
+  color: var(--ink);
+  border-radius: 2px 2px 0 0;
+}
+.field::placeholder {
+  color: var(--ink-3);
+}
+.field:focus {
+  outline: none;
+  box-shadow: inset 0 -2px 0 var(--vermilion);
+}

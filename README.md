@@ -4,6 +4,10 @@ Token launch platform for Elysium (chain 99901) on Uniswap v4. Intended domain: 
 
 It is separate from the SOREYA GPU Mining project and from Camel Vault: Camel's `CamelV4Locker` was read only as a reference for the fee-collection pattern (zero-liquidity `DECREASE_LIQUIDITY` + `TAKE_PAIR`). No Camel code, contract, branding or deployment is reused or touched.
 
+## Frontend (`web/`)
+
+The SOREYA site for soreya.family is built with Next.js 16, TypeScript, Tailwind CSS 4, wagmi 3, viem 2 and Privy. It has six pages: landing, Explore, Create, Token detail, My launches and Portfolio. They read the real contracts through ABIs generated from this Foundry build. See [web/README.md](web/README.md).
+
 ## Contracts (`src/`)
 
 Contract names (`FairLaunchFactory`, `FairLaunchHook`, ...) are technical identifiers and are kept as they are. The hook address is mined from the hook's creation code, and the tests, deploy script and ABIs reference these names.
@@ -36,7 +40,7 @@ The pool is created directly at the opening price, with no bonding curve. Pool s
   - Sellers get back at most their pro-rata share of the holder part of their own sell fee.
   - There is no stored pot. When less than 0.0001% of supply is eligible, the holder share goes to `feeRecipient` instead.
 - **Payout.** The permissionless `hook.distribute(poolId)` only moves quote that is already allocated: the holder part to the token contract, the rest to `feeRecipient`. `token.claimRewards()` triggers it automatically when needed.
-- **Exclusions (fixed at deploy):** PoolManager, PositionManager, factory, vault, locker, hook and `0x…dEaD`. Pool reserves and locked or vesting tokens earn nothing. Vested tokens start earning when released.
+- **Exclusions (fixed at deploy):** PoolManager, PositionManager, factory, vault, locker, hook and `0xâ€¦dEaD`. Pool reserves and locked or vesting tokens earn nothing. Vested tokens start earning when released.
 - **LP fee (1%).** It accrues to the locked position. `locker.collectFees(tokenId)` (anyone can call it) pays `feeRecipient` with a zero-liquidity decrease and never touches principal.
 
 ## Verified on chain (2026-11-30, block ~13,494,537)
@@ -60,7 +64,7 @@ forge test   # 41 tests in 6 suites; 33 run on a pinned Elysium mainnet fork (bl
 |---|---|
 | `LaunchE2E` (15) | Pure Fair and Flexible launches, vesting, the 50% minimum, exact fees in all 4 modes, the fee cap, distribution and pro-rata rewards, LP fee collection, removal and transfer attempts, atomicity, both token orderings, kHYPE quote |
 | `PartialFill` (6) | Price-limited and over-reserve swaps: quote-specified modes revert with exactly `PartialFill`; the others charge exactly bps of the executed quote. Fuzz with 256 runs over mode, size and limit |
-| `UniversalRouter` (3) | The real Elysium **UR 2.2.0** `0x1B34…3C1a` and **UR 2.1.2** `0xA13f…4b45` through real Permit2, all 4 modes. Output equals the real **V4Quoter** `0x379F…14f5` to the wei. `amountOutMinimum` sees the hook fee. Over-reserve exact-out reverts. The router keeps nothing |
+| `UniversalRouter` (3) | The real Elysium **UR 2.2.0** `0x1B34â€¦3C1a` and **UR 2.1.2** `0xA13fâ€¦4b45` through real Permit2, all 4 modes. Output equals the real **V4Quoter** `0x379Fâ€¦14f5` to the wei. `amountOutMinimum` sees the hook fee. Over-reserve exact-out reverts. The router keeps nothing |
 | `Security` (9) | Sandwich around `distribute` earns nothing; no reward pot; exclusions; random-trading conservation fuzz with 48 runs; EIP-712 permit/permitForAll; approve, subscribe and burn; maxed PoolManager protocol fee; stray NFTs; no DELEGATECALL/CALLCODE/SELFDESTRUCT opcodes |
 | `Unit` (8) | Offline reward math (conservation fuzz, holding time, self-transfers, eligibility threshold) and vesting fuzz |
 
@@ -99,5 +103,5 @@ A dry run on 2026-11-30 estimated ~8.0M gas (~0.008 HYPE). Broadcasting refuses 
    - `claimRewards` cannot pull pending funds when called inside another PoolManager unlock; it reverts there and works as a normal transaction.
    - Per-swap rounding dust (under 1 wei per swap) stays in the token contract.
 6. **Router coverage:** single-pool swaps through both live Universal Routers are tested on a fork. Multi-hop paths, native-HYPE wrapping commands and real wallets (no broadcast allowed) are not tested.
-7. **The PoolManager owner** `0xA9aE…Da8D` can turn on a protocol fee of up to 0.1% on these pools. It cannot touch principal.
+7. **The PoolManager owner** `0xA9aEâ€¦Da8D` can turn on a protocol fee of up to 0.1% on these pools. It cannot touch principal.
 8. **No audit.** It still needs an external review before any real funds are involved.

@@ -1,0 +1,127 @@
+import { encodeAbiParameters, encodePacked, formatUnits, type Address, type Hex } from "viem";
+
+// Mirrors FairLaunchFactory constants. Kept in one place; the contract is the authority.
+export const LP_FEE = 10_000; // 1%
+export const TICK_SPACING = 200;
+export const MAX_FEE_BPS = 500;
+export const MIN_LIQUIDITY_BPS = 5_000;
+export const MAX_ALLOCATIONS = 8;
+const MAX_USABLE_TICK = 887_200;
+
+export type Launch = {
+  token: Address;
+  creator: Address;
+  quote: Address;
+  poolId: Hex;
+  positionId: bigint;
+  liquidity: bigint;
+  liquidityTokens: bigint;
+  burnedDust: bigint;
+  liquidityBps: number;
+  buyFeeBps: number;
+  sellFeeBps: number;
+  rewardBps: number;
+  feeRecipient: Address;
+  launchedAt: bigint;
+  pureFair: boolean;
+};
+
+export function poolKey(l: Pick<Launch, "token" | "quote">, hook: Address) {
+  const tokenIs0 = l.token.toLowerCase() < l.quote.toLowerCase();
+  return {
+    currency0: tokenIs0 ? l.token : l.quote,
+    currency1: tokenIs0 ? l.quote : l.token,
+    fee: LP_FEE,
+    tickSpacing: TICK_SPACING,
+    hooks: hook,
+  } as const;
+}
+
+/** Quote per launch token (human units) from the pool's sqrtPriceX96. Launch tokens always have 18 decimals. */
+export function priceFromSqrt(sqrtPriceX96: bigint, tokenIs0: boolean, quoteDecimals: number): number {
+  const ratio = (Number(sqrtPriceX96) / 2 ** 96) ** 2; // currency1 per currency0, raw units
+  const raw = tokenIs0 ? ratio : 1 / ratio; // quote per token, raw
+  return raw * 10 ** (18 - quoteDecimals);
+}
+
+/** Factory startTick (tick of raw quote-per-token) for a target fully diluted value, rounded to the tick spacing. */
+export function startTickFor(fdvQuote: number, supply: number, quoteDecimals: number): number | undefined {
+  if (!(fdvQuote > 0) || !(supply > 0)) return undefined;
+  const raw = (fdvQuote / supply) * 10 ** (quoteDecimals - 18);
+  const tick = Math.round(Math.log(raw) / Math.log(1.0001) / TICK_SPACING) * TICK_SPACING;
+  if (!Number.isFinite(tick) || tick <= -MAX_USABLE_TICK || tick >= MAX_USABLE_TICK) return undefined;
+  return tick;
+}
+
+/** Fully diluted value that a startTick really opens at (after rounding). */
+export function fdvAtTick(tick: number, supply: number, quoteDecimals: number): number {
+  return 1.0001 ** tick * 10 ** (18 - quoteDecimals) * supply;
+}
+
+// ───────────── Universal Router: one V4_SWAP command (swap, SETTLE_ALL, TAKE_ALL) ─────────────
+
+const V4_SWAP = 0x10;
+const SWAP_EXACT_IN_SINGLE = 0x06;
+const SETTLE_ALL = 0x0c;
+const TAKE_ALL = 0x0f;
+
+const singleParams = [
+  {
+    type: "tuple",
+    components: [
+      {
+        name: "poolKey",
+        type: "tuple",
+        components: [
+          { name: "currency0", type: "address" },
+          { name: "currency1", type: "address" },
+          { name: "fee", type: "uint24" },
+          { name: "tickSpacing", type: "int24" },
+          { name: "hooks", type: "address" },
+        ],
+      },
+      { name: "zeroForOne", type: "bool" },
+      { name: "amountIn", type: "uint128" },
+      { name: "amountOutMinimum", type: "uint128" },
+      { name: "minHopPriceX36", type: "uint256" },
+      { name: "hookData", type: "bytes" },
+    ],
+  },
+] as const;
+
+/** Calldata for UniversalRouter.execute: exact-in single swap through a SOREYA pool. */
+export function exactInSwap(key: ReturnType<typeof poolKey>, zeroForOne: boolean, amountIn: bigint, minOut: bigint) {
+  const [cin, cout] = zeroForOne ? [key.currency0, key.currency1] : [key.currency1, key.currency0];
+  const params = [
+    encodeAbiParameters(singleParams, [{ poolKey: key, zeroForOne, amountIn, amountOutMinimum: minOut, minHopPriceX36: 0n, hookData: "0x" }]),
+    encodeAbiParameters([{ type: "address" }, { type: "uint256" }], [cin, amountIn]),
+    encodeAbiParameters([{ type: "address" }, { type: "uint256" }], [cout, minOut]),
+  ];
+  const actions = encodePacked(["uint8", "uint8", "uint8"], [SWAP_EXACT_IN_SINGLE, SETTLE_ALL, TAKE_ALL]);
+  const input = encodeAbiParameters([{ type: "bytes" }, { type: "bytes[]" }], [actions, params]);
+  return { commands: encodePacked(["uint8"], [V4_SWAP]), inputs: [input] };
+}
+
+// ───────────── formatting ─────────────
+
+export const pct = (bps: number) => `${(bps / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })}%`;
+
+export function fmt(v: bigint | undefined, decimals = 18, digits = 4): string {
+  if (v === undefined) return "—";
+  return fmtNum(Number(formatUnits(v, decimals)), digits);
+}
+
+export function fmtNum(n: number, digits = 4): string {
+  if (!Number.isFinite(n)) return "—";
+  if (n === 0) return "0";
+  const abs = Math.abs(n);
+  if (abs >= 1e9) return `${(n / 1e9).toLocaleString("en-US", { maximumFractionDigits: 2 })}B`;
+  if (abs >= 1e6) return `${(n / 1e6).toLocaleString("en-US", { maximumFractionDigits: 2 })}M`;
+  if (abs >= 1) return n.toLocaleString("en-US", { maximumFractionDigits: digits });
+  return n.toLocaleString("en-US", { maximumSignificantDigits: digits });
+}
+
+export const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+
+export const date = (seconds: bigint | number) =>
+  new Date(Number(seconds) * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
