@@ -1,0 +1,98 @@
+import { expect, test, type Page } from "@playwright/test";
+import { createWalletClient, getAddress, http, type Address } from "viem";
+import { fairLaunchFactoryAbi } from "../src/lib/abi";
+import { TRADER, rpc } from "./chain";
+import { FORK_RPC, injectWallet } from "./wallet";
+
+/**
+ * Step 02 market: V1 pairs every launch with HYPE (WHYPE in the pool). The row is compact and read-only, the other
+ * quote assets are not offered, old drafts naming another asset still launch against WHYPE, and the factory's
+ * allow-list is still respected.
+ */
+const FACTORY = getAddress(process.env.E2E_FACTORY ?? "0x0000000000000000000000000000000000000000");
+const WHYPE: Address = "0xbA876237B0F021A6c6D852d6c26E107997cC5E81";
+const KHYPE: Address = "0x248888D396A546A69A188f3Deb476964e581E9d0";
+const OWNER: Address = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"; // DeployLocal's owner (anvil #1, unlocked)
+const market = (p: Page) => p.getByRole("group", { name: "Paired with" });
+
+async function toPool(p: Page) {
+  await p.goto("/create");
+  await expect(p.getByRole("heading", { name: "The token", level: 2 })).toBeVisible();
+  await p.getByLabel("Name").fill("Market Check");
+  await p.getByLabel("Symbol").fill("MKT");
+  await p.getByRole("button", { name: "Continue" }).click();
+  await expect(p.getByRole("heading", { name: "The pool", level: 2 })).toBeVisible();
+}
+
+async function setHypeAllowed(allowed: boolean) {
+  const owner = createWalletClient({ account: OWNER, transport: http(FORK_RPC) });
+  const hash = await owner.writeContract({ chain: null, address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "setQuoteAsset", args: [WHYPE, allowed] });
+  await rpc.waitForTransactionReceipt({ hash });
+}
+
+test.describe.serial("market (paired with)", () => {
+  test("one compact, read-only HYPE row; no other quote assets offered", async ({ browser }) => {
+    for (const [w, h] of [
+      [1440, 900],
+      [375, 812],
+    ]) {
+      const ctx = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: w < 768 });
+      const p = await ctx.newPage();
+      await toPool(p);
+      await expect(market(p)).toContainText("HYPE");
+      await expect(market(p)).toContainText("Hyperliquid");
+      await expect(p.getByText("The only market at launch.")).toBeVisible();
+      // Nothing to open or pick: no button, combobox or listbox for the market.
+      await expect(market(p).locator("button, select, [role=combobox], [role=listbox]")).toHaveCount(0);
+      await expect(p.getByRole("button", { name: /Quote asset|Paired with/ })).toHaveCount(0);
+      const body = await p.locator("main").innerText();
+      for (const gone of ["kHYPE", "vkHYPE", "kmHYPE"]) expect(body).not.toContain(gone);
+      // Single row, same height as the other fields.
+      expect((await market(p).boundingBox())!.height).toBeLessThanOrEqual(48);
+      await p.getByLabel(/Opening fully diluted value, in HYPE/).fill("10");
+      await expect(p.getByText("Opening price")).toBeVisible();
+      expect(await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+      await ctx.close();
+    }
+  });
+
+  test("an old draft naming kHYPE still launches against WHYPE, end to end", async ({ browser }) => {
+    const ctx = await browser.newContext();
+    await injectWallet(ctx, TRADER);
+    const p = await ctx.newPage();
+    await p.goto("/create");
+    await p.evaluate((k) => sessionStorage.setItem("mopsy:create-draft:v1", JSON.stringify({ name: "Old Quote", symbol: "OLDQ", quote: k, fdv: "10" })), KHYPE);
+    await p.reload();
+    await p.getByRole("button", { name: "Connect wallet" }).first().click();
+    await expect(p.getByLabel("Name")).toHaveValue("Old Quote");
+    await p.getByRole("button", { name: "Continue" }).click();
+    await expect(market(p)).toContainText("HYPE");
+    for (let i = 0; i < 3; i++) await p.getByRole("button", { name: "Continue" }).click();
+    await expect(p.locator('section[aria-labelledby="step-title"]').getByText("HYPE (as WHYPE)")).toBeVisible();
+    await p.getByRole("button", { name: "Launch on Elysium" }).click();
+    await p.waitForURL(/\/token\/0x[0-9a-fA-F]{40}$/);
+    const token = getAddress(p.url().split("/token/")[1]);
+    const n = await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "launchCount" });
+    const l = await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "getLaunch", args: [n - 1n] });
+    expect(l.token).toBe(token);
+    expect(getAddress(l.quote)).toBe(WHYPE);
+    await ctx.close();
+  });
+
+  test("if the factory stops accepting WHYPE, step 02 says so and blocks the launch", async ({ browser }) => {
+    await setHypeAllowed(false);
+    try {
+      const ctx = await browser.newContext();
+      const p = await ctx.newPage();
+      await toPool(p);
+      await p.getByLabel(/Opening fully diluted value/).fill("10");
+      await p.getByRole("button", { name: "Continue" }).click();
+      await expect(p.getByText("HYPE isn't enabled on the factory yet")).toBeVisible();
+      await expect(p.getByRole("heading", { name: "The pool", level: 2 })).toBeVisible();
+      await ctx.close();
+    } finally {
+      await setHypeAllowed(true);
+    }
+    expect(await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "isQuoteAsset", args: [WHYPE] })).toBe(true);
+  });
+});

@@ -64,6 +64,9 @@ export const V4 = {
 
 export const WHYPE: Address = "0xbA876237B0F021A6c6D852d6c26E107997cC5E81";
 
+/** The market a new launch pairs with. V1 offers HYPE only; Uniswap v4 pools hold it as WHYPE (wrapped 1:1). */
+export const HYPE_MARKET = { quote: WHYPE, symbol: "HYPE", name: "Hyperliquid", decimals: 18 } as const;
+
 /** Candidate quote assets. The factory's isQuoteAsset() is the source of truth; this list only says what to ask about.
  *  xStocks have no Elysium deployment yet (2026-11-30); the owner adds them on chain once verified. */
 export const QUOTE_CANDIDATES: Address[] = [
