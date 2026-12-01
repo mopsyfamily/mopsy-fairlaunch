@@ -105,7 +105,7 @@ Broadcasting refuses unless `MOPSY_DEPLOY_APPROVED=99901` and the reviewed `EXPE
 5. **Holder rewards, remaining risks:**
    - Contracts that hold the token earn like any holder: third-party v2 pairs, lending markets, multisigs. A contract that cannot call `claimRewards` leaves its share unclaimed forever; it is not redistributed.
    - A sandwich around a whale trade earns nothing from that trade's holder fee unless the attacker keeps holding while it streams (an hour), at their own price risk and with fees both ways.
-   - Holder rewards cost about 24,000 extra gas per swap (`SwapGas`).
+   - Holder rewards cost about 28,000 extra gas per swap, and launches without rewards skip the reward bookkeeping (`SwapGas`).
    - `claimRewards` cannot pull pending funds when called inside another PoolManager unlock; it reverts there and works as a normal transaction.
    - Per-swap rounding dust (under 1 wei per swap) stays in the token contract.
 6. **Router coverage:** single-pool swaps through both live Universal Routers are tested on a fork. Multi-hop paths, native-HYPE wrapping commands and real wallets (no broadcast allowed) are not tested.

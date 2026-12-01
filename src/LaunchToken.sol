@@ -138,8 +138,9 @@ contract LaunchToken is ERC20 {
     }
 
     function _update(address from, address to, uint256 value) internal override {
-        // Settle the stream at the balances and eligible supply from before this transfer.
-        _accrue();
+        // Settle the stream at the balances and eligible supply from before this transfer. A launch without rewards
+        // (rewardToken 0) is never sent any, so its stream never moves: skip the settlement and its gas.
+        if (address(rewardToken) != address(0)) _accrue();
         super._update(from, to, value);
         int256 mag = SafeCast.toInt256(magPerShare * value);
         if (from != address(0)) {
