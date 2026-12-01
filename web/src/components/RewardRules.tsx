@@ -10,8 +10,9 @@ export function RewardRules({ quote = "the quote asset" }: { quote?: string }) {
       </summary>
       <ul className="mt-2 mb-1 list-disc space-y-2 pl-5 marker:text-text-3">
         <li>
-          On every fee-paying trade, the holder share of the fee is credited in {quote} to whoever holds the token at that
-          moment, pro rata to balance. Buyers never earn from their own buy.
+          On every fee-paying trade, the holder share of the fee is paid out in {quote} over the next hour, to everyone
+          holding during that hour, pro rata to balance and time held. A new fee extends the payout with what is still
+          left. Holding briefly earns briefly; tokens borrowed for a single trade earn nothing.
         </li>
         <li>
           Pool reserves, locked liquidity, vesting allocations and the burn address never earn. Any other address does,
@@ -20,14 +21,12 @@ export function RewardRules({ quote = "the quote asset" }: { quote?: string }) {
         </li>
         <li>
           The holder share goes to the fee recipient instead when almost nothing is held outside the pool (under 0.0001%
-          of supply), and for trades routed so that the PoolManager is mid-settlement (some multi-hop or aggregator
-          routes). That stops a trader from borrowing the pool&apos;s own reserves to collect their own fee. It does not stop
-          tokens borrowed elsewhere (another trading pool or a lending market): for one transaction, a large borrower counts
-          as a large holder and can win back most of the holder share of their own fee.
+          of supply) at the time of the trade. If holders later drop below that, the payout pauses and resumes once
+          someone holds again; nothing is lost.
         </li>
         <li>
-          Rewards stay with the address that held when they were credited; selling or moving tokens later does not move
-          them. Claiming is yours to do, any time.
+          Rewards already paid out stay with the address that earned them; selling or moving tokens stops further
+          earning but does not move what was earned. Claiming is yours to do, any time.
         </li>
         <li>
           {quote} is an upgradeable token controlled by its issuer. If it ever blocks or changes transfers, claims and fee

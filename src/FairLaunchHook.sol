@@ -6,7 +6,6 @@ import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import {IUnlockCallback} from "@uniswap/v4-core/src/interfaces/callback/IUnlockCallback.sol";
 import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
 import {SafeCast} from "@uniswap/v4-core/src/libraries/SafeCast.sol";
-import {TransientStateLibrary} from "@uniswap/v4-core/src/libraries/TransientStateLibrary.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {PoolId, PoolIdLibrary} from "@uniswap/v4-core/src/types/PoolId.sol";
 import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
@@ -36,7 +35,6 @@ import {LaunchToken} from "./LaunchToken.sol";
 contract FairLaunchHook is IHooks, IUnlockCallback {
     using PoolIdLibrary for PoolKey;
     using SafeCast for uint256;
-    using TransientStateLibrary for IPoolManager;
     using SafeERC20 for IERC20;
 
     uint16 public constant MAX_FEE_BPS = 500;
@@ -201,17 +199,15 @@ contract FairLaunchHook is IHooks, IUnlockCallback {
     ) private returns (uint256 fee) {
         fee = _fee(c, zeroForOne, amount, exactOut);
         if (fee == 0) return 0;
-        // Holder credit is pro rata to balances at this moment. Inside an unlock the PoolManager's reserves (excluded
-        // from rewards) can be borrowed for free, inflating the caller's share of their own fee. Any such borrow is
-        // an unsettled delta, so credit holders only when none is open; otherwise the share goes to the recipient.
-        // Read before the mint below, which opens the hook's own delta.
-        bool canCredit = poolManager.getNonzeroDeltaCount() == 0;
+        // The holder share is streamed by the token over time (LaunchToken.REWARD_DURATION), so balances borrowed
+        // for this transaction, from the PoolManager or anywhere else, earn nothing from it. Holders are credited
+        // on every route, including multi-hop and pay-first ones.
         Currency quote = c.quoteIs0 ? key.currency0 : key.currency1;
         poolManager.mint(address(this), quote.toId(), fee);
         pendingFees[id] += fee;
         uint256 toHolders = fee * c.rewardBps / BPS;
-        // Credited now, before the trader's tokens move. Refused (too little eligible supply) -> fee recipient.
-        if (toHolders != 0 && canCredit && LaunchToken(c.launchToken).notifyReward(toHolders)) {
+        // Refused (too little eligible supply) -> fee recipient.
+        if (toHolders != 0 && LaunchToken(c.launchToken).notifyReward(toHolders)) {
             pendingHolderFees[id] += toHolders;
         }
         emit FeeTaken(id, zeroForOne == c.quoteIs0, fee);

@@ -35,6 +35,11 @@ contract LaunchTokenTest is Test {
         if (ok) q.mint(address(t), a); // the real hook pays in on distribute; here immediately
     }
 
+    /// Let the current stream run to its end.
+    function _streamOut() internal {
+        vm.warp(block.timestamp + t.REWARD_DURATION());
+    }
+
     /// Called by claimRewards only if the token lacks funds; never needed here because _reward pays in at once.
     function distributeToken(address) external pure {
         revert("unexpected pull");
@@ -54,6 +59,8 @@ contract LaunchTokenTest is Test {
         vm.prank(pool);
         t.transfer(holders[0], 1);
         assertTrue(_reward(1 ether));
+        assertEq(t.claimable(holders[0]), 0, "streamed, not credited at once");
+        _streamOut();
         assertApproxEqAbs(t.claimable(holders[0]), 1 ether, 1, "no stored pot: only the accepted reward");
         assertEq(t.totalRewardsReceived(), 1 ether);
         assertEq(t.claimable(pool), 0);
@@ -72,33 +79,107 @@ contract LaunchTokenTest is Test {
         assertEq(t.claimable(holders[1]), 0);
     }
 
-    /// Joining after a reward earns none of it; leaving to an excluded address keeps what was earned.
+    /// Joining after a stream has paid out earns none of it; leaving to an excluded address keeps what was earned.
     function test_rewardsFollowHoldingTime() public {
         vm.prank(pool);
         t.transfer(holders[0], SUPPLY / 10);
         _reward(10 ether);
+        _streamOut();
         vm.prank(pool);
         t.transfer(holders[1], SUPPLY / 10);
         assertEq(t.claimable(holders[1]), 0, "late joiner gets nothing from earlier rewards");
         _reward(10 ether);
+        _streamOut();
         assertApproxEqAbs(t.claimable(holders[0]), 15 ether, 2);
         assertApproxEqAbs(t.claimable(holders[1]), 5 ether, 2);
         uint256 b = t.balanceOf(holders[0]);
         vm.prank(holders[0]);
         t.transfer(pool, b); // sell everything
         _reward(10 ether);
+        _streamOut();
         assertApproxEqAbs(t.claimable(holders[0]), 15 ether, 2, "earned rewards kept, no new accrual");
         assertApproxEqAbs(t.claimable(holders[1]), 15 ether, 2);
     }
 
-    /// Random transfers and rewards: holders never get more than was paid in, and lose at most dust.
+    /// A stream pays each holder in proportion to balance x time held while it runs.
+    function test_streamPaysByTimeHeld() public {
+        vm.prank(pool);
+        t.transfer(holders[0], SUPPLY / 10);
+        _reward(10 ether);
+        vm.warp(block.timestamp + t.REWARD_DURATION() / 2);
+        assertApproxEqAbs(t.claimable(holders[0]), 5 ether, 2, "half the stream so far");
+        vm.prank(pool);
+        t.transfer(holders[1], SUPPLY / 10); // equal balance for the second half
+        _streamOut();
+        assertApproxEqAbs(t.claimable(holders[0]), 7.5 ether, 2);
+        assertApproxEqAbs(t.claimable(holders[1]), 2.5 ether, 2);
+    }
+
+    /// Holding for zero time earns nothing: tokens borrowed and returned at the same timestamp (any flash loan,
+    /// from any lender) capture none of the stream, however large the borrow.
+    function test_zeroTimeHoldingEarnsNothing() public {
+        address lender = holders[2];
+        address borrower = makeAddr("borrower");
+        vm.startPrank(pool);
+        t.transfer(holders[0], SUPPLY / 100);
+        t.transfer(lender, SUPPLY / 2);
+        vm.stopPrank();
+        _reward(10 ether);
+        vm.warp(block.timestamp + 60);
+        vm.prank(lender);
+        t.transfer(borrower, SUPPLY / 2); // borrow
+        _reward(10 ether); // the borrower's own trade pays a fee here
+        vm.prank(borrower);
+        t.transfer(lender, SUPPLY / 2); // repay, same timestamp
+        _streamOut();
+        assertEq(t.claimable(borrower), 0, "zero-time holding earns nothing");
+        assertApproxEqAbs(
+            t.claimable(holders[0]) + t.claimable(lender), 20 ether, 4, "everything goes to the real holders"
+        );
+    }
+
+    /// With nobody eligible the stream pauses instead of losing rewards; it resumes when someone holds again.
+    function test_streamPausesWhileNobodyHolds() public {
+        vm.prank(pool);
+        t.transfer(holders[0], SUPPLY / 10);
+        _reward(10 ether);
+        vm.warp(block.timestamp + t.REWARD_DURATION() / 2);
+        uint256 b = t.balanceOf(holders[0]);
+        vm.prank(holders[0]);
+        t.transfer(pool, b); // everyone sold
+        assertApproxEqAbs(t.claimable(holders[0]), 5 ether, 2, "earned while holding");
+        vm.warp(block.timestamp + 10 * t.REWARD_DURATION()); // long pause
+        vm.prank(pool);
+        t.transfer(holders[1], SUPPLY / 10); // someone holds again
+        _streamOut();
+        assertApproxEqAbs(t.claimable(holders[1]), 5 ether, 2, "the paused half is paid to the next holder");
+        assertApproxEqAbs(t.claimable(holders[0]) + t.claimable(holders[1]), 10 ether, 4, "nothing lost");
+    }
+
+    /// A new reward rolls whatever is still unstreamed into a fresh stream of REWARD_DURATION.
+    function test_newRewardRollsUnstreamedIntoStream() public {
+        vm.prank(pool);
+        t.transfer(holders[0], SUPPLY / 10);
+        _reward(10 ether);
+        vm.warp(block.timestamp + t.REWARD_DURATION() / 2);
+        _reward(10 ether);
+        assertEq(t.periodFinish(), block.timestamp + t.REWARD_DURATION(), "stream extended");
+        vm.warp(block.timestamp + t.REWARD_DURATION() / 2);
+        assertApproxEqAbs(t.claimable(holders[0]), 5 ether + 7.5 ether, 2, "5 streamed, then half of 15");
+        _streamOut();
+        assertApproxEqAbs(t.claimable(holders[0]), 20 ether, 2);
+    }
+
+    /// Random transfers, rewards and waits: holders never get more than was paid in, and lose at most dust once
+    /// the streams have run out. holders[2] never moves, so some supply is always eligible.
     function testFuzz_rewardConservation(uint256[12] memory moves, uint96[6] memory rewards) public {
         vm.startPrank(pool);
         for (uint256 i; i < 3; ++i) t.transfer(holders[i], SUPPLY / 10);
         vm.stopPrank();
         uint256 paid;
         for (uint256 i; i < 12; ++i) {
-            address from = holders[moves[i] % 3];
+            vm.warp(block.timestamp + bound(moves[i] >> 200, 0, 2 * t.REWARD_DURATION()));
+            address from = holders[moves[i] % 2];
             address to = (moves[i] >> 8) % 4 == 3 ? pool : holders[(moves[i] >> 8) % 3];
             uint256 amt = bound(moves[i] >> 16, 0, t.balanceOf(from));
             vm.prank(from);
@@ -112,10 +193,11 @@ contract LaunchTokenTest is Test {
                 t.claimRewards();
             }
         }
+        _streamOut();
         uint256 owed;
         for (uint256 i; i < 3; ++i) owed += t.claimable(holders[i]) + t.claimedRewards(holders[i]);
         assertLe(owed, paid);
-        assertApproxEqAbs(owed, paid, 12);
+        assertApproxEqAbs(owed, paid, 40);
         for (uint256 i; i < 3; ++i) {
             vm.prank(holders[i]);
             t.claimRewards();

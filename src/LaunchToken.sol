@@ -14,9 +14,10 @@ interface IRewardSource {
 /// @notice Fixed-supply ERC20: minted once in the constructor, no mint, burn, owner, pause or transfer tax.
 /// Optionally pays holder rewards in `rewardToken`, funded only by the launch hook from trading fees.
 /// Rewards use the magnified-dividend pattern: pro-rata to balance, claimed by each holder (pull).
-/// The hook credits rewards inside every fee-paying swap, so they accrue continuously to whoever held at that
-/// moment; there is no stored pot to snipe. A trader is never credited for their own buy (tokens arrive after the
-/// hook runs) and gets back at most their pro-rata share of the holder part of their own sell fee.
+/// Each fee's holder share is streamed over REWARD_DURATION (StakingRewards-style rate, extended by every new fee):
+/// a holder earns in proportion to balance x time held while the stream runs. Holding for zero time earns nothing,
+/// so tokens borrowed for one transaction or a few blocks (any flash loan, from any source) capture ~nothing; taking
+/// a share means holding, and paying to borrow, for the stream's duration.
 /// Infrastructure addresses (PoolManager, locker, vault, ...) are excluded at construction so pool reserves and
 /// locked tokens never earn rewards. The excluded set can never change.
 contract LaunchToken is ERC20 {
@@ -27,6 +28,8 @@ contract LaunchToken is ERC20 {
     /// eligible. This bounds magPerShare: magPerShare * balance <= totalRewards * 2^128 * 1e6 < 2^255 for any
     /// reward total below ~1.7e32 wei. SafeCast turns anything beyond that into a revert, never wrong accounting.
     uint256 private constant MIN_ELIGIBLE_DIVISOR = 1e6;
+    /// Each fee's holder share is paid out evenly over this period (rolled together with what is still streaming).
+    uint256 public constant REWARD_DURATION = 1 hours;
 
     address public immutable hook;
     /// address(0) when holder rewards are disabled for this launch.
@@ -36,6 +39,10 @@ contract LaunchToken is ERC20 {
     uint256 public excludedSupply;
     uint256 public magPerShare;
     uint256 public totalRewardsReceived;
+    /// Stream state: rewards per second, magnified by 2^128; the stream runs until periodFinish.
+    uint256 public rewardRateMag;
+    uint256 public periodFinish;
+    uint256 public lastAccrual;
     mapping(address => int256) private _corrections;
     mapping(address => uint256) public claimedRewards;
 
@@ -67,26 +74,55 @@ contract LaunchToken is ERC20 {
     }
 
     /// @notice Called by the hook when it allocates `amount` of rewardToken to holders (paid in later via the
-    /// hook's distribute). Returns false, crediting nobody, when too little supply is eligible.
+    /// hook's distribute). Returns false, crediting nobody, when too little supply is eligible. The amount is added
+    /// to the stream: whatever is still unstreamed plus `amount` is paid out over the next REWARD_DURATION.
     function notifyReward(uint256 amount) external returns (bool) {
         if (msg.sender != hook) revert OnlyHook();
         uint256 eligible = eligibleSupply();
         if (eligible == 0 || eligible < totalSupply() / MIN_ELIGIBLE_DIVISOR) return false;
+        _accrue();
         totalRewardsReceived += amount;
-        // Rounding dust (< 1 wei per call) stays in this contract.
-        magPerShare += amount * MAG / eligible;
+        uint256 leftover = block.timestamp < periodFinish ? (periodFinish - block.timestamp) * rewardRateMag : 0;
+        // Rounding dust (< 1 wei per stream) stays in this contract.
+        rewardRateMag = (amount * MAG + leftover) / REWARD_DURATION;
+        lastAccrual = block.timestamp;
+        periodFinish = block.timestamp + REWARD_DURATION;
         emit RewardsAdded(amount, magPerShare);
         return true;
     }
 
+    /// magPerShare including what has streamed since the last accrual. While too little supply is eligible the
+    /// stream is paused rather than lost (`paused`: _accrue pushes periodFinish back by the paused time), which also
+    /// keeps the MIN_ELIGIBLE_DIVISOR overflow bound.
+    function _currentMag() private view returns (uint256 mag, uint256 until, bool paused) {
+        mag = magPerShare;
+        until = block.timestamp < periodFinish ? block.timestamp : periodFinish;
+        if (until <= lastAccrual) return (mag, lastAccrual, false);
+        uint256 eligible = eligibleSupply();
+        if (eligible != 0 && eligible >= totalSupply() / MIN_ELIGIBLE_DIVISOR) {
+            mag += (until - lastAccrual) * rewardRateMag / eligible;
+        } else {
+            paused = true;
+        }
+    }
+
+    function _accrue() private {
+        (uint256 mag, uint256 until, bool paused) = _currentMag();
+        if (paused) periodFinish += until - lastAccrual;
+        magPerShare = mag;
+        lastAccrual = until;
+    }
+
     function claimable(address holder) public view returns (uint256) {
         if (isExcluded[holder]) return 0;
-        int256 acc = SafeCast.toInt256(magPerShare * balanceOf(holder)) + _corrections[holder];
+        (uint256 mag,,) = _currentMag();
+        int256 acc = SafeCast.toInt256(mag * balanceOf(holder)) + _corrections[holder];
         return uint256(acc) / MAG - claimedRewards[holder];
     }
 
     function claimRewards() external returns (uint256 amount) {
         if (address(rewardToken) == address(0)) revert RewardsDisabled();
+        _accrue();
         amount = claimable(msg.sender);
         if (amount == 0) return 0;
         claimedRewards[msg.sender] += amount;
@@ -97,6 +133,8 @@ contract LaunchToken is ERC20 {
     }
 
     function _update(address from, address to, uint256 value) internal override {
+        // Settle the stream at the balances and eligible supply from before this transfer.
+        _accrue();
         super._update(from, to, value);
         int256 mag = SafeCast.toInt256(magPerShare * value);
         if (from != address(0)) {

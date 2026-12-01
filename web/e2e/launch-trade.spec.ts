@@ -234,6 +234,9 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
   });
 
   test("holder rewards: the other wallet's trade credited A, and A claims it from Portfolio", async () => {
+    // Holder shares stream over REWARD_DURATION (1 h): let them run out so the claimable amount stops growing.
+    const duration = await rpc.readContract({ address: fair, abi: launchTokenAbi, functionName: "REWARD_DURATION" });
+    await warp(Number(duration) + 5);
     const owed = await rpc.readContract({ address: fair, abi: launchTokenAbi, functionName: "claimable", args: [TRADER] });
     expect(owed).toBeGreaterThan(0n);
     // Claiming pulls pending fees out of the PoolManager (hook.distribute), which also pays the fee recipient's

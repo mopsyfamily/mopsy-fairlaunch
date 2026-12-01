@@ -35,10 +35,10 @@ The pool is created directly at the opening price, with no bonding curve. Pool s
 - **Only on executed amounts.**
   - When the quote is the side the trader specifies (exact-in buy, exact-out sell), the hook checks the raw executed delta in `afterSwap`. A partial fill reverts with `PartialFill`, so nobody pays a fee on an amount that didn't trade.
   - When the quote is the other side (exact-in sell, exact-out buy), the fee is computed from the executed delta, so partial fills pay pro rata.
-- **Holder rewards accrue on every swap.** `rewardBps` of each fee is credited to holders inside the swap, before the trader's own tokens move. The exact rules and risks are in [docs/REWARDS.md](docs/REWARDS.md). Consequences:
-  - Buyers never earn from their own buy.
-  - Sellers get back at most their pro-rata share of the holder part of their own sell fee.
-  - There is no stored pot. When less than 0.0001% of supply is eligible, or the PoolManager has an open delta (flash-borrow protection, audit M-01), the holder share goes to `feeRecipient` instead.
+- **Holder rewards are streamed.** `rewardBps` of each fee is added to a stream that pays holders over the next hour (`LaunchToken.REWARD_DURATION`), pro rata to balance and time held. The exact rules and risks are in [docs/REWARDS.md](docs/REWARDS.md). Consequences:
+  - Tokens borrowed for a trade, from the PoolManager or anywhere else, are held for zero time and earn nothing.
+  - Buyers who keep their tokens share in later streaming like any holder.
+  - There is no stored pot. When less than 0.0001% of supply is eligible at the time of a trade, the holder share goes to `feeRecipient` instead. If holders drop below that mid-stream, the stream pauses and resumes later.
   - Every mode charges `bps` of the trader's gross quote amount (audit L-02).
 - **Payout.** The permissionless `hook.distribute(poolId)` only moves quote that is already allocated: the holder part to the token contract, the rest to `feeRecipient`. `token.claimRewards()` triggers it automatically when needed.
 - **Exclusions (fixed at deploy):** PoolManager, PositionManager, factory, vault, locker, hook and `0x…dEaD`. Pool reserves and locked or vesting tokens earn nothing. Vested tokens start earning when released.
@@ -104,9 +104,8 @@ Broadcasting refuses unless `MOPSY_DEPLOY_APPROVED=99901` and the reviewed `EXPE
 4. **No anti-snipe.** Trading opens in the launch transaction, so bots can buy in the next block.
 5. **Holder rewards, remaining risks:**
    - Contracts that hold the token earn like any holder: third-party v2 pairs, lending markets, multisigs. A contract that cannot call `claimRewards` leaves its share unclaimed forever; it is not redistributed.
-   - Routes where the PoolManager already has open deltas (some multi-hop or aggregator routes) send the holder share to the fee recipient.
-   - A sandwich around a whale trade earns a share of that trade's holder fee, but pays its own fees (about 5% plus 2% LP) and price impact. That is unprofitable unless the whale's trade is more than ~7 times the eligible float.
-   - Holder rewards cost about 23,000 extra gas per swap (`SwapGas`).
+   - A sandwich around a whale trade earns nothing from that trade's holder fee unless the attacker keeps holding while it streams (an hour), at their own price risk and with fees both ways.
+   - Holder rewards cost about 24,000 extra gas per swap (`SwapGas`).
    - `claimRewards` cannot pull pending funds when called inside another PoolManager unlock; it reverts there and works as a normal transaction.
    - Per-swap rounding dust (under 1 wei per swap) stays in the token contract.
 6. **Router coverage:** single-pool swaps through both live Universal Routers are tested on a fork. Multi-hop paths, native-HYPE wrapping commands and real wallets (no broadcast allowed) are not tested.

@@ -8,14 +8,18 @@ This describes what `LaunchToken` and `FairLaunchHook` do, line for line. The to
 - Rewards are a share of the hook's **trading fee** only, paid in the quote asset. The pool's 1% LP fee never goes to holders; it goes to the fee recipient through the locker.
 - Every fee is `bps` of the trader's gross quote amount, in all four swap modes. Fees under one wei round down to zero, so trades of a few wei pay nothing.
 
-## When a trade credits holders
+## How a trade pays holders: streamed over one hour
 
-Inside each fee-paying swap the hook calls `LaunchToken.notifyReward(feeShare)`. The token then adds `feeShare × 2¹²⁸ / eligibleSupply` to its reward index. Each holder's claimable amount is `balance × index` minus their corrections and past claims. Consequences:
+Inside each fee-paying swap the hook calls `LaunchToken.notifyReward(feeShare)`. The token adds the share to a **stream**: whatever is still unpaid plus `feeShare` is paid out evenly over the next `REWARD_DURATION` (1 hour), at a constant rate per second. This is the StakingRewards pattern. Every balance change first settles the stream up to that second, at the balances from before the change. Each holder's claimable amount is `balance × index` minus their corrections and past claims. Consequences:
 
-- **Snapshot at the trade.** The share is split pro rata over balances at that instant, before the trader's own tokens move. A buyer never earns from their own buy. A seller gets back at most their pro-rata share of the holder part of their own sell fee.
-- **No pot to snipe.** Nothing accumulates for a later payout, so buying just before a "distribution" earns nothing extra.
-- **Rewards don't follow tokens.** Moving or selling tokens later leaves already-credited rewards with the address that earned them.
-- **Rounding.** Each credit rounds down by less than one wei per holder. The dust stays in the token contract.
+- **Earned by holding over time.** A holder earns `rate × seconds held × balance / eligibleSupply`. Joining halfway through a stream earns from the second half only.
+- **Borrowed balances earn nothing.** Tokens borrowed and returned within one transaction, or within the same second, are held for zero time. That covers a flash loan from the PoolManager, another DEX pool or a lending market. To take a share, an attacker must hold for real and pay to borrow for that long; they then earn only their time-weighted share, like anyone else.
+- **Buyers share like everyone else.** A buyer who keeps their tokens earns from later streams, including the rest of the one their own fee extended, in proportion to their balance and time. That is the same rule as for every holder, not a rebate.
+- **No pot to snipe.** Nothing is paid out in a lump, so buying just before a `distribute` earns nothing extra.
+- **Rewards don't follow tokens.** Moving or selling tokens stops further earning. What was already earned stays with the address that earned it.
+- **Rounding.** Each settlement rounds down by less than one wei per holder. The dust stays in the token contract.
+
+Before Phase 8 the share was credited instantly to balances at the moment of the trade. An independent review showed that someone could borrow the token from another pool or a lending market for one transaction, count as a large holder, and win back about 90% of the holder share of their own fee. On a fork test the borrower then took 0.2152 of 0.2403 WHYPE. Streaming makes that borrower's gain zero (`test/StreamedRewards.t.sol`).
 
 ## Who is eligible
 
@@ -28,28 +32,16 @@ Inside each fee-paying swap the hook calls `LaunchToken.notifyReward(feeShare)`.
   Their share stays in the token contract forever. It is **not** redistributed, so in practice holders who can claim receive less than `rewardBps` of fees whenever such contracts hold the token.
 - Vested allocations start earning when they are released from the vault to the beneficiary.
 
-## When the holder share is skipped
-
-The holder share then goes to the launch's **fee recipient** instead. Nothing is lost, and skipped amounts are never credited later. This happens in three cases.
+## When the holder share goes to the fee recipient instead
 
 | Case | Why |
 |---|---|
 | `rewardBps = 0` | Rewards are off for this launch. |
-| Eligible supply is below `totalSupply / 1,000,000` (0.0001%) | Right after launch almost everything sits in the pool. Crediting a handful of tokens would hand them the whole share and push the reward index toward its overflow bound. |
-| The PoolManager has an open delta when the fee is taken | Prevents the flash-borrow capture found in audit (M-01). Inside one unlock a trader could borrow the pool's own reward-excluded reserves, swap, and collect most of the holder share of their own fee. A borrow always leaves an open delta. Legitimate routes can be affected too: multi-hop routes where this pool is not the first hop, batched swaps, and aggregators that settle input before swapping. A direct single swap through Uniswap's Universal Router, which is what the MOPSY app sends, always credits holders. |
+| Eligible supply is below `totalSupply / 1,000,000` (0.0001%) **at the time of the trade** | Right after launch almost everything sits in the pool. Streaming to a handful of tokens would hand them the whole share and push the reward index toward its overflow bound. |
 
-## Known limitation: tokens borrowed outside the PoolManager
+Every route credits holders, including multi-hop routes, batched swaps and aggregators that settle input first. The open-delta rule from the Phase 3 fix (M-01) is gone: streaming makes a PoolManager borrow worthless, and so does any other borrow.
 
-Found in the Phase 8 independent review (`test/KnownLimitations.t.sol`, `test_known_externalFlashLoanRecapturesHolderShare`).
-
-Holders are credited pro rata to balances **at the moment of the swap**. The open-delta rule above only catches tokens borrowed from the PoolManager itself. A trader who borrows the token anywhere else in the same transaction, then sells and repays, counts as a large holder while the fee is credited. Examples are a flash loan from another DEX pool or a lending market. They keep that credit.
-
-- **Measured on the fork:** sell fee 5%, `rewardBps` 10,000, the trader's real share of eligible supply 1.5%. The holder share of their fee was 0.2403 WHYPE. They won back 0.2152 (89.5%), other holders got 0.0251, and the lender got nothing.
-- **Effect:** with enough borrowable supply, the trader's effective fee approaches `fee × (1 − rewardBps/10,000)`, and real holders receive almost nothing from that trade.
-- **When it applies:** as soon as the token can be borrowed somewhere outside the PoolManager, such as another DEX pool or a lending market listing. That can happen on its own after launch.
-- **Options (a decision before mainnet):**
-  - change the contracts to credit balances from before the current block (per-block checkpoints, as in ERC20Votes), or to defer each swap's holder share to the next swap in a later block; or
-  - accept it, keep it disclosed (the token page and create wizard now say so), and consider capping `rewardBps` so the fee can't be mostly rebated.
+**Pauses.** If eligible supply drops below that threshold while a stream is running (everyone sold), the stream pauses: its end moves back by the paused time. It resumes when someone holds again, so nothing streamed is lost.
 
 ## Claiming
 
@@ -57,6 +49,7 @@ Holders are credited pro rata to balances **at the moment of the swap**. The ope
 - `distribute` can be triggered by anyone. It only moves amounts that are already allocated; who gets what was fixed at trade time.
 - A claim reverts when that `distribute` reverts. That happens if the quote asset refuses the transfer to the fee recipient or the token contract, or if the claim is made from inside a PoolManager unlock.
 - Because the recipient payment and the holder payment happen in one call, a quote asset that started blocking the (immutable) fee recipient, or charging a transfer fee, would stop holder payouts for that pool for good. The review flagged this as suspected, not demonstrated; it is on the external-audit list.
+- `claimable()` grows every second while a stream runs. Claiming pays what has streamed so far; the rest keeps streaming.
 
 ## Upgradeable quote assets
 
