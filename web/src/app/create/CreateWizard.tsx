@@ -4,10 +4,12 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import gsap from "gsap";
 import { useGSAP } from "@gsap/react";
-import { isAddress, parseEventLogs, parseUnits, type Address } from "viem";
+import { isAddress, parseEventLogs, type Address } from "viem";
 import { usePublicClient, useWriteContract } from "wagmi";
 import { Field, NotDeployed, PageHead, Segmented, Select, TxButton } from "@/components/ui";
 import { LinksFields, linkEntries } from "@/components/TokenLinks";
+import { SupplyField } from "@/components/SupplyField";
+import { DEFAULT_SUPPLY_MODE, groupDigits, parseSupply, restoreSupply, supplyInput, type SupplyMode } from "@/lib/supply";
 import { checkLinks, emptyLinksForm, encodeLinks, hasLinks, type LinksForm } from "@/lib/links";
 import { useReady } from "@/components/Wallet";
 import { fairLaunchFactoryAbi } from "@/lib/abi";
@@ -42,7 +44,8 @@ export default function CreateWizard() {
   const [tried, setTried] = useState<Record<number, boolean>>({});
   const [name, setName] = useState("");
   const [symbol, setSymbol] = useState("");
-  const [supply, setSupply] = useState("1000000000");
+  const [supplyMode, setSupplyMode] = useState<SupplyMode>(DEFAULT_SUPPLY_MODE);
+  const [customSupply, setCustomSupply] = useState(""); // kept while presets are selected
   const [quote, setQuote] = useState<Address>(assets[0].address);
   const [fdv, setFdv] = useState("");
   const [buyFee, setBuyFee] = useState("1");
@@ -62,7 +65,9 @@ export default function CreateWizard() {
         const str = (v: unknown, fallback: string) => (typeof v === "string" ? v : fallback);
         setName(str(d.name, ""));
         setSymbol(str(d.symbol, ""));
-        setSupply(str(d.supply, "1000000000"));
+        const sup = restoreSupply(d);
+        setSupplyMode(sup.mode);
+        setCustomSupply(sup.custom);
         if (typeof d.quote === "string" && isAddress(d.quote)) setQuote(d.quote as Address);
         setFdv(str(d.fdv, ""));
         setBuyFee(str(d.buyFee, "1"));
@@ -92,13 +97,15 @@ export default function CreateWizard() {
   }, []);
   useEffect(() => {
     if (!restored) return; // never overwrite a saved draft with the initial empty form
-    const draft = { name, symbol, supply, quote, fdv, buyFee, sellFee, holderShare, recipient, flexible, allocs, links };
+    const draft = { name, symbol, supplyMode, customSupply, quote, fdv, buyFee, sellFee, holderShare, recipient, flexible, allocs, links };
     sessionStorage.setItem(DRAFT, JSON.stringify(draft));
-  }, [restored, name, symbol, supply, quote, fdv, buyFee, sellFee, holderShare, recipient, flexible, allocs, links]);
+  }, [restored, name, symbol, supplyMode, customSupply, quote, fdv, buyFee, sellFee, holderShare, recipient, flexible, allocs, links]);
 
   const q = assets.find((a) => a.address === quote) ?? assets[0];
   const usable = assets.filter((a) => a.allowed);
-  const supplyN = Number(supply);
+  const supplyCheck = parseSupply(supplyInput(supplyMode, customSupply));
+  // Exact as a number (at most 10^15 tokens); used only for price estimates. The launch itself sends supplyCheck.wei.
+  const supplyN = supplyCheck.ok ? Number(supplyCheck.tokens) : 0;
   const tick = q.decimals !== undefined ? startTickFor(Number(fdv), supplyN, q.decimals) : undefined;
   const openFdv = tick !== undefined && q.decimals !== undefined ? fdvAtTick(tick, supplyN, q.decimals) : undefined;
   const feeTo = (recipient || address || "") as string;
@@ -108,7 +115,7 @@ export default function CreateWizard() {
   const errors: Record<string, string | undefined> = {
     name: !name.trim() ? "Required." : undefined,
     symbol: !symbol.trim() ? "Required." : symbol.length > 11 ? "Keep it to 11 characters." : undefined,
-    supply: !(supplyN >= 1 && supplyN <= 1e15) || !Number.isInteger(supplyN) ? "A whole number from 1 to 1,000,000,000,000,000." : undefined,
+    supply: supplyCheck.ok ? undefined : supplyCheck.error,
     quote: q.allowed === false ? "The factory does not accept this quote asset." : undefined,
     fdv: !fdv ? "Required." : tick === undefined ? "Outside the range a pool can open at." : undefined,
     buyFee: !(bps(buyFee) >= 0 && bps(buyFee) <= MAX_FEE_BPS) ? "Between 0% and 5%." : undefined,
@@ -158,7 +165,7 @@ export default function CreateWizard() {
   const params = () => ({
     name: name.trim(),
     symbol: symbol.trim(),
-    totalSupply: parseUnits(String(supplyN), 18),
+    totalSupply: supplyCheck.ok ? supplyCheck.wei : 0n,
     quote,
     startTick: tick!,
     buyFeeBps: bps(buyFee),
@@ -188,7 +195,7 @@ export default function CreateWizard() {
 
   const record: [string, string][] = [
     ["Token", name && symbol ? `${name} (${symbol})` : "—"],
-    ["Supply", supplyN ? fmtNum(supplyN, 0) : "—"],
+    ["Supply", supplyCheck.ok ? groupDigits(supplyCheck.digits) : "—"],
     ["Quote", q.symbol ?? "—"],
     ["Opening value", openFdv ? `${fmtNum(openFdv, 4)} ${q.symbol}` : "—"],
     ["Buy / sell fee", `${pct(bps(buyFee) || 0)} / ${pct(bps(sellFee) || 0)}`],
@@ -252,9 +259,7 @@ export default function CreateWizard() {
                         <input className="field num uppercase" aria-invalid={!!show("symbol")} value={symbol} onChange={(e) => setSymbol(e.target.value.toUpperCase())} placeholder="TICKER" />
                       </Field>
                     </div>
-                    <Field label="Total supply" error={show("supply")} hint="Whole tokens. Minted once, never again.">
-                      <input className="field num" inputMode="numeric" aria-invalid={!!show("supply")} value={supply} onChange={(e) => setSupply(e.target.value.replace(/[^0-9]/g, ""))} />
-                    </Field>
+                    <SupplyField mode={supplyMode} custom={customSupply} onMode={setSupplyMode} onCustom={setCustomSupply} error={show("supply")} />
                     <LinksFields form={links} onChange={setLinks} errors={linkCheck.errors} show={!!tried[0]} />
                   </>
                 )}
