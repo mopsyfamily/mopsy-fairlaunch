@@ -130,11 +130,14 @@ export function Segmented<T extends string>({
   options,
   onChange,
   label,
+  touch = false,
 }: {
   value: T;
   options: readonly { value: T; label: string }[];
   onChange: (v: T) => void;
   label: string;
+  /** 44px-tall options below the sm breakpoint, for controls people tap on phones. */
+  touch?: boolean;
 }) {
   return (
     <div role="radiogroup" aria-label={label} className="inline-flex rounded-full border border-line bg-white/[0.03] p-1">
@@ -144,7 +147,7 @@ export function Segmented<T extends string>({
           role="radio"
           aria-checked={value === o.value}
           onClick={() => onChange(o.value)}
-          className={`h-9 rounded-full px-4 text-[12.5px] font-semibold transition-colors duration-200 ${
+          className={`${touch ? "h-11 sm:h-9" : "h-9"} rounded-full px-4 text-[12.5px] font-semibold transition-colors duration-200 ${
             value === o.value ? "bg-text text-void" : "text-text-2 hover:text-text"
           }`}
         >

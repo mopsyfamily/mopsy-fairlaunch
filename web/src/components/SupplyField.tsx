@@ -47,6 +47,7 @@ export function SupplyField({
       <div>
         <Segmented
           label="Total supply"
+          touch
           value={mode}
           options={OPTIONS}
           onChange={(m) => {

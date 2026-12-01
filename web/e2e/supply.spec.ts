@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { erc20Abi, getAddress } from "viem";
+import { fairLaunchFactoryAbi } from "../src/lib/abi";
 import { TRADER, rpc } from "./chain";
 import { injectWallet } from "./wallet";
 
@@ -17,6 +18,30 @@ const option = (p: Page, name: string) => group(p).getByRole("radio", { name, ex
 const custom = (p: Page) => p.getByRole("textbox", { name: "Custom supply" });
 const exact = (p: Page) => p.locator("#supply-exact");
 const stepPanel = (p: Page) => p.locator('section[aria-labelledby="step-title"]');
+const FACTORY = getAddress(process.env.E2E_FACTORY ?? "0x0000000000000000000000000000000000000000");
+const latestLaunch = async () => {
+  const n = await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "launchCount" });
+  return rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "getLaunch", args: [n - 1n] });
+};
+const supplyOf = (token: `0x${string}`) => rpc.readContract({ address: token, abi: erc20Abi, functionName: "totalSupply" });
+
+/** Connect, name the token, pick the supply, set a 10-unit opening value, and stop at the split step. */
+async function toSplit(p: Page, symbol: string, pick: (p: Page) => Promise<void>) {
+  await toStep1(p);
+  await p.getByRole("button", { name: "Connect wallet" }).first().click();
+  await p.getByLabel("Name").fill(`Supply ${symbol}`);
+  await p.getByLabel("Symbol").fill(symbol);
+  await pick(p);
+  await p.getByRole("button", { name: "Continue" }).click();
+  await p.getByLabel(/Opening fully diluted value/).fill("10");
+  await p.getByRole("button", { name: "Continue" }).click();
+  await p.getByRole("button", { name: "Continue" }).click();
+}
+async function launch(p: Page) {
+  await p.getByRole("button", { name: "Launch on Elysium" }).click();
+  await p.waitForURL(/\/token\/0x[0-9a-fA-F]{40}$/);
+  return getAddress(p.url().split("/token/")[1]);
+}
 
 test.describe.serial("total supply", () => {
   test("presets, custom entry with separators, preserved custom value, validation and draft restore", async ({ browser }) => {
@@ -137,6 +162,51 @@ test.describe.serial("total supply", () => {
     await ctx.close();
   });
 
+  test("Pure Fair with the 10B preset mints exactly 10,000,000,000 tokens, all in the pool", async ({ browser }) => {
+    const ctx = await browser.newContext();
+    await injectWallet(ctx, TRADER);
+    const p = await ctx.newPage();
+    await toSplit(p, "TENB", (p) => option(p, "10B").click());
+    await p.getByRole("button", { name: "Continue" }).click();
+    await expect(stepPanel(p).getByText("10,000,000,000", { exact: true })).toBeVisible();
+    const token = await launch(p);
+    expect(await supplyOf(token)).toBe(10_000_000_000n * 10n ** 18n);
+    const l = await latestLaunch();
+    expect(l.token).toBe(token);
+    expect(l.pureFair).toBe(true);
+    expect(l.liquidityBps).toBe(10_000);
+    await ctx.close();
+  });
+
+  test("Flexible with a custom supply: the vault holds exactly the allocated share", async ({ browser }) => {
+    const ctx = await browser.newContext();
+    await injectWallet(ctx, TRADER);
+    const p = await ctx.newPage();
+    // An awkward custom supply and a fractional percentage, so any rounding would show.
+    await toSplit(p, "FLEXS", async (p) => {
+      await option(p, "Custom").click();
+      await custom(p).fill("987,654,321,987,653");
+    });
+    await p.getByRole("radio", { name: "Flexible" }).click();
+    await p.getByRole("button", { name: "Add allocation" }).click();
+    await p.getByLabel("% supply").fill("12.5");
+    await p.getByLabel("Cliff, days").fill("1");
+    await p.getByLabel("Vest, days").fill("2");
+    await p.getByRole("button", { name: "Continue" }).click();
+    await expect(stepPanel(p).getByText("987,654,321,987,653", { exact: true })).toBeVisible();
+    const token = await launch(p);
+    const total = 987_654_321_987_653n * 10n ** 18n;
+    expect(await supplyOf(token)).toBe(total);
+    const l = await latestLaunch();
+    expect(l.token).toBe(token);
+    expect(l.pureFair).toBe(false);
+    expect(l.liquidityBps).toBe(8_750);
+    const vault = await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "vault" });
+    const inVault = await rpc.readContract({ address: token, abi: erc20Abi, functionName: "balanceOf", args: [vault] });
+    expect(inVault).toBe((total * 1_250n) / 10_000n);
+    await ctx.close();
+  });
+
   test("phone width: the supply options and custom input fit without overflow", async ({ browser }) => {
     const ctx = await browser.newContext({ viewport: { width: 375, height: 812 }, hasTouch: true });
     const p = await ctx.newPage();
@@ -145,7 +215,25 @@ test.describe.serial("total supply", () => {
     await custom(p).fill("1000000000000000");
     const box = await group(p).boundingBox();
     expect(box!.x + box!.width).toBeLessThanOrEqual(375);
+    // Touch targets: every supply option is at least 44px each way on a phone.
+    for (const r of await group(p).getByRole("radio").all()) {
+      const b = (await r.boundingBox())!;
+      expect(b.height).toBeGreaterThanOrEqual(44);
+      expect(b.width).toBeGreaterThanOrEqual(44);
+    }
+    // Other segmented controls keep their size.
+    await p.goto("/explore");
+    const other = (await p.getByRole("radiogroup", { name: "Launch mode" }).getByRole("radio").first().boundingBox())!;
+    expect(other.height).toBe(36);
     expect(await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    await ctx.close();
+  });
+
+  test("desktop width: the supply options keep the compact 36px size", async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const p = await ctx.newPage();
+    await toStep1(p);
+    expect((await option(p, "1B").boundingBox())!.height).toBe(36);
     await ctx.close();
   });
 });
