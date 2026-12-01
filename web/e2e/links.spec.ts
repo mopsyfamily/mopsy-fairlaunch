@@ -127,6 +127,49 @@ test.describe.serial("token links", () => {
     await ctx.close();
   });
 
+  test("Flexible launch with links, through a wallet chosen from several installed (EIP-6963)", async ({ browser }) => {
+    const ctx = await browser.newContext();
+    await injectWallet(ctx, HOLDER, 99901, { announce: ["MetaMask", "Rabby Wallet"] });
+    const p = await ctx.newPage();
+    await toStep1(p);
+    await p.getByRole("button", { name: "Connect wallet" }).first().click();
+    await p.getByRole("menu", { name: "Choose a wallet" }).getByRole("menuitem", { name: "Rabby Wallet" }).click();
+    await expect(p.getByRole("button", { name: /Connected to Elysium/ }).first()).toBeVisible();
+    await p.getByLabel("Name").fill("Linked Flex");
+    await p.getByLabel("Symbol").fill("LFLEX");
+    await p.getByLabel("Telegram").fill("t.me/linkedflex");
+    await p.getByRole("button", { name: "Add a link" }).click();
+    await p.getByLabel("Label").fill("GitHub");
+    await p.getByRole("textbox", { name: /^Link( |$)/ }).fill("github.com/linkedflex");
+    await p.getByRole("button", { name: "Continue" }).click();
+    await p.getByLabel(/Opening fully diluted value/).fill("20");
+    await p.getByRole("button", { name: "Continue" }).click();
+    await p.getByRole("button", { name: "Continue" }).click();
+    await p.getByRole("radio", { name: "Flexible" }).click();
+    await p.getByRole("button", { name: "Add allocation" }).click(); // 10% to the connected wallet, 30-day cliff, 180-day vest
+    await p.getByRole("button", { name: "Continue" }).click();
+    await expect(p.getByText("Links, published in the launch transaction")).toBeVisible();
+    await p.getByRole("button", { name: "Launch on Elysium" }).click();
+    await p.waitForURL(/\/token\/0x[0-9a-fA-F]{40}$/);
+    const token = getAddress(p.url().split("/token/")[1]);
+
+    const hash = (await p.evaluate(() => (window as unknown as { __wallet: { sent: string[] } }).__wallet.sent.at(-1))) as `0x${string}`;
+    const tx = await rpc.getTransaction({ hash });
+    expect(getAddress(tx.from)).toBe(HOLDER);
+    expect(tx.input.toLowerCase().endsWith(MARKER)).toBe(true);
+    const receipt = await rpc.getTransactionReceipt({ hash });
+    const [ev] = parseEventLogs({ abi: fairLaunchFactoryAbi, eventName: "Launched", logs: receipt.logs });
+    expect(ev.args.token).toBe(token);
+    expect(ev.args.pureFair).toBe(false);
+
+    const panel = p.getByRole("region", { name: "Links" });
+    await expect(panel).toBeVisible({ timeout: 60_000 });
+    await expect(panel.getByRole("link", { name: /^Telegram t\.me/ })).toHaveAttribute("href", "https://t.me/linkedflex");
+    await expect(panel.getByRole("link", { name: /^GitHub github\.com/ })).toHaveAttribute("href", "https://github.com/linkedflex");
+    await expect(p.getByText("Flexible").first()).toBeVisible();
+    await ctx.close();
+  });
+
   test("links a creator hand-crafts into calldata are re-validated: only safe ones render", async ({ browser }) => {
     // A hostile creator bypasses the app and sends its own launch with a forged suffix.
     const json = JSON.stringify({

@@ -14,7 +14,13 @@ contract LaunchMetadataForkTest is ForkBase {
     }
 
     function _launchWith(bytes memory suffix) internal returns (FairLaunchFactory.Launch memory l, bytes memory sent) {
-        FairLaunchFactory.LaunchParams memory p = _params(Elysium.WHYPE);
+        (l, sent) = _launchWith(_params(Elysium.WHYPE), suffix);
+    }
+
+    function _launchWith(FairLaunchFactory.LaunchParams memory p, bytes memory suffix)
+        internal
+        returns (FairLaunchFactory.Launch memory l, bytes memory sent)
+    {
         sent = abi.encodePacked(abi.encodeCall(factory.launch, (p)), suffix);
         vm.prank(creator);
         (bool ok, bytes memory ret) = address(factory).call(sent);
@@ -41,6 +47,30 @@ contract LaunchMetadataForkTest is ForkBase {
         assertEq(LaunchToken(withLinks.token).totalSupply(), LaunchToken(plain.token).totalSupply());
         // And the links are recoverable from the calldata the creator signed.
         assertEq(bytes6(_tail(sent, 6)), bytes6(abi.encodePacked(bytes5("MOPSY"), uint8(1))));
+    }
+
+    /// Flexible launch: the allocations array is the last dynamic data in the ABI encoding, right before the suffix.
+    /// The same allocations, vesting schedules and pool result with or without links.
+    function test_flexibleLaunchWithLinks() public {
+        FairLaunchFactory.LaunchParams memory p = _params(Elysium.WHYPE);
+        p.allocations = new FairLaunchFactory.Allocation[](2);
+        p.allocations[0] = FairLaunchFactory.Allocation(creator, 1_500, 30 days, 180 days);
+        p.allocations[1] = FairLaunchFactory.Allocation(alice, 500, 0, 90 days);
+        bytes memory json = bytes('{"v":1,"t":"https://t.me/flex","l":[["GitHub","https://github.com/flex"]]}');
+        uint256 snap = vm.snapshotState();
+        (FairLaunchFactory.Launch memory plain,) = _launchWith(p, "");
+        uint256 schedulesPlain = factory.vault().scheduleCount();
+        vm.revertToState(snap);
+        (FairLaunchFactory.Launch memory withLinks,) = _launchWith(p, _suffix(json));
+        assertEq(withLinks.token, plain.token);
+        assertFalse(withLinks.pureFair, "flexible");
+        assertEq(withLinks.liquidityBps, plain.liquidityBps);
+        assertEq(withLinks.liquidity, plain.liquidity);
+        assertEq(factory.vault().scheduleCount(), schedulesPlain, "same vesting schedules");
+        assertEq(
+            LaunchToken(withLinks.token).balanceOf(address(factory.vault())),
+            LaunchToken(plain.token).balanceOf(address(factory.vault()))
+        );
     }
 
     /// The largest suffix the app allows (2,048 bytes of JSON) still launches normally.
