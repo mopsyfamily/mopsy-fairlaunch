@@ -1,8 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
-import { createWalletClient, encodeFunctionData, getAddress, http, parseEventLogs, parseUnits, type Address } from "viem";
+import { createWalletClient, encodeFunctionData, getAddress, parseEventLogs, parseUnits, type Address } from "viem";
 import { fairLaunchFactoryAbi } from "../src/lib/abi";
-import { HOLDER, TRADER, rpc } from "./chain";
-import { FORK_RPC, injectWallet } from "./wallet";
+import { HOLDER, TRADER, forkTransport, rpc } from "./chain";
+import { injectWallet } from "./wallet";
 
 /**
  * Token links: validation in the Create wizard, draft persistence across reloads, publication in the launch
@@ -203,7 +203,7 @@ test.describe.serial("token links", () => {
         },
       ],
     });
-    const wallet = createWalletClient({ account: HOLDER, chain: { ...rpc.chain! }, transport: http(FORK_RPC) });
+    const wallet = createWalletClient({ account: HOLDER, chain: { ...rpc.chain! }, transport: forkTransport() });
     const hash = await wallet.sendTransaction({ to: FACTORY, data: `${data}${suffix}` as `0x${string}`, chain: null });
     const receipt = await rpc.waitForTransactionReceipt({ hash });
     expect(receipt.status).toBe("success");

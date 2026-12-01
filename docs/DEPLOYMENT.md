@@ -254,6 +254,17 @@ The code can't produce any of these; each is an input or a decision from the tea
 | Real-wallet QA | WALLET-QA.md part 1 before GO, part 2 on the production URL | GO line 9 | pending (needs a person with the wallets) |
 | Explorer verification | Source verification on the Elysium explorer | C | after deployment |
 
+## Third-party marks
+
+HYPE and HYPERLIQUID are trademarks of Hyper Foundation, and so is its blob logo, colours and look and feel ([Trademark Usage and Licensing Guidelines](https://hyperliquid.gitbook.io/hyperliquid-docs/brand-kit/foundation-trademark-guidelines), 14 November 2026). The guidelines license accurate references to the Hyperliquid ecosystem. Without written permission they forbid altering the logo or its colours, combining it with other graphics into a composite mark, and commercial use that implies a connection with Hyperliquid.
+
+So the app:
+- names the market as "HYPE" and "Hyperliquid™", as identifiers only;
+- uses a neutral MOPSY token mark (a ring with an "H" in the site's own colours), not the blob logo or the brand mint;
+- states in the footer: "HYPE and HYPERLIQUID are trademarks of Hyper Foundation. MOPSY is not affiliated with or endorsed by Hyper Foundation."
+
+To use the official logo, request written permission from Hyper Foundation (notices@hyperfoundation.org) first.
+
 ## Known open items
 
 - **Dependencies:** `npm audit --omit=dev` reports 0 advisories since Privy was removed; CI fails on any moderate or higher.

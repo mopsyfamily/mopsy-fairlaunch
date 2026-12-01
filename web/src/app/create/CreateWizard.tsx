@@ -28,7 +28,7 @@ const bps = (v: string) => Math.round(Number(v) * 100);
 const STEPS = [
   { key: "token", title: "The token", hint: "Fixed supply, 18 decimals, minted once. Nothing about it can change later." },
   { key: "pool", title: "The pool", hint: "Trading opens at this valuation on Uniswap v4. The price is rounded to the pool's tick spacing." },
-  { key: "fees", title: "Trading fees", hint: "Charged in the quote asset on every trade, fixed at launch, never above 5%." },
+  { key: "fees", title: "Trading fees", hint: "Charged in HYPE (as WHYPE) on every trade, fixed at launch, never above 5%." },
   { key: "split", title: "Supply split", hint: "Pure Fair puts everything in the pool. Flexible keeps up to half, locked or vested." },
   { key: "review", title: "On the record", hint: "Exactly what the factory will store. None of it can be edited after launch." },
 ] as const;

@@ -1,8 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
-import { createWalletClient, getAddress, http, type Address } from "viem";
+import { createWalletClient, getAddress, type Address } from "viem";
 import { fairLaunchFactoryAbi } from "../src/lib/abi";
-import { TRADER, rpc } from "./chain";
-import { FORK_RPC, injectWallet } from "./wallet";
+import { TRADER, forkTransport, rpc } from "./chain";
+import { injectWallet } from "./wallet";
 
 /**
  * Step 02 market: V1 pairs every launch with HYPE (WHYPE in the pool). The row is compact and read-only, the other
@@ -25,7 +25,7 @@ async function toPool(p: Page) {
 }
 
 async function setHypeAllowed(allowed: boolean) {
-  const owner = createWalletClient({ account: OWNER, transport: http(FORK_RPC) });
+  const owner = createWalletClient({ account: OWNER, transport: forkTransport() });
   const hash = await owner.writeContract({ chain: null, address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "setQuoteAsset", args: [WHYPE, allowed] });
   await rpc.waitForTransactionReceipt({ hash });
 }

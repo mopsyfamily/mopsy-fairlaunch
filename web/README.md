@@ -63,6 +63,6 @@ npm run e2e   # browser tests on a local Elysium fork: see e2e/README.md
 ## Known limits
 
 - **Discovery** reads launches from chain with no indexer. Immutable launch data is cached, and Explore pages 24 at a time. This was measured at 150 launches. Portfolio still reads one balance per launch, so add event indexing past a few thousand launches.
-- **Market:** V1 launches pair with HYPE only. Create shows a read-only "Paired with" row and always sends WHYPE; the app checks `isQuoteAsset(WHYPE)` and the factory enforces its allow-list. A later market is enabled on chain by the owner, then added to `QUOTE_CANDIDATES` (`src/lib/chain.ts`) with a real selector in Create. The HYPE mark is Hyperliquid's official blob from their brand kit; Hyper Foundation owns the marks, so the name is shown as Hyperliquid™.
+- **Market:** V1 launches pair with HYPE only. Create shows a read-only "Paired with" row and always sends WHYPE; the app checks `isQuoteAsset(WHYPE)` and the factory enforces its allow-list. A later market is enabled on chain by the owner, then added to `QUOTE_CANDIDATES` (`src/lib/chain.ts`) with a real selector in Create. The HYPE icon is a neutral MOPSY mark, not Hyper Foundation's logo (see the root docs/DEPLOYMENT.md, "Third-party marks").
 - **Trading:** exact-input swaps through Universal Router 2.2.0. Payment is in WHYPE, with a one-click HYPE wrap; there's no native-HYPE route.
 - **Real wallets:** none tested yet, and no factory exists on mainnet. Every flow is covered by browser tests on a mainnet fork.
