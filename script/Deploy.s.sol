@@ -72,7 +72,7 @@ contract Deploy is Script {
             IPositionManager(Elysium.POSITION_MANAGER),
             IAllowanceTransfer(Elysium.PERMIT2),
             hook,
-            Elysium.quoteAssets()
+            DeployChecks.v1QuoteAssets()
         );
         vm.stopBroadcast();
 
@@ -111,7 +111,7 @@ contract Deploy is Script {
         vm.serializeBytes32(k, "factoryCodehash", address(factory).codehash);
         vm.serializeBytes32(k, "hookCodehash", address(hook).codehash);
         vm.serializeAddress(k, "quoteUpgradeAuthority", DeployChecks.QUOTE_UPGRADE_AUTHORITY);
-        string memory out = vm.serializeAddress(k, "quoteAssets", Elysium.quoteAssets());
+        string memory out = vm.serializeAddress(k, "quoteAssets", DeployChecks.v1QuoteAssets());
         string memory path = vm.envOr("DEPLOY_PLAN", string("deployments/99901.plan.json"));
         vm.writeJson(out, path);
         console.log("wrote", path);

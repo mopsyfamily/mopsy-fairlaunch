@@ -24,7 +24,6 @@ const abi = [{
 }, { type: "function", name: "launchCount", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] }];
 
 const WHYPE = "0xbA876237B0F021A6c6D852d6c26E107997cC5E81";
-const KHYPE = "0x248888D396A546A69A188f3Deb476964e581E9d0";
 const start = Number(await pub.readContract({ address: factory, abi, functionName: "launchCount" }));
 const t0 = Date.now();
 const hashes = [];
@@ -32,7 +31,7 @@ for (let i = 0; i < n; i++) {
   const k = start + i;
   hashes.push(await wallet.writeContract({
     address: factory, abi, functionName: "launch", gas: 5_000_000n,
-    args: [{ name: `Stress ${k}`, symbol: `S${k}`, totalSupply: parseEther("1000000000"), quote: i % 4 === 0 ? KHYPE : WHYPE,
+    args: [{ name: `Stress ${k}`, symbol: `S${k}`, totalSupply: parseEther("1000000000"), quote: WHYPE,
       startTick: -184200, buyFeeBps: 100, sellFeeBps: 100, rewardBps: i % 2 ? 5000 : 0, feeRecipient: account, allocations: [] }],
   }));
   if (i % 50 === 49) console.log(`sent ${i + 1} in ${((Date.now() - t0) / 1000).toFixed(0)} s`);

@@ -16,6 +16,10 @@ export default function Footer() {
             Non-custodial software on Elysium. It never holds your keys or funds, and nothing here is investment advice.
             Launch tokens can lose all of their value.
           </p>
+          <p className="mt-3 max-w-[46ch] text-[12px] text-text-3">
+            HYPE and HYPERLIQUID are trademarks of Hyper Foundation. MOPSY is not affiliated with or endorsed by Hyper
+            Foundation.
+          </p>
         </div>
         <nav aria-label="Footer" className="grid content-start gap-1 text-[14px]">
           {[

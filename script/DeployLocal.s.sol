@@ -8,6 +8,7 @@ import {IAllowanceTransfer} from "permit2/src/interfaces/IAllowanceTransfer.sol"
 import {FairLaunchFactory} from "../src/FairLaunchFactory.sol";
 import {FairLaunchHook} from "../src/FairLaunchHook.sol";
 import {Elysium} from "../src/Elysium.sol";
+import {DeployChecks} from "./DeployChecks.sol";
 
 /// Deploys MOPSY onto a LOCAL anvil fork of Elysium for end-to-end tests. Never for a real network:
 /// it only runs from anvil's public test account #0 holding anvil's test balance, which cannot exist on chain.
@@ -35,7 +36,7 @@ contract DeployLocal is Script {
             IPositionManager(Elysium.POSITION_MANAGER),
             IAllowanceTransfer(Elysium.PERMIT2),
             hook,
-            Elysium.quoteAssets()
+            DeployChecks.v1QuoteAssets()
         );
         vm.stopBroadcast();
 

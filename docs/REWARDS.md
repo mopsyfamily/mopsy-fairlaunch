@@ -60,12 +60,12 @@ Holders are credited pro rata to balances **at the moment of the swap**. The ope
 
 ## Upgradeable quote assets
 
-All four quote assets are upgradeable contracts controlled by one external authority. Verified on chain, block 13,774,530:
+V1 launches pair with HYPE only, so WHYPE is the one quote asset a V1 factory enables. It is an upgradeable contract, and so are the Kinetiq tokens that may be enabled later; all are controlled by one external authority. Verified on chain, block 13,774,530:
 
 | Asset | Proxy | Upgrade path | Controlled by |
 |---|---|---|---|
 | WHYPE `0xbA87…5E81` | EIP-1967 transparent proxy | ProxyAdmin `0xdeae…a30a` | `0xce4C…42b9` |
-| kHYPE, vkHYPE, kmHYPE | Beacon proxies | Beacon `0x659f…625E` | `0xce4C…42b9` |
+| kHYPE, vkHYPE, kmHYPE (not enabled in V1) | Beacon proxies | Beacon `0x659f…625E` | `0xce4C…42b9` |
 
 `0xce4C…42b9` is itself an upgradeable contract whose governance type is not identified.
 
@@ -77,7 +77,7 @@ An upgrade could add transfer fees, blocklists or pausing, or change balances. M
 
 The deployment scripts pin each implementation:
 
-- `script/DeployChecks.sol` stops a deployment if an implementation changed since review.
+- `script/DeployChecks.sol` stops a deployment if WHYPE's implementation changed since review, and a fresh deployment if any other known quote asset is enabled.
 - `script/Verify.s.sol` reports a change on an existing deployment.
 
 The factory owner can disable a quote asset for **future** launches only. Existing pools always keep their quote asset.

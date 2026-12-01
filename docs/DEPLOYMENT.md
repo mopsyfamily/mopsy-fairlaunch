@@ -15,7 +15,7 @@ Neither may run without a recorded GO (section E).
 | # | Contract | How | Constructor |
 |---|---|---|---|
 | 1 | `FairLaunchHook` | CREATE2 through `0x4e59…956C`, with a salt mined so the address's low 14 bits equal the hook permissions (`beforeInitialize`, `beforeSwap`, `afterSwap`, and both return deltas). Deployer nonce `n`. | `(PoolManager, predicted factory address)` |
-| 2 | `FairLaunchFactory` | CREATE from the deployer at nonce `n+1` | `(OWNER, PoolManager, PositionManager, Permit2, hook, [WHYPE, kHYPE, vkHYPE, kmHYPE])` |
+| 2 | `FairLaunchFactory` | CREATE from the deployer at nonce `n+1` | `(OWNER, PoolManager, PositionManager, Permit2, hook, [WHYPE])`: V1 launches pair with HYPE only (`DeployChecks.v1QuoteAssets()`) |
 | 3 | `PermanentLPLocker` | Created by the factory constructor | `(PositionManager)` |
 | 4 | `VestingVault` | Created by the factory constructor | none |
 
@@ -35,9 +35,8 @@ Neither may run without a recorded GO (section E).
 | Permit2 | `0x000000000022D473030F116dDEE9F6B43aC78BA3` | codehash |
 | CREATE2 deployer | `0x4e59b44847b379578588920cA78FbF26c0B4956C` | codehash |
 | WHYPE | `0xbA876237B0F021A6c6D852d6c26E107997cC5E81` | proxy codehash, implementation `0xf098…0542`, symbol, decimals |
-| kHYPE, vkHYPE, kmHYPE | `0x2488…E9d0`, `0x119e…485E`, `0xa60a…aC96` | proxy codehash, beacon `0x659f…625E`, beacon implementation `0xbD08…EfD6`, symbols, decimals |
 
-All four quote assets are upgradeable, and both upgrade paths are controlled by `0xce4C…42b9`. See [REWARDS.md](REWARDS.md#upgradeable-quote-assets). If a pinned value changed, review the change, then update the constant in its own commit.
+WHYPE is the only quote asset of a V1 deployment. It is upgradeable, and its upgrade path is controlled by `0xce4C…42b9`. See [REWARDS.md](REWARDS.md#upgradeable-quote-assets). If a pinned value changed, review the change, then update the constant in its own commit.
 
 ## A. Preconditions (no keys involved)
 
@@ -91,11 +90,11 @@ All four quote assets are upgradeable, and both upgrade paths are controlled by 
    - **Hook address:** its permission flags are correct.
    - **Wiring:** every immutable points at the expected PoolManager, PositionManager, Permit2, hook, factory, locker and vault, and the fee cap is 500 bps.
    - **Ownership:** the factory owner is `OWNER`, with no transfer pending.
-   - **Quote assets:** all four are enabled.
+   - **Quote assets:** WHYPE is enabled, and on a fresh deployment nothing else is (kHYPE, vkHYPE and kmHYPE are checked to be off).
 2. **Publish the sources on the explorer** (Blockscout-compatible API at `https://elysium.kinetiq.xyz/api`; Uniswap's contracts there are verified). This step hasn't been run yet, so confirm the verifier flags on the first try.
    ```powershell
    forge verify-contract 0x<hook> src/FairLaunchHook.sol:FairLaunchHook --verifier blockscout --verifier-url https://elysium.kinetiq.xyz/api/ --constructor-args $(cast abi-encode "f(address,address)" 0xE2e105d3F7209A9DA11f83cCf3E7398a753823F1 0x<factory>)
-   forge verify-contract 0x<factory> src/FairLaunchFactory.sol:FairLaunchFactory --verifier blockscout --verifier-url https://elysium.kinetiq.xyz/api/ --constructor-args $(cast abi-encode "f(address,address,address,address,address,address[])" 0x<owner> 0xE2e105d3F7209A9DA11f83cCf3E7398a753823F1 0x1d1C51b9d07fD27d36412A2b66CC23D19Eb3E518 0x000000000022D473030F116dDEE9F6B43aC78BA3 0x<hook> "[0xbA876237B0F021A6c6D852d6c26E107997cC5E81,0x248888D396A546A69A188f3Deb476964e581E9d0,0x119e8ab9F722295DC32F284Ef8D4cf95671C485E,0xa60a69b0508500a0181C299Ba4EAC4B81E19aC96]")
+   forge verify-contract 0x<factory> src/FairLaunchFactory.sol:FairLaunchFactory --verifier blockscout --verifier-url https://elysium.kinetiq.xyz/api/ --constructor-args $(cast abi-encode "f(address,address,address,address,address,address[])" 0x<owner> 0xE2e105d3F7209A9DA11f83cCf3E7398a753823F1 0x1d1C51b9d07fD27d36412A2b66CC23D19Eb3E518 0x000000000022D473030F116dDEE9F6B43aC78BA3 0x<hook> "[0xbA876237B0F021A6c6D852d6c26E107997cC5E81]")
    forge verify-contract 0x<locker> src/PermanentLPLocker.sol:PermanentLPLocker --verifier blockscout --verifier-url https://elysium.kinetiq.xyz/api/ --constructor-args $(cast abi-encode "f(address)" 0x1d1C51b9d07fD27d36412A2b66CC23D19Eb3E518)
    forge verify-contract 0x<vault> src/VestingVault.sol:VestingVault --verifier blockscout --verifier-url https://elysium.kinetiq.xyz/api/
    ```
@@ -255,8 +254,19 @@ The code can't produce any of these; each is an input or a decision from the tea
 | Real-wallet QA | WALLET-QA.md part 1 before GO, part 2 on the production URL | GO line 9 | pending (needs a person with the wallets) |
 | Explorer verification | Source verification on the Elysium explorer | C | after deployment |
 
+## Third-party marks
+
+HYPE and HYPERLIQUID are trademarks of Hyper Foundation, and so is its blob logo, colours and look and feel ([Trademark Usage and Licensing Guidelines](https://hyperliquid.gitbook.io/hyperliquid-docs/brand-kit/foundation-trademark-guidelines), 14 November 2026). The guidelines license accurate references to the Hyperliquid ecosystem. Without written permission they forbid altering the logo or its colours, combining it with other graphics into a composite mark, and commercial use that implies a connection with Hyperliquid.
+
+So the app:
+- names the market as "HYPE" and "Hyperliquid™", as identifiers only;
+- uses a neutral MOPSY token mark (a ring with an "H" in the site's own colours), not the blob logo or the brand mint;
+- states in the footer: "HYPE and HYPERLIQUID are trademarks of Hyper Foundation. MOPSY is not affiliated with or endorsed by Hyper Foundation."
+
+To use the official logo, request written permission from Hyper Foundation (notices@hyperfoundation.org) first.
+
 ## Known open items
 
 - **Dependencies:** `npm audit --omit=dev` reports 0 advisories since Privy was removed; CI fails on any moderate or higher.
 - **Content-Security-Policy:** built from the configured RPCs plus the public fallback RPC (`web/next.config.ts`). No third-party script, frame or connect origin. Tested in the browser suite with no violations.
-- **xStocks:** not deployed on Elysium. Add them as quote assets only after reviewing them like the existing ones.
+- **More markets (after V1):** the contracts accept any ERC-20 quote asset the owner enables. To add one (Kinetiq's kHYPE `0x2488…E9d0`, vkHYPE `0x119e…485E`, kmHYPE `0xa60a…aC96`, or xStocks once deployed on Elysium): review its code, upgrade path and transfer behaviour as WHYPE was (see REWARDS.md, "Upgradeable quote assets"), have the owner Safe call `setQuoteAsset(asset, true)`, then add it to `QUOTE_CANDIDATES` in `web/src/lib/chain.ts` and turn the Create step's market row into a selector. The Kinetiq tokens are beacon proxies on beacon `0x659f…625E` (implementation `0xbD08…EfD6` when last reviewed), upgraded by the same `0xce4C…42b9`.
