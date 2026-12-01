@@ -52,13 +52,16 @@ export function PriceChart({ points, quote, loading, error }: { points: PricePoi
     const pad = (hi - lo) * 0.12;
     lo -= pad;
     hi += pad;
-    const x = (t: number) => PAD.l + ((t - t0) / Math.max(1, t1 - t0)) * (w - PAD.l - PAD.r);
+    const ticks = [0, 0.5, 1].map((f) => lo + (hi - lo) * (1 - f));
+    // Right gutter sized to the longest axis label (11px tabular figures ~6.7px each), so tiny prices like
+    // 0.00000001002 never spill past the chart on a phone.
+    const r = Math.max(PAD.r, 16 + Math.max(...ticks.map((v) => fmtNum(v, 4).length)) * 6.7);
+    const x = (t: number) => PAD.l + ((t - t0) / Math.max(1, t1 - t0)) * (w - PAD.l - r);
     const y = (p: number) => PAD.t + (1 - (p - lo) / (hi - lo)) * (H - PAD.t - PAD.b);
     let d = `M${x(shown[0].t)},${y(shown[0].price)}`;
     for (let i = 1; i < shown.length; i++) d += `H${x(shown[i].t)}V${y(shown[i].price)}`;
     const area = `${d}V${H - PAD.b}H${x(shown[0].t)}Z`;
-    const ticks = [0, 0.5, 1].map((f) => lo + (hi - lo) * (1 - f));
-    return { x, y, d, area, ticks, t0, t1 };
+    return { x, y, d, area, ticks, t0, t1, r };
   }, [shown, w]);
 
   const first = shown[0]?.price;
@@ -147,8 +150,8 @@ export function PriceChart({ points, quote, loading, error }: { points: PricePoi
           >
             {geo.ticks.map((v, i) => (
               <g key={i}>
-                <line x1={PAD.l} x2={w - PAD.r} y1={geo.y(v)} y2={geo.y(v)} stroke="rgb(255 255 255 / 0.06)" />
-                <text x={w - PAD.r + 10} y={geo.y(v) + 4} className="num" fontSize="11" fill="#8a847c">
+                <line x1={PAD.l} x2={w - geo.r} y1={geo.y(v)} y2={geo.y(v)} stroke="rgb(255 255 255 / 0.06)" />
+                <text x={w - geo.r + 10} y={geo.y(v) + 4} className="num" fontSize="11" fill="#8a847c">
                   {fmtNum(v, 4)}
                 </text>
               </g>
@@ -163,7 +166,7 @@ export function PriceChart({ points, quote, loading, error }: { points: PricePoi
             <text x={PAD.l} y={H - 8} fontSize="11" fill="#8a847c">
               ≈ {when(geo.t0)}
             </text>
-            <text x={w - PAD.r} y={H - 8} fontSize="11" fill="#8a847c" textAnchor="end">
+            <text x={w - geo.r} y={H - 8} fontSize="11" fill="#8a847c" textAnchor="end">
               ≈ {when(geo.t1)}
             </text>
             {hp && (
