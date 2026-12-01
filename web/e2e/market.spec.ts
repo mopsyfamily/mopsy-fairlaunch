@@ -79,6 +79,27 @@ test.describe.serial("market (paired with)", () => {
     await ctx.close();
   });
 
+  test("landing shows HYPE as the one market, with the factory's live status", async ({ page }) => {
+    await page.goto("/");
+    const label = page.getByText("Market", { exact: true });
+    await label.scrollIntoViewIfNeeded();
+    const section = label.locator("xpath=..");
+    await expect(section).toContainText("HYPE");
+    await expect(section).toContainText("Hyperliquid");
+    await expect(section).toContainText("Enabled on the factory");
+    const body = await page.locator("main").innerText();
+    for (const gone of ["kHYPE", "vkHYPE", "kmHYPE"]) expect(body).not.toContain(gone);
+  });
+
+  test("the V1 factory enables WHYPE only and refuses a kHYPE launch on chain", async () => {
+    const allowed = async (a: Address) => rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "isQuoteAsset", args: [a] });
+    expect(await allowed(WHYPE)).toBe(true);
+    expect(await allowed(KHYPE)).toBe(false);
+    const base = { name: "Direct", symbol: "DIR", totalSupply: 10n ** 27n, startTick: -184200, buyFeeBps: 100, sellFeeBps: 100, rewardBps: 0, feeRecipient: TRADER, allocations: [] };
+    await expect(rpc.simulateContract({ account: TRADER, address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "launch", args: [{ ...base, quote: KHYPE }] })).rejects.toThrow(/QuoteNotAllowed/);
+    await rpc.simulateContract({ account: TRADER, address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "launch", args: [{ ...base, quote: WHYPE }] }); // same terms in HYPE: fine
+  });
+
   test("if the factory stops accepting WHYPE, step 02 says so and blocks the launch", async ({ browser }) => {
     await setHypeAllowed(false);
     try {

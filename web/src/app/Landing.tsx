@@ -9,7 +9,8 @@ import { useGSAP } from "@gsap/react";
 import { LaunchCard } from "@/components/LaunchCard";
 import { NotDeployed, Notice, Skeleton, Words, useMagnetic } from "@/components/ui";
 import { atmosphere, core } from "@/lib/atmosphere";
-import { explorer } from "@/lib/chain";
+import { HYPE_MARKET, explorer } from "@/lib/chain";
+import { HypeMark } from "@/components/MarketField";
 import { useAllLaunches, useQuoteAssets } from "@/lib/hooks";
 
 gsap.registerPlugin(ScrollTrigger, useGSAP);
@@ -67,20 +68,22 @@ function Latest() {
   );
 }
 
-function QuoteAssets() {
+/** The V1 market, with the factory's live answer once MOPSY is deployed. */
+function Market() {
   const { assets } = useQuoteAssets();
+  const allowed = assets.find((a) => a.address === HYPE_MARKET.quote)?.allowed;
   return (
-    // One glass surface: separate cells with gaps would leave 1px see-through seams over the bright light.
-    <ul className="glass grid overflow-hidden rounded-[22px] sm:grid-cols-2 lg:grid-cols-4">
-      {assets.map((a) => (
-        <li key={a.address} className="flex items-baseline justify-between gap-4 px-6 py-5" data-card>
-          <span className="display text-[30px]">{a.symbol ?? "…"}</span>
-          <a className="num link text-[12px] text-text-3 hover:text-text" href={explorer("token", a.address)} target="_blank" rel="noreferrer">
-            {a.address.slice(0, 6)}…{a.address.slice(-4)}
-          </a>
-        </li>
-      ))}
-    </ul>
+    <div className="glass flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[22px] px-6 py-5">
+      <HypeMark size={32} />
+      <span className="display text-[30px]">{HYPE_MARKET.symbol}</span>
+      <span className="text-[14px] text-text-3">{HYPE_MARKET.name}</span>
+      <span className="ml-auto flex items-baseline gap-3 text-[12px] text-text-3">
+        {allowed !== undefined && <span>{allowed ? "Enabled on the factory" : "Not enabled on the factory"}</span>}
+        <a className="num link hover:text-text" href={explorer("token", HYPE_MARKET.quote)} target="_blank" rel="noreferrer">
+          WHYPE {HYPE_MARKET.quote.slice(0, 6)}…{HYPE_MARKET.quote.slice(-4)}
+        </a>
+      </span>
+    </div>
   );
 }
 
@@ -348,11 +351,11 @@ export default function Landing() {
         </div>
         <Latest />
         <div className="mt-20">
-          <p className="label mb-5">Quote assets, read live from Elysium</p>
-          <QuoteAssets />
+          <p className="label mb-5">Market</p>
+          <Market />
           <p className="mt-4 max-w-[64ch] text-[13px] text-text-3">
-            WHYPE and Kinetiq&apos;s staked HYPE tokens. Tokenized stocks (xStocks) are not deployed on Elysium yet and will be
-            added on chain once their issuer contracts exist and are verified.
+            Every V1 launch pairs with HYPE. Uniswap v4 pools hold it as WHYPE, wrapped 1:1, and the app wraps it for you when
+            you buy. More markets come later, each reviewed and then enabled on chain by the owner multisig.
           </p>
         </div>
       </section>

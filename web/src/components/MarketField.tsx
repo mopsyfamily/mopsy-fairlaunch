@@ -1,11 +1,18 @@
 import { HYPE_MARKET } from "@/lib/chain";
 
-/** Round token mark in Hyperliquid's mint, with an "H" drawn in strokes so it renders the same everywhere. */
-function HypeMark() {
+/**
+ * HYPE token mark: Hyperliquid's official blob (brand kit, "Hyperliquid SVG format", Hyperliquid_Blob_Green.svg,
+ * path copied verbatim) in the brand mint, on the brand's dark green as a round token icon. Hyper Foundation owns
+ * the HYPE and HYPERLIQUID marks and the blob logo; see hyperliquid.gitbook.io/hyperliquid-docs/brand-kit.
+ */
+export function HypeMark({ size = 24 }: { size?: number }) {
   return (
-    <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden className="shrink-0">
-      <circle cx="12" cy="12" r="12" fill="#97FCE4" />
-      <path d="M8.2 7.2v9.6M15.8 7.2v9.6M8.2 12h7.6" stroke="#072723" strokeWidth="2.2" strokeLinecap="round" />
+    <svg viewBox="0 0 200 200" width={size} height={size} aria-hidden className="shrink-0">
+      <circle cx="100" cy="100" r="100" fill="#011916" />
+      <path
+        fill="#97fce4"
+        d="M175.11589,99.27891c0,49.46366-30.3687,65.33789-46.47302,51.30413-13.11357-11.5031-17.02471-35.88989-36.81018-38.42055-25.07698-2.99085-27.37764,30.36839-43.94216,30.36839-19.3254,0-23.00642-27.83773-23.00642-42.33179,0-14.72405,4.14115-34.73961,20.47565-34.73961,19.09528,0,20.24566,28.75802,44.17226,27.14754,23.69661-1.61047,24.1567-31.51877,39.80103-44.17224,13.57335-11.27313,45.78283.69019,45.78283,50.84413Z"
+      />
     </svg>
   );
 }

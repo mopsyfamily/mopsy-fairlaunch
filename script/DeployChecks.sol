@@ -10,10 +10,6 @@ import {PermanentLPLocker} from "../src/PermanentLPLocker.sol";
 import {VestingVault} from "../src/VestingVault.sol";
 import {Elysium} from "../src/Elysium.sol";
 
-interface IBeacon {
-    function implementation() external view returns (address);
-}
-
 interface IPosmWiring {
     function poolManager() external view returns (address);
     function permit2() external view returns (address);
@@ -35,15 +31,12 @@ library DeployChecks {
     bytes32 internal constant CREATE2_DEPLOYER_CODEHASH =
         0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989;
 
-    // Quote assets are all upgradeable. WHYPE: EIP-1967 transparent proxy. kHYPE, vkHYPE, kmHYPE: beacon proxies on
-    // one beacon. Both the WHYPE proxy admin and the beacon are owned by 0xce4C…42b9 (itself an upgradeable
-    // contract). An implementation change since review stops the deployment.
+    // V1 launches pair with HYPE only, so the factory is deployed with WHYPE as its single quote asset. WHYPE is an
+    // EIP-1967 transparent proxy whose admin is owned by 0xce4C…42b9 (itself an upgradeable contract). An
+    // implementation change since review stops the deployment. Other markets (Kinetiq's kHYPE, vkHYPE, kmHYPE, later
+    // xStocks) are added after deployment by the owner Safe with setQuoteAsset, each after its own review.
     bytes32 internal constant WHYPE_PROXY_CODEHASH = 0x5706be52f64875fee65a2cec0d80e47a23d8793cbe85d214b48445e2d05f5353;
     address internal constant WHYPE_IMPLEMENTATION = 0xf098387f303B6bBfE9dA7CB16F70639b76430542;
-    bytes32 internal constant KINETIQ_PROXY_CODEHASH =
-        0x487e3e7ba0f6ef76ccd39c373954f0edcdfe15c8817bdca4ef73f6df3963e694;
-    address internal constant KINETIQ_BEACON = 0x659f40EFD07d70224B7Ac61E4721F6f3E11B625E;
-    address internal constant KINETIQ_IMPLEMENTATION = 0xbD080eeF044a3E6226757487C5cef33568AfEfD6;
     address internal constant QUOTE_UPGRADE_AUTHORITY = 0xce4Ceced412aA9359840C7D52bbD99827a5d42b9;
 
     // Safe singletons on Elysium (canonical deterministic addresses, checked on chain). A Safe proxy stores its
@@ -54,7 +47,6 @@ library DeployChecks {
     address internal constant SAFE_1_3_0 = 0xd9Db270c1B5E3Bd161E8c8503c55cEABeE709552;
 
     bytes32 private constant EIP1967_IMPL = 0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
-    bytes32 private constant EIP1967_BEACON = 0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50;
 
     struct Plan {
         address deployer;
@@ -104,23 +96,18 @@ library DeployChecks {
         require(uint160(p.hook) & Hooks.ALL_HOOK_MASK == Elysium.HOOK_FLAGS, "plan: hook address flags wrong");
     }
 
-    /// The four quote assets the factory is constructed with: code, implementation, symbol and decimals as reviewed.
+    /// The quote assets a V1 factory is constructed with: WHYPE only (V1 launches pair with HYPE).
+    function v1QuoteAssets() internal pure returns (address[] memory q) {
+        q = new address[](1);
+        q[0] = Elysium.WHYPE;
+    }
+
+    /// WHYPE, the one V1 quote asset: code, implementation, symbol and decimals as reviewed.
     function checkQuoteAssets() internal view {
-        address[] memory q = Elysium.quoteAssets();
-        require(q.length == 4, "quotes: list changed");
-        require(q[0].codehash == WHYPE_PROXY_CODEHASH, "quotes: WHYPE proxy code changed");
-        require(_slotAddress(q[0], EIP1967_IMPL) == WHYPE_IMPLEMENTATION, "quotes: WHYPE implementation upgraded");
-        _symbol(q[0], "WHYPE");
-        string[3] memory sym = ["kHYPE", "vkHYPE", "kmHYPE"];
-        for (uint256 i = 1; i < 4; ++i) {
-            require(q[i].codehash == KINETIQ_PROXY_CODEHASH, "quotes: Kinetiq proxy code changed");
-            require(_slotAddress(q[i], EIP1967_BEACON) == KINETIQ_BEACON, "quotes: Kinetiq beacon changed");
-            _symbol(q[i], sym[i - 1]);
-        }
-        require(
-            IBeacon(KINETIQ_BEACON).implementation() == KINETIQ_IMPLEMENTATION,
-            "quotes: Kinetiq implementation upgraded"
-        );
+        address whype = Elysium.WHYPE;
+        require(whype.codehash == WHYPE_PROXY_CODEHASH, "quotes: WHYPE proxy code changed");
+        require(_slotAddress(whype, EIP1967_IMPL) == WHYPE_IMPLEMENTATION, "quotes: WHYPE implementation upgraded");
+        _symbol(whype, "WHYPE");
     }
 
     // ───────────────────────── after ─────────────────────────
@@ -154,11 +141,16 @@ library DeployChecks {
         require(factory.owner() == owner, "owner: factory owner is not OWNER");
         require(factory.pendingOwner() == address(0), "owner: an ownership transfer is pending");
 
-        address[] memory q = Elysium.quoteAssets();
-        for (uint256 i; i < q.length; ++i) {
-            require(factory.isQuoteAsset(q[i]), "quotes: a reviewed quote asset is not enabled");
-        }
+        require(factory.isQuoteAsset(Elysium.WHYPE), "quotes: WHYPE is not enabled");
         if (fresh) {
+            // A fresh V1 deployment enables WHYPE and nothing else. Later markets are the owner's call, so an
+            // existing deployment (fresh = false) may have more.
+            address[] memory other = Elysium.quoteAssets();
+            for (uint256 i; i < other.length; ++i) {
+                if (other[i] != Elysium.WHYPE) {
+                    require(!factory.isQuoteAsset(other[i]), "quotes: only WHYPE may be enabled at V1 deployment");
+                }
+            }
             require(factory.launchCount() == 0, "factory: launches exist");
             require(vault.scheduleCount() == 0, "vault: schedules exist");
         }

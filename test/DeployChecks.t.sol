@@ -47,6 +47,12 @@ contract DeployChecksForkTest is ForkBase {
 
     function setUp() public override {
         super.setUp();
+        // ForkBase enables every known quote asset (the contracts support any); mirror a V1 deployment: WHYPE only.
+        vm.startPrank(owner);
+        factory.setQuoteAsset(Elysium.KHYPE, false);
+        factory.setQuoteAsset(Elysium.VKHYPE, false);
+        factory.setQuoteAsset(Elysium.KMHYPE, false);
+        vm.stopPrank();
         safe = _newSafe(_signers(makeAddr("signer-1"), makeAddr("signer-2"), makeAddr("signer-3")), 2);
         vm.deal(deployer, 1 ether);
     }
@@ -153,15 +159,20 @@ contract DeployChecksForkTest is ForkBase {
         _expectPre(p, "quotes: WHYPE implementation upgraded");
         vm.revertToState(snap);
 
-        // So does a Kinetiq token pointing at another beacon. (A beacon implementation upgrade is checked the same way
-        // through IBeacon.implementation(); it can't be mocked here without breaking the tokens' own calls.)
+        // V1 deploys with WHYPE only, so a Kinetiq token changing its beacon no longer gates the deployment.
         vm.store(
             Elysium.KHYPE,
             0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50,
             bytes32(uint256(uint160(makeAddr("other-beacon"))))
         );
-        _expectPre(p, "quotes: Kinetiq beacon changed");
+        this.pre(p);
         vm.revertToState(snap);
+    }
+
+    function test_v1QuoteAssetsAreWhypeOnly() public pure {
+        address[] memory q = DeployChecks.v1QuoteAssets();
+        assertEq(q.length, 1);
+        assertEq(q[0], Elysium.WHYPE);
     }
 
     function test_pre_planAddressesAndFunds() public {
@@ -208,10 +219,20 @@ contract DeployChecksForkTest is ForkBase {
         this.post(makeAddr("next"), false);
     }
 
-    function test_post_disabledQuoteIsCaught() public {
+    function test_post_disabledWhypeIsCaught() public {
         vm.prank(owner);
-        factory.setQuoteAsset(Elysium.KMHYPE, false);
-        vm.expectRevert(bytes("quotes: a reviewed quote asset is not enabled"));
+        factory.setQuoteAsset(Elysium.WHYPE, false);
+        vm.expectRevert(bytes("quotes: WHYPE is not enabled"));
         this.post(owner, true);
+    }
+
+    /// A fresh V1 deployment enables WHYPE only; a market the owner adds later is fine on an existing deployment.
+    function test_post_v1EnablesOnlyWhype() public {
+        vm.startPrank(owner);
+        factory.setQuoteAsset(Elysium.KHYPE, true);
+        vm.stopPrank();
+        vm.expectRevert(bytes("quotes: only WHYPE may be enabled at V1 deployment"));
+        this.post(owner, true);
+        this.post(owner, false); // later markets: the owner's call, after review
     }
 }
