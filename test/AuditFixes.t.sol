@@ -137,7 +137,7 @@ contract AuditFixesForkTest is ForkBase {
         // An ordinary beneficiary is unaffected, and the skim cannot divert its release.
         p.allocations[0] = FairLaunchFactory.Allocation(treasury, 1_000, 1 days, 0);
         (, LaunchToken t) = _launch(p);
-        vm.warp(block.timestamp + 1 days);
+        vm.warp(vm.getBlockTimestamp() + 1 days);
         VaultSkimmer s = new VaultSkimmer(pm, factory.vault());
         vm.prank(eve);
         vm.expectRevert(); // release goes to the treasury, so settle credits nothing and take underflows
@@ -158,7 +158,7 @@ contract AuditFixesForkTest is ForkBase {
         _fundWhype(alice, 2 ether);
         _swap(alice, id, true, -1 ether);
         _swap(alice, id, true, -0.5 ether); // alice holds now, so this fee is streamed to her
-        vm.warp(block.timestamp + t.REWARD_DURATION());
+        vm.warp(vm.getBlockTimestamp() + t.REWARD_DURATION());
         uint256 aliceBefore = t.claimable(alice);
         assertGt(aliceBefore, 0, "ordinary swaps still credit holders");
 
@@ -197,7 +197,7 @@ contract AuditFixesForkTest is ForkBase {
         fh.run(_key(id), address(t), WHYPE, flash, -100 ether);
         fee = hook.pendingFees(pid) - f0;
         assertEq(hook.pendingHolderFees(pid) - h0, fee, "holder share goes to the stream");
-        vm.warp(block.timestamp + t.REWARD_DURATION());
+        vm.warp(vm.getBlockTimestamp() + t.REWARD_DURATION());
         buyer = t.claimable(address(fh));
         aliceNow = t.claimable(alice);
     }

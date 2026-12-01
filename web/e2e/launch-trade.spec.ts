@@ -1,8 +1,8 @@
 import { expect, test, type BrowserContext, type Page, type Request } from "@playwright/test";
 import { getAddress, parseEther, parseAbi, type Address } from "viem";
 import { fairLaunchFactoryAbi, fairLaunchHookAbi, launchTokenAbi, vestingVaultAbi } from "../src/lib/abi";
-import { HOLDER, TRADER, erc20, rpc, warp } from "./chain";
-import { injectWallet, rejectNextTx, sentCount } from "./wallet";
+import { HOLDER, TRADER, erc20, rpc, txDiagnostics, warp } from "./chain";
+import { injectWallet, rejectNextTx, sendLog, sentCount } from "./wallet";
 
 const FACTORY = getAddress(process.env.E2E_FACTORY ?? "0x0000000000000000000000000000000000000000");
 const WHYPE: Address = "0xbA876237B0F021A6c6D852d6c26E107997cC5E81";
@@ -31,6 +31,15 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     A = await ctxA.newPage();
     A.on("console", (m) => m.type() === "error" && errorsA.push(m.text()));
     A.on("pageerror", (e) => errorsA.push(e.message));
+  });
+
+  // On failure: every transaction A sent, with receipts, revert traces, mempool and nonces (attached to the report).
+  test.afterEach(async ({}, info) => {
+    if (info.status === info.expectedStatus || !A) return;
+    const log = await sendLog(A).catch(() => []);
+    const diag = { log: log.slice(-12), chain: await txDiagnostics(log.slice(-12).flatMap((l) => (l.hash ? [l.hash] : [])), TRADER) };
+    await info.attach("tx-diagnostics.json", { body: JSON.stringify(diag, null, 2), contentType: "application/json" });
+    console.log("TX DIAGNOSTICS", JSON.stringify(diag));
   });
 
   test.afterAll(async () => {

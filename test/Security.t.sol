@@ -38,7 +38,7 @@ contract SecurityForkTest is ForkBase {
         _fundWhype(bob, 10 ether);
         _swap(alice, id, true, -2 ether); // long-term holder
         _swap(bob, id, true, -10 ether); // fee streamed to alice (and bob, who keeps what he bought)
-        vm.warp(block.timestamp + t.REWARD_DURATION());
+        vm.warp(vm.getBlockTimestamp() + t.REWARD_DURATION());
         uint256 aliceBefore = t.claimable(alice);
         assertGt(aliceBefore, 0);
         assertGt(hook.pendingHolderFees(pid), 0, "a payout is waiting");
@@ -103,12 +103,12 @@ contract SecurityForkTest is ForkBase {
         assertEq(t.claimable(address(factory.vault())), 0);
         assertEq(t.claimable(address(pm)), 0);
         // Released allocation becomes eligible from release onward only.
-        vm.warp(block.timestamp + 1 days);
+        vm.warp(vm.getBlockTimestamp() + 1 days);
         factory.vault().release(0);
         assertEq(t.claimable(creator), 0);
         _fundWhype(eve, 1 ether);
         _swap(eve, id, true, -1 ether);
-        vm.warp(block.timestamp + t.REWARD_DURATION());
+        vm.warp(vm.getBlockTimestamp() + t.REWARD_DURATION());
         assertGt(t.claimable(creator), 0);
     }
 
@@ -122,7 +122,7 @@ contract SecurityForkTest is ForkBase {
         for (uint256 i; i < 3; ++i) _fundWhype(who[i], 20 ether);
         uint256 holderTotal; // everything ever allocated to holders
         for (uint256 i; i < ops.length; ++i) {
-            vm.warp(block.timestamp + bound(ops[i] >> 200, 0, 2 * t.REWARD_DURATION()));
+            vm.warp(vm.getBlockTimestamp() + bound(ops[i] >> 200, 0, 2 * t.REWARD_DURATION()));
             address a = who[ops[i] % 3];
             uint256 kind = (ops[i] >> 8) % 5;
             uint256 h0 = hook.pendingHolderFees(pid);
@@ -152,7 +152,7 @@ contract SecurityForkTest is ForkBase {
             uint256 h1 = hook.pendingHolderFees(pid);
             if (h1 > h0) holderTotal += h1 - h0;
         }
-        vm.warp(block.timestamp + t.REWARD_DURATION());
+        vm.warp(vm.getBlockTimestamp() + t.REWARD_DURATION());
         uint256 owed;
         for (uint256 i; i < 3; ++i) owed += t.claimable(who[i]) + t.claimedRewards(who[i]);
         assertLe(owed, holderTotal, "never more than allocated");

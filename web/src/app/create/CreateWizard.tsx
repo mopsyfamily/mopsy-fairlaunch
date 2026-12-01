@@ -5,12 +5,12 @@ import { useRef, useState, type ReactNode } from "react";
 import gsap from "gsap";
 import { useGSAP } from "@gsap/react";
 import { isAddress, parseEventLogs, parseUnits, type Address } from "viem";
-import { usePublicClient, useWriteContract } from "wagmi";
+import { usePublicClient } from "wagmi";
 import { NotDeployed, PageHead, Segmented, Select, TxButton } from "@/components/ui";
 import { useReady } from "@/components/Wallet";
 import { fairLaunchFactoryAbi } from "@/lib/abi";
 import { FACTORY, chain } from "@/lib/chain";
-import { useQuoteAssets } from "@/lib/hooks";
+import { useQuoteAssets, useWrite } from "@/lib/hooks";
 import { MAX_ALLOCATIONS, MAX_FEE_BPS, fdvAtTick, fmtNum, pct, startTickFor } from "@/lib/mopsy";
 import { RewardRules } from "@/components/RewardRules";
 
@@ -43,7 +43,7 @@ function Field({ label, error, hint, children }: { label: string; error?: string
 export default function CreateWizard() {
   const router = useRouter();
   const client = usePublicClient();
-  const { writeContractAsync } = useWriteContract();
+  const writeContractAsync = useWrite(); // estimate + headroom (lib/hooks.ts)
   const { address } = useReady();
   const { assets } = useQuoteAssets();
   const panel = useRef<HTMLDivElement>(null);

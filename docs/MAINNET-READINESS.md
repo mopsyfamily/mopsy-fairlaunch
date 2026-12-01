@@ -48,6 +48,7 @@ The Phase 3 audit fixes are in, with regression tests. A Phase 8 independent rev
 |---|---|---|---|
 | 1 | Medium | Tokens borrowed **outside** the PoolManager (another DEX pool's flash swap, a lending market) let a trader recapture about 90% of the holder share of their own fee. The open-delta guard only covered PoolManager borrows. | **Fixed on branch `fix/streamed-holder-rewards`:** holder shares stream over 1 hour; a zero-time borrower now gets 0 (`test/StreamedRewards.t.sol`). Needs external audit before merge |
 | 2 | Low | Swaps run while another PoolManager delta is open (multi-hop, pay-first aggregators) send the holder share to the fee recipient. | **Fixed on the same branch:** the open-delta guard is no longer needed; every route credits holders |
+| 4 | Medium (found while testing the fix) | Streaming made a transfer's gas depend on elapsed time; a buy estimated in one block and run a second later ran out of gas (+69k gas). This was the "intermittent" lifecycle E2E failure: the trace showed an out-of-gas revert inside the token. | **Fixed on the branch:** stream state starts non-zero (variance now +12.3k, `test_transferGasBarelyDependsOnElapsedTime`), and the app sends estimate + 25% + 25,000 gas. The lifecycle test then passed 8 of 8 reruns on the same reverted fork that had failed its first run |
 | 3 | Medium (suspected) | A quote-asset upgrade that blocks the fee recipient or adds a transfer fee would stall `distribute`, and with it holder claims, for that pool permanently. | Not demonstrated; on the audit list |
 | — | Sound | Hook deltas (all four swap directions, exact-out gross-up, partial fills), pool initialization (only the factory, not front-runnable), permanent LP lock, reward math, reentrancy order, vesting, access control | — |
 
@@ -57,7 +58,9 @@ The Phase 3 audit fixes are in, with regression tests. A Phase 8 independent rev
 3. Quote-asset exposure: upgrade, pause, blocklist and fee-on-transfer, and the liveness of `distribute` (finding 3).
 4. Elysium specifics: hook address flags, transient storage, Permit2 behaviour, block timing.
 5. The deployment scripts and gates (`script/`), including hook salt mining and address prediction.
-6. Reviewed commit: the one tagged for deployment. All six files under `src/` (948 lines) and `script/`.
+6. The streamed-reward math in `LaunchToken` (`_currentMag`, `_accrue`, `notifyReward`, the pause): the invariant suite (`test/StreamInvariants.t.sol`, 256,000 random calls) and the targeted attacks (`test/StreamAttacks.t.sol`) are a starting point, not a proof. Also review `REWARD_DURATION` and the sequencer-timestamp trust assumption (REWARDS.md, "Why one hour").
+7. Gas margins for third-party frontends: swaps cost about 12k more gas once a second has passed since the last settlement.
+8. Reviewed commit: the one tagged for deployment. All six files under `src/` and `script/`.
 
 ## 4. Real-wallet QA (needs you)
 

@@ -78,11 +78,11 @@ contract LaunchE2ETest is ForkBase {
         assertEq(s.end, block.timestamp + 210 days);
 
         assertEq(vault.release(0), 0, "nothing before cliff");
-        vm.warp(block.timestamp + 30 days + 90 days);
+        vm.warp(vm.getBlockTimestamp() + 30 days + 90 days);
         vault.release(0); // anyone can trigger, tokens go to beneficiary
         assertEq(t.balanceOf(creator), SUPPLY / 10, "half vested halfway");
         assertEq(vault.release(1), 0, "treasury still locked");
-        vm.warp(block.timestamp + 365 days);
+        vm.warp(vm.getBlockTimestamp() + 365 days);
         vault.release(0);
         vault.release(1);
         assertEq(t.balanceOf(creator), SUPPLY / 5);
@@ -183,14 +183,14 @@ contract LaunchE2ETest is ForkBase {
         // runs, pro rata: Alice and Bob (who keeps what he bought).
         _swap(bob, id, true, -1 ether);
         assertEq(t.claimable(alice) + t.claimable(bob), 0, "streamed, nothing credited yet");
-        vm.warp(block.timestamp + t.REWARD_DURATION());
+        vm.warp(vm.getBlockTimestamp() + t.REWARD_DURATION());
         uint256 a0 = t.claimable(alice);
         uint256 b0 = t.claimable(bob);
         assertApproxEqRel(a0 * t.balanceOf(bob), b0 * t.balanceOf(alice), 1e12, "pro-rata to balance");
         assertApproxEqAbs(a0 + b0, 0.01 ether, 2);
         // Eve's buy: shared by Alice, Bob and Eve by balance over its stream.
         _swap(eve, id, true, -1 ether);
-        vm.warp(block.timestamp + t.REWARD_DURATION());
+        vm.warp(vm.getBlockTimestamp() + t.REWARD_DURATION());
         uint256 da = t.claimable(alice) - a0;
         uint256 db = t.claimable(bob) - b0;
         uint256 de = t.claimable(eve);
@@ -303,7 +303,7 @@ contract LaunchE2ETest is ForkBase {
         factory.setQuoteAsset(WHYPE, false);
         factory.transferOwnership(eve);
         vm.stopPrank();
-        vm.warp(block.timestamp + 3650 days);
+        vm.warp(vm.getBlockTimestamp() + 3650 days);
         assertEq(IERC721(address(posm)).ownerOf(l.positionId), address(locker));
         assertEq(posm.getPositionLiquidity(l.positionId), l.liquidity);
         assertEq(locker.feeRecipient(l.positionId), feeRecipient);
@@ -396,7 +396,7 @@ contract LaunchE2ETest is ForkBase {
         _swap(alice, id, false, -int256(t.balanceOf(alice) / 2));
         PoolId pid = factory.getLaunch(id).poolId;
         assertGt(hook.pendingFees(pid), 0.04 ether);
-        vm.warp(block.timestamp + t.REWARD_DURATION()); // the holder share streams to Alice
+        vm.warp(vm.getBlockTimestamp() + t.REWARD_DURATION()); // the holder share streams to Alice
         (uint256 toRecipient,) = hook.distribute(pid);
         assertEq(IERC20(Elysium.KHYPE).balanceOf(feeRecipient), toRecipient);
         vm.prank(alice);

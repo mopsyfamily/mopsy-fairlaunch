@@ -21,6 +21,27 @@ Inside each fee-paying swap the hook calls `LaunchToken.notifyReward(feeShare)`.
 
 Before Phase 8 the share was credited instantly to balances at the moment of the trade. An independent review showed that someone could borrow the token from another pool or a lending market for one transaction, count as a large holder, and win back about 90% of the holder share of their own fee. On a fork test the borrower then took 0.2152 of 0.2403 WHYPE. Streaming makes that borrower's gain zero (`test/StreamedRewards.t.sol`).
 
+## Why one hour, and what risk remains
+
+`REWARD_DURATION` is a constant: it can't be changed after deployment. One hour was chosen against these requirements.
+
+**What the duration has to do.** Make taking a share cost something real. Under streaming, the only way to earn is to hold. Someone who borrows B tokens for d seconds earns exactly `R × d/D × B/(h+B)` of a stream of R, where h is everyone else's eligible balance. That is the share an honest holder of B would earn for the same time; `testFuzz_borrowAndHoldEarnsOnlyItsTimeWeightedShare` checks this exactly. So the "attack" is just holding, and its cost is whatever borrowing B for d seconds costs: interest, collateral, and price risk on a volatile launch token.
+
+| D | Effect on holders | Borrow-and-hold for the full stream | Fit |
+|---|---|---|---|
+| 1 minute | rewards almost immediate | very cheap: a minute of interest and price risk | barely better than instant crediting |
+| **1 hour** | rewards visible within minutes, complete within the hour | an hour of interest and price risk on a token that can move tens of percent in that time | **chosen** |
+| 1 day | slow; someone who holds for a few hours misses most of it | very expensive | discourages the short-term holding that generates the fees |
+| 1 week | rewards feel like vesting | prohibitive | wrong product: these are trading-fee rebates, not staking |
+
+**Arithmetic for one hour.** Take a stream of R = 1 WHYPE and an honest eligible float h. To take half of it (B = h, held the whole hour), the borrower needs h tokens for an hour. At a 50% APR borrow rate, an hour costs about 0.0057% of B's value. If B is worth more than about 8,800 WHYPE, the interest alone exceeds the 0.5 WHYPE gained. Far smaller sizes already lose money to the hour's price risk on a launch token. A borrower who also pays the trading fee has to clear `fee × (1 − rewardBps)` before any rebate. Borrowing for less than the hour earns proportionally less, at the same rate per unit of time. So no length of borrow is "free".
+
+**Remaining risks**
+- **Sequencer timestamps.** Streaming speed is wall-clock time as the chain reports it. A sequencer that jumps the timestamp forward by J seconds between two blocks streams `min(J, D)/D` of every running stream in that gap. Anyone holding across that block, borrowed or not, takes their pro-rata part. With a full-hour jump, a borrower holding 50% of a float of 51% takes 98% of a stream (`test_residual_sequencerTimestampJump`, 9,803 bps). On Elysium the sequencer is operated by Conduit, and rollup rules bound how far timestamps may drift from the parent chain. This is a sequencer-trust assumption, like transaction ordering. A longer D does not fix it, because a large enough jump covers any D. Monitoring for timestamp jumps is the practical control.
+- **Holding is still rewarded per unit of time.** Large holders, including borrowed positions held for the full hour at real cost, earn their time-weighted share. That is the intended design, not an exploit.
+- **Unclaimable holders.** Contracts that hold but never claim (other pools, bridges) still earn and leave their share in the token. This is unchanged.
+- **Gas varies a little with elapsed time.** Settling the stream inside a transfer costs about 12,300 gas more once at least one second has passed since the last settlement than in the same second (`test_transferGasBarelyDependsOnElapsedTime`). The stream state starts non-zero so that a swap never pays a zero-to-non-zero storage write; without that, the difference was 69,000 gas and buys ran out of gas. The MOPSY app sends every transaction with its own estimate plus 25% + 25,000 gas. Other frontends or bots that send a raw estimate with no margin could still run out of gas on a swap. Most wallets add a margin.
+
 ## Who is eligible
 
 - **Never eligible, fixed at deployment:** PoolManager (all pool reserves), PositionManager, factory, vesting vault, LP locker, hook, and `0x…dEaD`. `eligibleSupply = totalSupply − tokens held by those addresses`.

@@ -37,7 +37,10 @@ contract LaunchToken is ERC20 {
 
     mapping(address => bool) public isExcluded;
     uint256 public excludedSupply;
-    uint256 public magPerShare;
+    /// Starts at 1, not 0, as do lastAccrual and periodFinish (set at construction): settling the stream inside
+    /// a swap then never pays a zero -> non-zero storage write, so its gas barely depends on how much time has
+    /// passed since the wallet estimated it. The 1 is absorbed by each holder's correction like any other value.
+    uint256 public magPerShare = 1;
     uint256 public totalRewardsReceived;
     /// Stream state: rewards per second, magnified by 2^128; the stream runs until periodFinish.
     uint256 public rewardRateMag;
@@ -63,6 +66,8 @@ contract LaunchToken is ERC20 {
     ) ERC20(name_, symbol_) {
         hook = hook_;
         rewardToken = IERC20(rewardToken_);
+        lastAccrual = block.timestamp;
+        periodFinish = block.timestamp;
         for (uint256 i; i < excluded.length; ++i) {
             isExcluded[excluded[i]] = true;
         }

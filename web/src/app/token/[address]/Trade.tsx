@@ -3,11 +3,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { formatUnits, maxUint160, maxUint256, parseUnits, type Address } from "viem";
-import { useAccount, useBalance, usePublicClient, useReadContracts, useWriteContract } from "wagmi";
+import { useAccount, useBalance, usePublicClient, useReadContracts } from "wagmi";
 import { Segmented, TxButton, errorText, isRevert } from "@/components/ui";
 import { V4, WHYPE, chain } from "@/lib/chain";
 import { erc20Abi, permit2Abi, quoterAbi, universalRouterAbi, whypeAbi } from "@/lib/external";
-import { strictReads, useChainNow, type LaunchRow } from "@/lib/hooks";
+import { strictReads, useChainNow, type LaunchRow, useWrite } from "@/lib/hooks";
 import { exactInSwap, fmt, fmtNum, pct, poolKey } from "@/lib/mopsy";
 
 const SLIPPAGES = ["50", "100", "200"] as const; // bps
@@ -25,7 +25,7 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
   const { launch: l, symbol, quoteSymbol, quoteDecimals = 18 } = row;
   const { address } = useAccount();
   const client = usePublicClient();
-  const { writeContractAsync } = useWriteContract();
+  const writeContractAsync = useWrite(); // estimate + headroom (lib/hooks.ts)
   const [side, setSide] = useState<"buy" | "sell">("buy");
   const [amount, setAmount] = useState("");
   const [slip, setSlip] = useState<string>("100");

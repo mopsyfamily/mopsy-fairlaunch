@@ -25,7 +25,7 @@ contract StreamedRewardsForkTest is ForkBase {
         _swap(alice, id, true, -1 ether);
         _swap(lender, id, true, -50 ether);
         _swap(eve, id, true, -5 ether);
-        vm.warp(block.timestamp + t.REWARD_DURATION()); // earlier streams paid out: clean baselines
+        vm.warp(vm.getBlockTimestamp() + t.REWARD_DURATION()); // earlier streams paid out: clean baselines
 
         uint256 eveC0 = t.claimable(eve);
         uint256 aliceC0 = t.claimable(alice);
@@ -42,7 +42,7 @@ contract StreamedRewardsForkTest is ForkBase {
         t.transfer(lender, borrowed);
 
         uint256 holderShare = hook.pendingHolderFees(pid) - h0;
-        vm.warp(block.timestamp + t.REWARD_DURATION());
+        vm.warp(vm.getBlockTimestamp() + t.REWARD_DURATION());
         uint256 eveGain = t.claimable(eve) - eveC0;
         uint256 aliceGain = t.claimable(alice) - aliceC0;
         uint256 lenderGain = t.claimable(lender) - lenderC0;
@@ -81,7 +81,7 @@ contract StreamedRewardsForkTest is ForkBase {
         assertGt(fee, 0);
         assertEq(credit, fee, "the whole holder share is credited on a pay-first swap");
         uint256 a0 = t.claimable(alice);
-        vm.warp(block.timestamp + t.REWARD_DURATION());
+        vm.warp(vm.getBlockTimestamp() + t.REWARD_DURATION());
         assertGt(t.claimable(alice), a0, "and reaches the holder");
     }
 }

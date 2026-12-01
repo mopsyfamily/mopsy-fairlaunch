@@ -2,11 +2,11 @@
 
 import Link from "next/link";
 import type { Address } from "viem";
-import { useAccount, useReadContracts, useWriteContract } from "wagmi";
+import { useAccount, useReadContracts } from "wagmi";
 import { Figure, NotDeployed, Notice, PageHead, Skeleton, TxButton } from "@/components/ui";
 import { ConnectButton } from "@/components/Wallet";
 import { launchTokenAbi, vestingVaultAbi } from "@/lib/abi";
-import { strictReads, useAllLaunches, useChainNow, useProtocol } from "@/lib/hooks";
+import { strictReads, useAllLaunches, useChainNow, useProtocol, useWrite } from "@/lib/hooks";
 import { date, fmt, fmtNum } from "@/lib/mopsy";
 import { chain } from "@/lib/chain";
 
@@ -16,7 +16,7 @@ export default function Holdings() {
   const { address } = useAccount();
   const { vault } = useProtocol();
   const { rows, deployed, isLoading, error } = useAllLaunches();
-  const { writeContractAsync } = useWriteContract();
+  const writeContractAsync = useWrite(); // estimate + headroom (lib/hooks.ts)
   const now = useChainNow(); // vesting is measured in chain time, not this computer's clock
 
   const pos = useReadContracts({
