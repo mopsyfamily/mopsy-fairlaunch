@@ -7,6 +7,7 @@ import { FACTORY, V4 } from "./chain";
 import type { LaunchRow } from "./hooks";
 import { priceFromSqrt } from "./mopsy";
 import { blockAt } from "./blockAt";
+import { decodeLinks, type TokenLinks } from "./links";
 
 const SWAP = parseAbiItem(
   "event Swap(bytes32 indexed id, address indexed sender, int128 amount0, int128 amount1, uint160 sqrtPriceX96, uint128 liquidity, int24 tick, uint24 fee)",
@@ -28,6 +29,17 @@ export type PricePoint = {
 
 // A launch's block never changes: find it once per pool, not on every 30 s refresh.
 const launchBlocks = new Map<string, Promise<bigint>>();
+
+/** The block of a launch, found once per pool (cached). */
+function launchBlockOf(client: NonNullable<ReturnType<typeof usePublicClient>>, l: LaunchRow["launch"], head: { number: bigint; timestamp: bigint }) {
+  let found = launchBlocks.get(l.poolId);
+  if (!found) {
+    found = blockAt(async (n) => (await client.getBlock({ blockNumber: n })).timestamp, l.launchedAt, head.number, head.timestamp);
+    launchBlocks.set(l.poolId, found);
+    found.catch(() => launchBlocks.delete(l.poolId)); // a failed search is retried on the next refresh
+  }
+  return found;
+}
 
 /** getLogs, splitting the range in half whenever the RPC's 10,000-log cap is hit. */
 async function logsIn<T extends Log>(get: (from: bigint, to: bigint) => Promise<T[]>, from: bigint, to: bigint, depth = 0): Promise<T[]> {
@@ -52,13 +64,7 @@ export function usePriceHistory(row: LaunchRow | undefined) {
       const qd = row!.quoteDecimals!;
       const tokenIs0 = l.token.toLowerCase() < l.quote.toLowerCase();
       const head = await client!.getBlock();
-      let found = launchBlocks.get(l.poolId);
-      if (!found) {
-        found = blockAt(async (n) => (await client!.getBlock({ blockNumber: n })).timestamp, l.launchedAt, head.number, head.timestamp);
-        launchBlocks.set(l.poolId, found);
-        found.catch(() => launchBlocks.delete(l.poolId)); // a failed search is retried on the next refresh
-      }
-      const launchBlock = await found;
+      const launchBlock = await launchBlockOf(client!, l, head);
       const launchTs = Number(l.launchedAt);
       const span = Number(head.number - launchBlock) || 1;
       const timeOf = (b: bigint) => launchTs + (Number(b - launchBlock) / span) * (Number(head.timestamp) - launchTs);
@@ -96,6 +102,36 @@ export function usePriceHistory(row: LaunchRow | undefined) {
       }
       if (row!.price !== undefined) points.push({ block: head.number, t: Number(head.timestamp), price: row!.price, kind: "now" });
       return points;
+    },
+  });
+}
+
+/**
+ * The token's links, read from its launch transaction (lib/links.ts). Only a launch the recorded creator sent to the
+ * factory itself counts; everything decoded is re-validated. Immutable once found.
+ */
+export function useTokenLinks(row: LaunchRow | undefined) {
+  const client = usePublicClient();
+  return useQuery({
+    queryKey: ["token-links", row?.launch.poolId],
+    enabled: !!client && !!row && !!FACTORY,
+    staleTime: Infinity,
+    meta: { immutable: true },
+    queryFn: async (): Promise<{ links?: TokenLinks; tx?: `0x${string}` }> => {
+      const l = row!.launch;
+      const head = await client!.getBlock();
+      const launchBlock = await launchBlockOf(client!, l, head);
+      const [opened] = await client!.getLogs({
+        address: FACTORY!,
+        event: LAUNCHED,
+        args: { id: BigInt(row!.id) },
+        fromBlock: launchBlock,
+        toBlock: launchBlock + 64n < head.number ? launchBlock + 64n : head.number,
+      });
+      if (!opened) return {};
+      const tx = await client!.getTransaction({ hash: opened.transactionHash });
+      const direct = tx.to?.toLowerCase() === FACTORY!.toLowerCase() && tx.from.toLowerCase() === l.creator.toLowerCase();
+      return { links: direct ? decodeLinks(tx.input) : undefined, tx: opened.transactionHash };
     },
   });
 }

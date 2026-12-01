@@ -72,6 +72,21 @@ export function Figure({ label, value, note, tone, fig }: { label: string; value
 }
 
 /** Empty, waiting and error states: say why, and what to do next. */
+/** A labelled form control with its error (or hint) underneath. */
+export function Field({ label, error, hint, children }: { label: string; error?: string; hint?: ReactNode; children: ReactNode }) {
+  return (
+    <label className="block">
+      <span className="label">{label}</span>
+      <div className="mt-2">{children}</div>
+      {error ? (
+        <span className="mt-1.5 block text-[12.5px] text-down">{error}</span>
+      ) : (
+        hint && <span className="mt-1.5 block text-[12.5px] text-text-3">{hint}</span>
+      )}
+    </label>
+  );
+}
+
 export function Notice({ title, children, tone = "plain" }: { title: string; children?: ReactNode; tone?: "plain" | "error" }) {
   return (
     <div className="glass rounded-[22px] px-7 py-8 sm:px-9" role={tone === "error" ? "alert" : "status"}>

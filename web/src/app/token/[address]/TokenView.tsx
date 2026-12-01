@@ -12,7 +12,8 @@ import { Addr, Figure, NotDeployed, Notice, Skeleton, TxButton, Words } from "@/
 import { fairLaunchHookAbi, launchTokenAbi, permanentLPLockerAbi, vestingVaultAbi } from "@/lib/abi";
 import { FACTORY, V4, chain, explorer } from "@/lib/chain";
 import { positionManagerAbi } from "@/lib/external";
-import { usePriceHistory } from "@/lib/history";
+import { usePriceHistory, useTokenLinks } from "@/lib/history";
+import { TokenLinksView } from "@/components/TokenLinks";
 import { strictReads, useLaunchIdOf, useLaunchRows, useChainNow, useProtocol, type LaunchRow } from "@/lib/hooks";
 import { date, fmt, fmtNum, pct } from "@/lib/mopsy";
 import { RewardRules } from "@/components/RewardRules";
@@ -76,6 +77,7 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
   const qd = row.quoteDecimals ?? 18;
   const now = useChainNow(); // vesting is measured in chain time, not this computer's clock
   const history = usePriceHistory(row);
+  const meta = useTokenLinks(row);
   const root = useRef<HTMLElement>(null);
 
   const live = useReadContracts({
@@ -155,7 +157,7 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
       </header>
 
       <div className="grid gap-6 lg:grid-cols-12">
-        <div className="grid content-start gap-6 lg:col-span-8">
+        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-6 lg:col-span-8">
           <div data-panel>
             <PriceChart points={history.data ?? []} quote={row.quoteSymbol} loading={history.isLoading} error={history.error} />
           </div>
@@ -256,7 +258,8 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
           </Panel>
         </div>
 
-        <aside className="grid content-start gap-6 lg:sticky lg:top-24 lg:col-span-4 lg:self-start">
+        <aside className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-6 lg:sticky lg:top-24 lg:col-span-4 lg:self-start">
+          {meta.data?.links && <TokenLinksView links={meta.data.links} tx={meta.data.tx} />}
           <div data-panel>
             <Trade row={row} hook={hook} onTraded={all} />
           </div>

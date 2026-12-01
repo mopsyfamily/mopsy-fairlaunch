@@ -1,12 +1,14 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import gsap from "gsap";
 import { useGSAP } from "@gsap/react";
 import { isAddress, parseEventLogs, parseUnits, type Address } from "viem";
 import { usePublicClient, useWriteContract } from "wagmi";
-import { NotDeployed, PageHead, Segmented, Select, TxButton } from "@/components/ui";
+import { Field, NotDeployed, PageHead, Segmented, Select, TxButton } from "@/components/ui";
+import { LinksFields, linkEntries } from "@/components/TokenLinks";
+import { checkLinks, emptyLinksForm, encodeLinks, hasLinks, type LinksForm } from "@/lib/links";
 import { useReady } from "@/components/Wallet";
 import { fairLaunchFactoryAbi } from "@/lib/abi";
 import { FACTORY, chain } from "@/lib/chain";
@@ -16,6 +18,8 @@ import { RewardRules } from "@/components/RewardRules";
 
 type Alloc = { beneficiary: string; percent: string; cliffDays: string; vestDays: string };
 const DAY = 86_400;
+// Unfinished launch terms survive a reload of this tab (sessionStorage), and are cleared once the launch confirms.
+const DRAFT = "mopsy:create-draft:v1";
 const bps = (v: string) => Math.round(Number(v) * 100);
 
 const STEPS = [
@@ -25,20 +29,6 @@ const STEPS = [
   { key: "split", title: "Supply split", hint: "Pure Fair puts everything in the pool. Flexible keeps up to half, locked or vested." },
   { key: "review", title: "On the record", hint: "Exactly what the factory will store. None of it can be edited after launch." },
 ] as const;
-
-function Field({ label, error, hint, children }: { label: string; error?: string; hint?: ReactNode; children: ReactNode }) {
-  return (
-    <label className="block">
-      <span className="label">{label}</span>
-      <div className="mt-2">{children}</div>
-      {error ? (
-        <span className="mt-1.5 block text-[12.5px] text-down">{error}</span>
-      ) : (
-        hint && <span className="mt-1.5 block text-[12.5px] text-text-3">{hint}</span>
-      )}
-    </label>
-  );
-}
 
 export default function CreateWizard() {
   const router = useRouter();
@@ -61,6 +51,50 @@ export default function CreateWizard() {
   const [recipient, setRecipient] = useState("");
   const [flexible, setFlexible] = useState(false);
   const [allocs, setAllocs] = useState<Alloc[]>([]);
+  const [links, setLinks] = useState<LinksForm>(emptyLinksForm);
+  const [restored, setRestored] = useState(false);
+
+  // Restore the draft after hydration (the server render has no sessionStorage), then keep it up to date.
+  function restoreDraft() {
+    try {
+      const d = JSON.parse(sessionStorage.getItem(DRAFT) ?? "null");
+      if (d && typeof d === "object") {
+        const str = (v: unknown, fallback: string) => (typeof v === "string" ? v : fallback);
+        setName(str(d.name, ""));
+        setSymbol(str(d.symbol, ""));
+        setSupply(str(d.supply, "1000000000"));
+        if (typeof d.quote === "string" && isAddress(d.quote)) setQuote(d.quote as Address);
+        setFdv(str(d.fdv, ""));
+        setBuyFee(str(d.buyFee, "1"));
+        setSellFee(str(d.sellFee, "1"));
+        setHolderShare(str(d.holderShare, "0"));
+        setRecipient(str(d.recipient, ""));
+        setFlexible(d.flexible === true);
+        if (Array.isArray(d.allocs)) setAllocs(d.allocs.filter((a: unknown) => a && typeof a === "object").slice(0, MAX_ALLOCATIONS) as Alloc[]);
+        const l = d.links;
+        if (l && typeof l === "object") {
+          setLinks({
+            website: str(l.website, ""),
+            x: str(l.x, ""),
+            telegram: str(l.telegram, ""),
+            extra: Array.isArray(l.extra) ? l.extra.slice(0, 5).map((e: { label?: unknown; url?: unknown }) => ({ label: str(e?.label, ""), url: str(e?.url, "") })) : [],
+          });
+        }
+      }
+    } catch {
+      sessionStorage.removeItem(DRAFT); // unreadable draft: start fresh
+    }
+    setRestored(true);
+  }
+  useEffect(() => {
+    const frame = requestAnimationFrame(restoreDraft);
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  useEffect(() => {
+    if (!restored) return; // never overwrite a saved draft with the initial empty form
+    const draft = { name, symbol, supply, quote, fdv, buyFee, sellFee, holderShare, recipient, flexible, allocs, links };
+    sessionStorage.setItem(DRAFT, JSON.stringify(draft));
+  }, [restored, name, symbol, supply, quote, fdv, buyFee, sellFee, holderShare, recipient, flexible, allocs, links]);
 
   const q = assets.find((a) => a.address === quote) ?? assets[0];
   const usable = assets.filter((a) => a.allowed);
@@ -69,6 +103,7 @@ export default function CreateWizard() {
   const openFdv = tick !== undefined && q.decimals !== undefined ? fdvAtTick(tick, supplyN, q.decimals) : undefined;
   const feeTo = (recipient || address || "") as string;
   const allocBps = flexible ? allocs.reduce((s, a) => s + bps(a.percent || "0"), 0) : 0;
+  const linkCheck = checkLinks(links);
 
   const errors: Record<string, string | undefined> = {
     name: !name.trim() ? "Required." : undefined,
@@ -79,6 +114,7 @@ export default function CreateWizard() {
     buyFee: !(bps(buyFee) >= 0 && bps(buyFee) <= MAX_FEE_BPS) ? "Between 0% and 5%." : undefined,
     sellFee: !(bps(sellFee) >= 0 && bps(sellFee) <= MAX_FEE_BPS) ? "Between 0% and 5%." : undefined,
     holderShare: !(bps(holderShare) >= 0 && bps(holderShare) <= 10_000) ? "Between 0% and 100%." : undefined,
+    links: linkCheck.ok ? undefined : "Fix the highlighted links, or clear them.",
     recipient: !isAddress(feeTo) ? "Connect a wallet or enter an address." : undefined,
     allocs: !flexible
       ? undefined
@@ -94,7 +130,7 @@ export default function CreateWizard() {
                 ? "Every allocation must be locked or vested: set a cliff or a vesting period."
                 : undefined,
   };
-  const stepKeys: string[][] = [["name", "symbol", "supply"], ["quote", "fdv"], ["buyFee", "sellFee", "holderShare", "recipient"], ["allocs"], []];
+  const stepKeys: string[][] = [["name", "symbol", "supply", "links"], ["quote", "fdv"], ["buyFee", "sellFee", "holderShare", "recipient"], ["allocs"], []];
   const stepOk = (i: number) => stepKeys[i].every((k) => !errors[k]);
   const allOk = stepKeys.every((_, i) => stepOk(i));
   const show = (k: string) => (tried[step] ? errors[k] : undefined);
@@ -141,7 +177,9 @@ export default function CreateWizard() {
 
   async function send() {
     // Simulate first: contract errors (BadTick, FeeTooHigh, …) surface by name before the wallet opens.
-    const call = { address: FACTORY!, abi: fairLaunchFactoryAbi, functionName: "launch", args: [params()] } as const;
+    // Links ride in the same transaction, appended after the ABI-encoded arguments (lib/links.ts).
+    const dataSuffix = encodeLinks(linkCheck.links);
+    const call = { address: FACTORY!, abi: fairLaunchFactoryAbi, functionName: "launch", args: [params()], dataSuffix } as const;
     await client!.simulateContract({ ...call, account: address });
     return writeContractAsync({ ...call, chainId: chain.id });
   }
@@ -157,6 +195,7 @@ export default function CreateWizard() {
     ["To holders", `${pct(bps(holderShare) || 0)} of fees`],
     ["Liquidity", `${pct(10_000 - allocBps)}, locked forever`],
     ["Mode", flexible ? `Flexible · ${allocs.length} allocation${allocs.length === 1 ? "" : "s"}` : "Pure Fair"],
+    ["Links", hasLinks(linkCheck.links) ? `${linkEntries(linkCheck.links).length} in the launch transaction` : "None"],
   ];
 
   return (
@@ -216,6 +255,7 @@ export default function CreateWizard() {
                     <Field label="Total supply" error={show("supply")} hint="Whole tokens. Minted once, never again.">
                       <input className="field num" inputMode="numeric" aria-invalid={!!show("supply")} value={supply} onChange={(e) => setSupply(e.target.value.replace(/[^0-9]/g, ""))} />
                     </Field>
+                    <LinksFields form={links} onChange={setLinks} errors={linkCheck.errors} show={!!tried[0]} />
                   </>
                 )}
 
@@ -345,6 +385,19 @@ export default function CreateWizard() {
                         </div>
                       ))}
                     </dl>
+                    {hasLinks(linkCheck.links) && (
+                      <div className="border-t border-line pt-3">
+                        <p className="label">Links, published in the launch transaction</p>
+                        <ul className="mt-2 grid gap-1.5 text-[14px]">
+                          {linkEntries(linkCheck.links).map((e) => (
+                            <li key={`${e.kind}-${e.url}`} className="flex flex-wrap gap-x-3">
+                              <span className="text-text-2">{e.label}</span>
+                              <span className="num break-all text-text">{e.url}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
                     {!allOk && (
                       <p className="text-[13px] text-down">
                         Some steps still need attention:{" "}
@@ -362,6 +415,7 @@ export default function CreateWizard() {
                       send={send}
                       onDone={(receipt) => {
                         const [ev] = parseEventLogs({ abi: fairLaunchFactoryAbi, eventName: "Launched", logs: receipt.logs });
+                        sessionStorage.removeItem(DRAFT); // launched: the terms are on chain now
                         if (ev) router.push(`/token/${ev.args.token}`);
                       }}
                     />
