@@ -88,9 +88,19 @@ function provider({ account, startChainId, rpc, announce, none }: Opts) {
           }
           if (state.chainId !== 99901) throw Object.assign(new Error("Wallet is on another chain"), { code: 4901 });
           const tx = { ...(params?.[0] as object), from: state.account };
-          const hash = await rpcCall(method, [tx]);
-          state.sent.push(hash);
-          return hash;
+          // Every send is also logged in sessionStorage (survives reloads) for failure diagnostics.
+          const log = JSON.parse(sessionStorage.getItem(`${key}_log`) ?? "[]");
+          try {
+            const hash = await rpcCall(method, [tx]);
+            state.sent.push(hash);
+            log.push({ hash, at: Date.now(), from: state.account });
+            return hash;
+          } catch (e) {
+            log.push({ error: String((e as Error).message), at: Date.now(), from: state.account });
+            throw e;
+          } finally {
+            sessionStorage.setItem(`${key}_log`, JSON.stringify(log));
+          }
         }
         default:
           return rpcCall(method, params);
@@ -143,4 +153,9 @@ export async function walletSetAccount(page: Page, account: string) {
 
 export async function walletSetChain(page: Page, id: number) {
   await page.evaluate((c) => (window as unknown as { __wallet: { setChain: (c: number) => void } }).__wallet.setChain(c), id);
+}
+
+/** Every transaction this page's wallet tried to send (hash or error), across reloads. */
+export async function sendLog(page: Page): Promise<{ hash?: string; error?: string; at: number; from: string }[]> {
+  return page.evaluate(() => JSON.parse(sessionStorage.getItem("__wallet_log") ?? "[]"));
 }

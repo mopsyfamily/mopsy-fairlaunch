@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import gsap from "gsap";
 import { useGSAP } from "@gsap/react";
 import { isAddress, parseEventLogs, type Address } from "viem";
-import { usePublicClient, useWriteContract } from "wagmi";
+import { usePublicClient } from "wagmi";
 import { Field, NotDeployed, PageHead, Segmented, Select, TxButton } from "@/components/ui";
 import { LinksFields, linkEntries } from "@/components/TokenLinks";
 import { SupplyField } from "@/components/SupplyField";
@@ -14,7 +14,7 @@ import { checkLinks, emptyLinksForm, encodeLinks, hasLinks, type LinksForm } fro
 import { useReady } from "@/components/Wallet";
 import { fairLaunchFactoryAbi } from "@/lib/abi";
 import { FACTORY, chain } from "@/lib/chain";
-import { useQuoteAssets } from "@/lib/hooks";
+import { useQuoteAssets, useWrite } from "@/lib/hooks";
 import { MAX_ALLOCATIONS, MAX_FEE_BPS, fdvAtTick, fmtNum, pct, startTickFor } from "@/lib/mopsy";
 import { RewardRules } from "@/components/RewardRules";
 
@@ -35,7 +35,7 @@ const STEPS = [
 export default function CreateWizard() {
   const router = useRouter();
   const client = usePublicClient();
-  const { writeContractAsync } = useWriteContract();
+  const writeContractAsync = useWrite(); // estimate + headroom (lib/hooks.ts)
   const { address } = useReady();
   const { assets } = useQuoteAssets();
   const panel = useRef<HTMLDivElement>(null);

@@ -46,8 +46,9 @@ The Phase 3 audit fixes are in, with regression tests. A Phase 8 independent rev
 
 | # | Severity | Finding | Status |
 |---|---|---|---|
-| 1 | Medium | Tokens borrowed **outside** the PoolManager (another DEX pool's flash swap, a lending market) let a trader recapture about 90% of the holder share of their own fee. The open-delta guard only covers PoolManager borrows. | Reproduced (`test/KnownLimitations.t.sol`). Disclosed in the UI and REWARDS.md. **Decision needed:** fix (per-block balance checkpoints or deferred crediting; a contract change) or accept and cap `rewardBps` |
-| 2 | Low | Swaps run while another PoolManager delta is open (multi-hop, pay-first aggregators) send the holder share to the fee recipient. | Known trade-off of the M-01 fix, documented; reproduced |
+| 1 | Medium | Tokens borrowed **outside** the PoolManager (another DEX pool's flash swap, a lending market) let a trader recapture about 90% of the holder share of their own fee. The open-delta guard only covered PoolManager borrows. | **Fixed on branch `fix/streamed-holder-rewards`:** holder shares stream over 1 hour; a zero-time borrower now gets 0 (`test/StreamedRewards.t.sol`). Needs external audit before merge |
+| 2 | Low | Swaps run while another PoolManager delta is open (multi-hop, pay-first aggregators) send the holder share to the fee recipient. | **Fixed on the same branch:** the open-delta guard is no longer needed; every route credits holders |
+| 4 | Medium (found while testing the fix) | Streaming made a transfer's gas depend on elapsed time; a buy estimated in one block and run a second later ran out of gas (+69k gas). This was the "intermittent" lifecycle E2E failure: the trace showed an out-of-gas revert inside the token. | **Fixed on the branch:** stream state starts non-zero (variance now +12.3k, `test_transferGasBarelyDependsOnElapsedTime`), and the app sends estimate + 25% + 25,000 gas. The lifecycle test then passed 8 of 8 reruns on the same reverted fork that had failed its first run |
 | 3 | Medium (suspected) | A quote-asset upgrade that blocks the fee recipient or adds a transfer fee would stall `distribute`, and with it holder claims, for that pool permanently. | Not demonstrated; on the audit list |
 | — | Sound | Hook deltas (all four swap directions, exact-out gross-up, partial fills), pool initialization (only the factory, not front-runnable), permanent LP lock, reward math, reentrancy order, vesting, access control | — |
 
@@ -57,7 +58,9 @@ The Phase 3 audit fixes are in, with regression tests. A Phase 8 independent rev
 3. Quote-asset exposure: upgrade, pause, blocklist and fee-on-transfer, and the liveness of `distribute` (finding 3).
 4. Elysium specifics: hook address flags, transient storage, Permit2 behaviour, block timing.
 5. The deployment scripts and gates (`script/`), including hook salt mining and address prediction.
-6. Reviewed commit: the one tagged for deployment. All six files under `src/` (948 lines) and `script/`.
+6. The streamed-reward math in `LaunchToken` (`_currentMag`, `_accrue`, `notifyReward`, the pause): the invariant suite (`test/StreamInvariants.t.sol`, 256,000 random calls) and the targeted attacks (`test/StreamAttacks.t.sol`) are a starting point, not a proof. Also review `REWARD_DURATION` and the sequencer-timestamp trust assumption (REWARDS.md, "Why one hour").
+7. Gas margins for third-party frontends: swaps cost about 12k more gas once a second has passed since the last settlement.
+8. Reviewed commit: the one tagged for deployment. All six files under `src/` and `script/`.
 
 ## 4. Real-wallet QA (needs you)
 
@@ -79,7 +82,7 @@ Automated tests cover the wallet flows with a scripted wallet (23 browser tests 
 | # | Check | Status |
 |---|---|---|
 | 1 | External audit done; findings fixed or accepted in writing | ❌ not started |
-| 2 | Decision on finding 1 (fix the contracts, or accept and cap `rewardBps`) | ❌ open |
+| 2 | Finding 1 fix (`fix/streamed-holder-rewards`) audited and merged | ⏳ implemented and tested; awaiting audit and your merge decision |
 | 3 | Deploying the audited commit from a clean tree | ⏳ after 1 and 2 |
 | 4 | `forge test` (pinned and `FORK_LATEST=true`) and the browser E2E pass | ✅ 2026-12-01 |
 | 5 | Dry run on mainnet passes every gate (B1), with the real roles | ✅ with placeholder roles; ❌ with real roles (addresses missing) |
@@ -88,6 +91,6 @@ Automated tests cover the wallet flows with a scripted wallet (23 browser tests 
 | 8 | Deployer key in a hardware wallet or keystore, funded, no pending transactions | ❌ |
 | 9 | Quote assets unchanged since review, and the upgrade-authority risk accepted | ✅ unchanged at block 14,067,485; ❌ acceptance not recorded |
 | 10 | Frontend: dedicated RPC set, `check:env` passes with the verified record, real-wallet QA passed | ❌ RPC and QA pending |
-| 11 | Holder-reward behaviour, including the known limitation, shown in the UI | ✅ |
+| 11 | Holder-reward behaviour (streaming) shown in the UI | ✅ on the fix branch |
 
 Public launching becomes possible only when `NEXT_PUBLIC_FACTORY` is set and `MOPSY_PRELAUNCH` is removed in Vercel. That needs `deployments/99901.json`, which exists only after a verified deployment. Until then the live site stays pre-launch.

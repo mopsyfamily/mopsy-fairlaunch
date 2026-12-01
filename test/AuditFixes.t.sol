@@ -137,7 +137,7 @@ contract AuditFixesForkTest is ForkBase {
         // An ordinary beneficiary is unaffected, and the skim cannot divert its release.
         p.allocations[0] = FairLaunchFactory.Allocation(treasury, 1_000, 1 days, 0);
         (, LaunchToken t) = _launch(p);
-        vm.warp(block.timestamp + 1 days);
+        vm.warp(vm.getBlockTimestamp() + 1 days);
         VaultSkimmer s = new VaultSkimmer(pm, factory.vault());
         vm.prank(eve);
         vm.expectRevert(); // release goes to the treasury, so settle credits nothing and take underflows
@@ -157,23 +157,49 @@ contract AuditFixesForkTest is ForkBase {
         PoolId pid = factory.getLaunch(id).poolId;
         _fundWhype(alice, 2 ether);
         _swap(alice, id, true, -1 ether);
-        _swap(alice, id, true, -0.5 ether); // alice holds now, so this fee is credited to her
+        _swap(alice, id, true, -0.5 ether); // alice holds now, so this fee is streamed to her
+        vm.warp(vm.getBlockTimestamp() + t.REWARD_DURATION());
         uint256 aliceBefore = t.claimable(alice);
         assertGt(aliceBefore, 0, "ordinary swaps still credit holders");
 
+        // The same 100 WHYPE buy, once plain and once wrapped in a borrow of 90% of the pool's tokens. The buyer then
+        // holds what it bought, so it earns its time-weighted share of the stream either way; the borrow must add
+        // nothing. (Streaming, the fix for the Phase 8 finding, replaced the open-delta guard: the holder share is
+        // credited on every route, and a zero-time balance earns none of it.)
+        uint256 snap = vm.snapshotState();
+        (uint256 plainGain, uint256 plainAlice,) = _m01Trade(id, t, 0);
+        vm.revertToState(snap);
+        uint256 flash = t.balanceOf(address(pm)) * 9 / 10;
+        (uint256 flashGain, uint256 flashAlice, uint256 fee) = _m01Trade(id, t, flash);
+        assertEq(fee, 5 ether, "5% hook fee charged in full");
+        assertApproxEqAbs(flashGain, plainGain, 10, "the borrow adds nothing to the buyer's rewards");
+        assertApproxEqAbs(flashAlice, plainAlice, 10, "existing holders lose nothing to the borrow");
+        assertGt(flashAlice, aliceBefore, "existing holders keep earning from the new fee");
+        PoolId pid2 = pid;
+        uint256 f0 = hook.pendingFees(pid2);
+        uint256 h0 = hook.pendingHolderFees(pid2);
+        uint256 r0 = IERC20(WHYPE).balanceOf(feeRecipient);
+        hook.distribute(pid2);
+        assertEq(IERC20(WHYPE).balanceOf(feeRecipient) - r0, f0 - h0, "recipient gets only its own part");
+    }
+
+    /// A 100 WHYPE buy by a fresh contract, optionally borrowing `flash` tokens from the PoolManager around it; then
+    /// the stream runs out. Returns what the buyer and alice can claim, and the fee charged.
+    function _m01Trade(uint256 id, LaunchToken t, uint256 flash)
+        internal
+        returns (uint256 buyer, uint256 aliceNow, uint256 fee)
+    {
+        PoolId pid = factory.getLaunch(id).poolId;
         FlashHolder fh = new FlashHolder(pm);
         _fundWhype(address(fh), 100 ether);
         uint256 f0 = hook.pendingFees(pid);
         uint256 h0 = hook.pendingHolderFees(pid);
-        uint256 r0 = IERC20(WHYPE).balanceOf(feeRecipient);
-        fh.run(_key(id), address(t), WHYPE, t.balanceOf(address(pm)) * 9 / 10, -100 ether);
-        uint256 fee = hook.pendingFees(pid) - f0;
-        assertEq(fee, 5 ether, "5% hook fee charged in full");
-        assertEq(hook.pendingHolderFees(pid), h0, "no holder credit during an open borrow");
-        assertEq(fh.claim(), 0, "attacker recovers nothing");
-        assertEq(t.claimable(alice), aliceBefore, "holders' accrued rewards unchanged");
-        hook.distribute(pid);
-        assertEq(IERC20(WHYPE).balanceOf(feeRecipient) - r0, f0 - h0 + fee, "uncredited share went to the recipient");
+        fh.run(_key(id), address(t), WHYPE, flash, -100 ether);
+        fee = hook.pendingFees(pid) - f0;
+        assertEq(hook.pendingHolderFees(pid) - h0, fee, "holder share goes to the stream");
+        vm.warp(vm.getBlockTimestamp() + t.REWARD_DURATION());
+        buyer = t.claimable(address(fh));
+        aliceNow = t.claimable(alice);
     }
 
     /// L-02: exact-output swaps were charged bps of the net amount (4.76% at a 5% fee). Every mode now pays bps of

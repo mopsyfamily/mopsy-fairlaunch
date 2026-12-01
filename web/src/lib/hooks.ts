@@ -1,8 +1,8 @@
 "use client";
 
-import { useMemo, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { useBlock, useConfig, useReadContract, useReadContracts } from "wagmi";
+import { useAccount, useBlock, useConfig, usePublicClient, useReadContract, useReadContracts, useWriteContract } from "wagmi";
 import { readContracts } from "wagmi/actions";
 import type { Address } from "viem";
 import { fairLaunchFactoryAbi } from "./abi";
@@ -255,4 +255,28 @@ export function useChainNow() {
   const wall = useNow();
   const { data } = useBlock({ watch: true });
   return data ? Number(data.timestamp) : wall;
+}
+
+/**
+ * wagmi's writeContractAsync, sent with our own gas estimate plus headroom (25% + 25,000).
+ * A transaction executes in a later block than the one it was estimated against. Holder-reward streaming settles
+ * per elapsed second, so a token transfer can cost a little more then than in the estimate; with no headroom a buy
+ * could run out of gas (found by the transaction-lifecycle E2E test). Unused gas is not charged.
+ */
+export function useWrite() {
+  const { writeContractAsync } = useWriteContract();
+  const client = usePublicClient();
+  const { address } = useAccount();
+  const write = useCallback(
+    async (params: Parameters<typeof writeContractAsync>[0]) => {
+      let gas = params.gas;
+      if (gas === undefined && client && address) {
+        const estimate = await client.estimateContractGas({ ...params, account: address } as never);
+        gas = estimate + estimate / 4n + 25_000n;
+      }
+      return writeContractAsync({ ...params, gas } as never);
+    },
+    [writeContractAsync, client, address],
+  );
+  return write as typeof writeContractAsync;
 }

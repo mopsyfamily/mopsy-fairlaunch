@@ -6,7 +6,7 @@ import { useRef } from "react";
 import gsap from "gsap";
 import { useGSAP } from "@gsap/react";
 import { getAddress, isAddress, type Address } from "viem";
-import { useAccount, useReadContracts, useWriteContract } from "wagmi";
+import { useAccount, useReadContracts } from "wagmi";
 import { PriceChart } from "@/components/PriceChart";
 import { Addr, Figure, NotDeployed, Notice, Skeleton, TxButton, Words } from "@/components/ui";
 import { fairLaunchHookAbi, launchTokenAbi, permanentLPLockerAbi, vestingVaultAbi } from "@/lib/abi";
@@ -14,7 +14,7 @@ import { FACTORY, V4, chain, explorer } from "@/lib/chain";
 import { positionManagerAbi } from "@/lib/external";
 import { usePriceHistory, useTokenLinks } from "@/lib/history";
 import { TokenLinksView } from "@/components/TokenLinks";
-import { strictReads, useLaunchIdOf, useLaunchRows, useChainNow, useProtocol, type LaunchRow } from "@/lib/hooks";
+import { strictReads, useLaunchIdOf, useLaunchRows, useChainNow, useProtocol, type LaunchRow, useWrite } from "@/lib/hooks";
 import { date, fmt, fmtNum, pct } from "@/lib/mopsy";
 import { RewardRules } from "@/components/RewardRules";
 import Trade from "./Trade";
@@ -73,7 +73,7 @@ function Panel({ title, kicker, children }: { title: string; kicker?: string; ch
 function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook: Address; locker: Address; vault: Address; refetch: () => void }) {
   const l = row.launch;
   const { address } = useAccount();
-  const { writeContractAsync } = useWriteContract();
+  const writeContractAsync = useWrite(); // estimate + headroom (lib/hooks.ts)
   const qd = row.quoteDecimals ?? 18;
   const now = useChainNow(); // vesting is measured in chain time, not this computer's clock
   const history = usePriceHistory(row);

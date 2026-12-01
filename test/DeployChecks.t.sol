@@ -49,6 +49,7 @@ contract DeployChecksForkTest is ForkBase {
         super.setUp();
         safe = _newSafe(_signers(makeAddr("signer-1"), makeAddr("signer-2"), makeAddr("signer-3")), 2);
         vm.deal(deployer, 1 ether);
+        minedHook = _mineHook();
     }
 
     /// A real Safe, created on the fork through the canonical Safe 1.4.1 proxy factory deployed on Elysium.
@@ -65,12 +66,18 @@ contract DeployChecksForkTest is ForkBase {
         (s[0], s[1], s[2]) = (a, b, c);
     }
 
+    address minedHook; // salt mining is slow: mined once in setUp, reused by every _plan()
+
     function _plan() internal view returns (DeployChecks.Plan memory p) {
+        address predicted = vm.computeCreateAddress(deployer, vm.getNonce(deployer) + 1);
+        p = DeployChecks.Plan(deployer, safe, treasuryOps, false, false, 0.05 ether, minedHook, predicted);
+    }
+
+    function _mineHook() internal view returns (address hookAddr) {
         address predicted = vm.computeCreateAddress(deployer, vm.getNonce(deployer) + 1);
         bytes32 initHash =
             keccak256(abi.encodePacked(type(FairLaunchHook).creationCode, abi.encode(Elysium.POOL_MANAGER, predicted)));
-        (, address hookAddr) = Elysium.mineSalt(Elysium.CREATE2_DEPLOYER, initHash);
-        p = DeployChecks.Plan(deployer, safe, treasuryOps, false, false, 0.05 ether, hookAddr, predicted);
+        (, hookAddr) = Elysium.mineSalt(Elysium.CREATE2_DEPLOYER, initHash);
     }
 
     function pre(DeployChecks.Plan memory p) external view {
