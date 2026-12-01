@@ -172,4 +172,54 @@ contract StreamAttackTest is Test {
         assertApproxEqAbs(t.claimable(honest), 20 ether, 2);
         assertApproxEqAbs(t.claimable(attacker), 40 ether, 2);
     }
+
+    // ── F-01 (audit): a pause that outlasts periodFinish must not back-date the stream ──
+
+    /// 20 of 60 streamed to `honest`, who then exits: eligible supply is 0 and 40 is left, paused, for `gap` seconds.
+    function _pausedFor(uint256 gap) internal {
+        _give(honest, SUPPLY / 10);
+        _reward(60 ether);
+        vm.warp(vm.getBlockTimestamp() + D / 3);
+        vm.prank(honest);
+        t.transfer(pool, SUPPLY / 10);
+        vm.warp(vm.getBlockTimestamp() + gap);
+    }
+
+    /// Before the fix the entrant claimed the whole 40 in the same block, having held for 0 s.
+    function test_F01_entryAfterLongPauseCapturesNothingInstantly() public {
+        _pausedFor(2 * D);
+        _give(attacker, SUPPLY / 1e6); // the minimum that un-pauses
+        vm.prank(attacker);
+        assertEq(t.claimRewards(), 0, "nothing for zero time held");
+        // The remainder is not lost: it streams over the remaining 40 minutes to whoever holds through them.
+        vm.warp(vm.getBlockTimestamp() + 2 * D / 3);
+        assertApproxEqAbs(t.claimable(attacker), 40 ether, 2);
+        assertApproxEqAbs(t.claimable(honest), 20 ether, 2);
+    }
+
+    /// Before the fix a same-timestamp borrow-and-repay kept the whole 40 as claimable.
+    function test_F01_flashRoundTripAfterLongPauseGainsNothing() public {
+        _pausedFor(2 * D);
+        _give(attacker, SUPPLY / 5);
+        vm.prank(attacker);
+        t.transfer(pool, SUPPLY / 5);
+        assertEq(t.claimable(attacker), 0);
+        assertEq(t.periodFinish() - t.lastAccrual(), 2 * D / 3, "remaining duration kept, restarted");
+    }
+
+    /// Any pause length, entry size and holding time: an entrant earns exactly its time-weighted share of the
+    /// remainder (nothing at all for 0 s), and honest + entrant never exceed what was paid in.
+    function testFuzz_F01_pauseNeverBackdates(uint32 gap, uint96 entry, uint32 held) public {
+        uint256 g = bound(gap, 0, 400 days);
+        uint256 e = bound(entry, SUPPLY / 1e6, SUPPLY / 2);
+        uint256 hd = bound(held, 0, 2 * D);
+        _pausedFor(g);
+        _give(attacker, e);
+        assertEq(t.claimable(attacker), 0, "same timestamp");
+        vm.warp(vm.getBlockTimestamp() + hd);
+        uint256 remaining = 2 * D / 3;
+        uint256 expected = 40 ether * (hd < remaining ? hd : remaining) / remaining;
+        assertApproxEqAbs(t.claimable(attacker), expected, 4);
+        assertLe(t.claimable(attacker) + t.claimable(honest), 60 ether);
+    }
 }

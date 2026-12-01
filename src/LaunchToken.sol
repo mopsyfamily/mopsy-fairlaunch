@@ -113,7 +113,14 @@ contract LaunchToken is ERC20 {
 
     function _accrue() private {
         (uint256 mag, uint256 until, bool paused) = _currentMag();
-        if (paused) periodFinish += until - lastAccrual;
+        if (paused) {
+            // Nothing streamed while paused: the unstreamed remainder restarts from now. (Shifting periodFinish by
+            // `until - lastAccrual` back-dated lastAccrual once a pause outlasted periodFinish, and the next
+            // accrual then paid that gap to whoever held at that moment, with no time held.)
+            periodFinish = block.timestamp + (periodFinish - lastAccrual);
+            lastAccrual = block.timestamp;
+            return;
+        }
         magPerShare = mag;
         lastAccrual = until;
     }

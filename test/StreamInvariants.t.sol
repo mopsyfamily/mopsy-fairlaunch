@@ -23,6 +23,7 @@ contract StreamHandler is Test {
     uint256 public paid; // every reward the token accepted (funded at once, as distribute would)
     uint256 public ops; // state-changing calls, for the rounding-dust bound
     uint256 public roundTripGain; // what flash-style borrowers gained (must stay 0)
+    uint256 public zeroHoldGain; // what brand-new holders were owed at the moment they entered (must stay 0)
     uint256 public maxJump;
 
     constructor() {
@@ -111,6 +112,30 @@ contract StreamHandler is Test {
         ops += 3;
     }
 
+    /// Everyone sells to the pool: eligible supply drops to 0 and the stream pauses (F-01 territory).
+    function exitAll() external {
+        for (uint256 i; i < actors.length; ++i) {
+            uint256 bal = t.balanceOf(actors[i]);
+            vm.prank(actors[i]);
+            t.transfer(pool, bal);
+        }
+        ops += actors.length;
+    }
+
+    /// A brand-new address enters and its claimable is read at the same timestamp: it held for 0 s, so it must
+    /// be owed nothing, whatever pause or gap came before.
+    function freshEntrant(uint256 amt) external {
+        address n = address(uint160(0xF00000 + ops));
+        amt = bound(amt, 0, t.balanceOf(pool) / 10);
+        vm.prank(pool);
+        t.transfer(n, amt);
+        zeroHoldGain += t.claimable(n);
+        vm.prank(n);
+        t.transfer(pool, amt); // leave again so the actor set stays fixed for the sums below
+        zeroHoldGain += t.claimable(n);
+        ops += 2;
+    }
+
     // ── views for the invariants ──
 
     function owed() public view returns (uint256 sum) {
@@ -161,5 +186,10 @@ contract StreamInvariantTest is Test {
     /// Flash-style borrowing never gains anything.
     function invariant_roundTripBorrowersGainNothing() public view {
         assertEq(h.roundTripGain(), 0);
+    }
+
+    /// Holding for zero time earns nothing, including right after a pause that outlasted the stream (F-01).
+    function invariant_zeroHoldEarnsNothing() public view {
+        assertEq(h.zeroHoldGain(), 0);
     }
 }

@@ -62,7 +62,7 @@ Before Phase 8 the share was credited instantly to balances at the moment of the
 
 Every route credits holders, including multi-hop routes, batched swaps and aggregators that settle input first. The open-delta rule from the Phase 3 fix (M-01) is gone: streaming makes a PoolManager borrow worthless, and so does any other borrow.
 
-**Pauses.** If eligible supply drops below that threshold while a stream is running (everyone sold), the stream pauses: its end moves back by the paused time. It resumes when someone holds again, so nothing streamed is lost.
+**Pauses.** If eligible supply drops below that threshold while a stream is running (everyone sold), the stream pauses. When someone holds again, the unstreamed remainder restarts from that moment over the time the stream still had left, so nothing is lost and nothing is paid for the paused time. A newcomer who buys after a pause earns only for the time they hold, like anyone else (audit finding F-01: before the fix, a pause that outlasted the stream let the next buyer claim the whole remainder at once; regression tests in `test/StreamAttacks.t.sol`, `test/StreamedRewards.t.sol` and the `invariant_zeroHoldEarnsNothing` invariant).
 
 ## Claiming
 

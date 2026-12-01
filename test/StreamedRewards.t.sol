@@ -84,6 +84,44 @@ contract StreamedRewardsForkTest is ForkBase {
         vm.warp(vm.getBlockTimestamp() + t.REWARD_DURATION());
         assertGt(t.claimable(alice), a0, "and reaches the holder");
     }
+
+    /// F-01 through the real hook and PoolManager: every holder sells, the stream sits paused for longer than it had
+    /// left, then a newcomer buys. The buy must not hand the newcomer the paused remainder at once; it streams to
+    /// them only for time actually held.
+    function test_F01_buyAfterLongPauseCapturesNothingInstantly() public {
+        FairLaunchFactory.LaunchParams memory p = _params(WHYPE);
+        p.rewardBps = 10_000;
+        p.buyFeeBps = 500;
+        p.sellFeeBps = 500;
+        (uint256 id, LaunchToken t) = _launch(p);
+        _fundWhype(alice, 10 ether);
+        _fundWhype(bob, 10 ether);
+        _fundWhype(eve, 10 ether);
+        _swap(alice, id, true, -2 ether);
+        _swap(bob, id, true, -2 ether); // bob's fee streams to alice
+        vm.warp(vm.getBlockTimestamp() + t.REWARD_DURATION() / 3);
+        _swap(alice, id, false, -int256(t.balanceOf(alice)));
+        _swap(bob, id, false, -int256(t.balanceOf(bob))); // its fee streams to nobody: eligible supply is now 0
+        assertEq(t.eligibleSupply(), 0, "everyone out");
+        uint256 aliceC = t.claimable(alice);
+        uint256 bobC = t.claimable(bob);
+        vm.warp(vm.getBlockTimestamp() + 2 * t.REWARD_DURATION()); // paused past the stream's end
+
+        _swap(eve, id, true, -1 ether);
+        uint256 remaining = t.periodFinish() - t.lastAccrual();
+        uint256 remainder = remaining * t.rewardRateMag() / 2 ** 128;
+        emit log_named_uint("paused remainder (wei)", remainder);
+        assertGt(remainder, 0, "a remainder was paused");
+        assertEq(t.lastAccrual(), vm.getBlockTimestamp(), "restarted now, not back-dated");
+        assertEq(t.claimable(eve), 0, "nothing for zero time held");
+        vm.prank(eve);
+        assertEq(t.claimRewards(), 0);
+        assertEq(t.claimable(alice), aliceC, "earlier holders unchanged");
+        assertEq(t.claimable(bob), bobC);
+
+        vm.warp(vm.getBlockTimestamp() + remaining);
+        assertApproxEqAbs(t.claimable(eve), remainder, 10, "held through it: the whole remainder");
+    }
 }
 
 contract PayFirst {
