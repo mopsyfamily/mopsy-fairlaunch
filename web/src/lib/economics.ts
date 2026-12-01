@@ -3,7 +3,8 @@
 //   price (_seedLiquidity). No HYPE goes in, so the pool holds 0 HYPE at launch and the creator deposits nothing.
 // - The opening price is the tick the creator picks (startTick): 1.0001^tick quote per token, in raw units.
 // - Pool tokens = supply - supply * allocBps / 10_000; each allocation = supply * bps / 10_000 (both floored, in wei).
-//   Whatever rounding leaves in the factory is burned, with the LP's own rounding dust (wei: ~2e4 on a 10B supply).
+//   Whatever rounding leaves in the factory is burned, with the LP's own rounding dust: about 1/sqrt(price) wei
+//   (~2e4 wei at 5e-10 HYPE per token; up to ~10 tokens at the lowest price a pool can open at).
 // Token amounts here are exact bigints. Prices are floats: they come from a tick, and only describe the curve.
 
 export const BPS = 10_000n;
@@ -50,8 +51,11 @@ export function priceAfter(price: number, f: number): number {
 
 /** VestingVault: nothing before cliff = launch + cliff; then linear until end = cliff + vesting (a lock if 0). */
 export function vestingText(cliffDays: number, vestDays: number): string {
-  const c = Math.max(0, cliffDays);
-  const v = Math.max(0, vestDays);
+  if (!Number.isFinite(cliffDays) || !Number.isFinite(vestDays) || cliffDays < 0 || vestDays < 0) return "Schedule incomplete";
+  // FairLaunchFactory rejects an allocation with neither (BadAllocations): it must be locked or vested.
+  if (cliffDays + vestDays === 0) return "Needs a cliff or a vesting period";
+  const c = cliffDays;
+  const v = vestDays;
   const d = (n: number) => `${n.toLocaleString("en-US", { maximumFractionDigits: 2 })} day${n === 1 ? "" : "s"}`;
   if (v === 0) return `Locked ${d(c)}, then fully released`;
   if (c === 0) return `Vests linearly over ${d(v)}`;

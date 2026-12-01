@@ -75,4 +75,10 @@ test("vesting text matches VestingVault (nothing before the cliff, linear after)
   assert.equal(vestingText(90, 0), "Locked 90 days, then fully released");
   assert.equal(vestingText(0, 365), "Vests linearly over 365 days");
   assert.equal(vestingText(1, 0), "Locked 1 day, then fully released");
+  // Inputs the factory or the form would reject never read as a real schedule.
+  assert.equal(vestingText(0, 0), "Needs a cliff or a vesting period");
+  assert.equal(vestingText(Number.NaN, 180), "Schedule incomplete");
+  assert.equal(vestingText(30, Number.POSITIVE_INFINITY), "Schedule incomplete");
+  assert.equal(vestingText(-1, 180), "Schedule incomplete");
+  assert.equal(vestingText(1.5, 0.25), "Locked 1.5 days, then vests linearly over 0.25 days (all released at day 1.75)");
 });

@@ -193,6 +193,56 @@ test.describe.serial("launch economics", () => {
     await ctx.close();
   });
 
+  test("invalid allocation input never shows NaN or amounts that disagree with their share", async ({ page: p }) => {
+    await start(p, "EBAD");
+    await continueBtn(p).click();
+    await p.getByLabel(/Opening fully diluted value/).fill("10");
+    await continueBtn(p).click();
+    await p.getByLabel("Fee recipient").fill(TRADER);
+    await continueBtn(p).click();
+    await p.getByRole("radio", { name: "Flexible" }).click();
+    await p.getByRole("button", { name: "Add allocation" }).click();
+    await p.getByRole("button", { name: "Add allocation" }).click();
+    for (const i of [0, 1]) await p.getByLabel("Beneficiary").nth(i).fill(TRADER); // no wallet here, so no default
+    const share = p.getByLabel("% supply");
+    const rows = dist(p).locator("li");
+
+    // 30% and -20%: the negative share counts as 0 in the preview (and blocks Continue), so pool = 70% of 1B.
+    await share.nth(0).fill("30");
+    await share.nth(1).fill("-20");
+    await expect(rows.nth(0)).toContainText("700,000,000 70%");
+    await expect(rows.nth(1)).toContainText("300,000,000 30%");
+
+    // A share that isn't a number: no NaN anywhere on the step.
+    await share.nth(1).fill("abc");
+    await expect(rows.nth(0)).toContainText("700,000,000 70%");
+    const step = p.locator('section[aria-labelledby="step-title"]');
+    expect(await step.innerText()).not.toContain("NaN");
+
+    // Days that aren't numbers, or no lock at all (the factory rejects that).
+    await share.nth(1).fill("10");
+    await p.getByLabel("Cliff, days").nth(1).fill("abc");
+    await expect(rows.nth(2)).toContainText("Schedule incomplete");
+    await p.getByLabel("Cliff, days").nth(1).fill("0");
+    await p.getByLabel("Vest, days").nth(1).fill("0");
+    await expect(rows.nth(2)).toContainText("Needs a cliff or a vesting period");
+    await continueBtn(p).click();
+    await expect(p.getByText("Every allocation must be locked or vested")).toBeVisible();
+
+    // A cliff that rounds to 0 s when sent is no lock either (the factory would revert BadAllocations).
+    await p.getByLabel("Cliff, days").nth(1).fill("0.000001");
+    await expect(p.getByText("Every allocation must be locked or vested")).toBeVisible();
+
+    // A negative cliff used to pass (-30 + 180 days > 0) and then fail to encode as uint32 in the wallet step.
+    await p.getByLabel("Cliff, days").nth(1).fill("-30");
+    await p.getByLabel("Vest, days").nth(1).fill("180");
+    await expect(rows.nth(2)).toContainText("Schedule incomplete");
+    await expect(p.getByText("Cliff and vesting must be zero or more days.")).toBeVisible();
+    await continueBtn(p).click();
+    await expect(p.getByRole("heading", { name: "Supply split", level: 2 })).toBeVisible();
+    expect(await step.innerText()).not.toContain("NaN");
+  });
+
   test("phone width: both panels fit without horizontal scrolling", async ({ browser }) => {
     const ctx = await browser.newContext({ viewport: { width: 375, height: 812 }, hasTouch: true });
     const p = await ctx.newPage();
@@ -203,6 +253,18 @@ test.describe.serial("launch economics", () => {
     await p.getByLabel(/Opening fully diluted value/).fill("1000000");
     await expect(value(econ(p), "Tokens in the pool")).toHaveText("1,000,000,000,000,000");
     expect(await p.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    // Extreme values: a ~1e-35 HYPE price and a 1e18-HYPE FDV still wrap inside the panel.
+    for (const fdv of ["0.00000000000000000001", "1000000000000000000"]) {
+      await p.getByLabel(/Opening fully diluted value/).fill(fdv);
+      await expect(value(econ(p), "Opening price")).not.toHaveText("—");
+      expect(await p.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+      const box = (await econ(p).boundingBox())!;
+      for (const dd of await econ(p).locator("dd").all()) {
+        const b = (await dd.boundingBox())!;
+        expect(b.x + b.width).toBeLessThanOrEqual(box.x + box.width + 0.5);
+      }
+    }
+    await p.getByLabel(/Opening fully diluted value/).fill("1000000");
     await continueBtn(p).click();
     await p.getByLabel("Fee recipient").fill(TRADER);
     await continueBtn(p).click();
