@@ -40,19 +40,22 @@ the reasons behind each gate are in [DEPLOYMENT.md](DEPLOYMENT.md). The audit pa
   - `ALERT_WEBHOOK_URL` (Slack or Discord) and `KEEPER_MIN_BALANCE`;
   - leave `KEEPER_MAINNET` commented out until step 6.
 
-## 4. Vercel project (read-only check needed: sign in and confirm)
+## 4. Vercel project `modesenyapszn` (checked 2026-12-02 in the dashboard)
 
-- [ ] **Production domain** is `modesenyapszn.vercel.app`. The old `mopsy-fairlaunch.vercel.app` now returns 404 and
-      nothing in the repo depends on it.
-- [ ] **Root Directory** is `web`, with "Include files outside the root directory" on (`check:env` reads
-      `deployments/99901.json`). Node 24.x.
-- [ ] **Environment (Production)** until launch:
+- [x] **Production domain:** `modesenyapszn.vercel.app`, the project's only domain, verified. The old
+      `mopsy-fairlaunch.vercel.app` returns 404, and nothing in the repo depends on it.
+- [ ] Remove the leftover alias `mopsy-fairlaunch-gonzlabs.vercel.app`. It still serves production publicly; nothing
+      depends on it.
+- [x] **Root Directory** is `web`, with "Include files outside the root directory" on (`check:env` reads
+      `deployments/99901.json`). Node 24.x, Next.js.
+- [x] **Environment (Production)** until launch, as checked: only `MOPSY_PRELAUNCH` (Production and Preview); no
+      `NEXT_PUBLIC_*`, no `PINATA_JWT`. Keep it so:
   - `MOPSY_PRELAUNCH=1`;
   - `NEXT_PUBLIC_FACTORY` unset;
   - `NEXT_PUBLIC_RPC_URL` unset or the dedicated RPC;
   - no `NEXT_PUBLIC_` variable holds a secret.
-- [ ] **Deployment Protection** on for Preview deployments.
-- [ ] Git integration: decide before connecting it. Once connected, every push to `main` deploys to production.
+- [x] **Deployment Protection** on for Preview deployments (Vercel Authentication; production public).
+- [ ] Git integration: not connected (CLI deploys). Decide before connecting it. Once connected, every push to `main` deploys to production.
 
 ## 5. After the audit
 

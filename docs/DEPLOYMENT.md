@@ -197,11 +197,14 @@ git log --all --name-only --format= | Sort-Object -Unique | Select-String -Patte
 
 **Wallets.** Browser wallets only: MetaMask, Rabby and any wallet that announces itself (EIP-6963); on phones, the wallet app's built-in browser. No accounts, no sign-up, no third-party wallet SDK. Privy was removed in Phase 6. It added a third-party auth iframe, 15 high-severity dependency advisories and wider CSP exceptions, for a wallet picker the app already has. The one thing given up is WalletConnect QR pairing (a phone wallet signing for a desktop browser). It can be added later with wagmi's `walletConnect` connector and a WalletConnect project ID, if users ask for it.
 
-**Current deployment (checked 2026-12-02 from outside; the dashboard settings below still need a signed-in check):**
+**Current deployment (checked 2026-12-02, outside and in the dashboard):**
 - **Production URL:** https://modesenyapszn.vercel.app, serving the pre-launch build of `main` (both pre-launch
   notices present, security headers sent, no upload API). The former https://mopsy-fairlaunch.vercel.app returns 404,
   and no active configuration (CI, scripts, CSP, `vercel.json`, app, keeper, deploy) refers to it.
-- **Project:** in the Vercel team gLabs (`gonzlabs`). Root Directory `web`, files outside the root included, Node 24.x, framework Next.js.
+- **Project:** `modesenyapszn` (renamed from `mopsy-fairlaunch`) in the Vercel team gLabs (`gonzlabs`). Its only domain is
+  `modesenyapszn.vercel.app` (verified). One leftover team alias, `mopsy-fairlaunch-gonzlabs.vercel.app`, still points
+  at the production deployment and is public; nothing depends on it, and it can be removed in Vercel (Deployments →
+  the production deployment → Domains). Production deployment `dpl_8ar2oFwB…` (CLI, promoted 2026-12-02). Root Directory `web`, files outside the root included, Node 24.x, framework Next.js.
 - **Environment:** `MOPSY_PRELAUNCH=1` for Production and Preview. `NEXT_PUBLIC_FACTORY` and `NEXT_PUBLIC_RPC_URL` are unset (public Elysium RPC).
 - **Deployment Protection:** Vercel Authentication on Preview deployments only, so production is public and previews redirect to a Vercel login.
 - **Deployed from the CLI,** from a `git archive` of the commit, so no local files are uploaded. The GitHub repository is **not connected**: Vercel answered "add a Login Connection to your GitHub account first". To deploy on push, the team owner adds a GitHub login connection in Vercel and installs the Vercel GitHub app on `mopsyfamily/mopsy-fairlaunch`. After that, every push to `main` deploys to production.
