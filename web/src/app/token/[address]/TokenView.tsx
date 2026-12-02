@@ -151,7 +151,12 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
         <dl className="grid grid-cols-2 gap-x-8 gap-y-6 self-end lg:col-span-4">
           <Figure fig label={`Price · ${row.quoteSymbol}`} value={row.price !== undefined ? fmtNum(row.price, 6) : "…"} tone="copper" />
           <Figure fig label={`Fully diluted · ${row.quoteSymbol}`} value={row.fdv !== undefined ? fmtNum(row.fdv, 4) : "…"} note={`${fmt(row.supply, 18, 0)} supply`} />
-          <Figure fig label="Buy / sell fee" value={`${pct(l.buyFeeBps)} / ${pct(l.sellFeeBps)}`} note={`${pct(l.rewardBps)} to holders`} />
+          <Figure
+            fig
+            label="Buy / sell fee"
+            value={`${pct(l.buyFeeBps)} / ${pct(l.sellFeeBps)}`}
+            note={`+1% pool fee · 0.4% to MOPSY${l.rewardBps > 0 ? ` · ${pct(l.rewardBps)} of the rest to holders` : ""}`}
+          />
           <Figure fig label="Liquidity" value={pct(l.liquidityBps)} note="of supply, locked forever" />
         </dl>
       </header>
@@ -273,7 +278,7 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
                 <Figure
                   label={`Rewards · ${row.quoteSymbol}`}
                   value={l.rewardBps === 0 ? "off" : fmt(claimable, qd, 6)}
-                  note={l.rewardBps === 0 ? "this launch pays no holder rewards" : "credited on every fee-paying trade"}
+                  note={l.rewardBps === 0 ? "this launch pays no holder rewards" : "streamed from every fee-paying trade"}
                 />
               </dl>
               {l.rewardBps > 0 && (

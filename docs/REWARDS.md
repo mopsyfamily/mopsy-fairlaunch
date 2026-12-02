@@ -5,7 +5,7 @@ This describes what `LaunchToken` and `FairLaunchHook` do, line for line. The to
 ## Where rewards come from
 
 - A launch sets `rewardBps` (0–100%) once, at launch. `0` turns rewards off for good.
-- Rewards are a share of the hook's **trading fee** only, paid in the quote asset. The pool's 1% LP fee never goes to holders; it goes to the fee recipient through the locker.
+- Rewards are a share of the hook's **trading fee** only, paid in the quote asset, and only of the creator side: the fee after MOPSY's fixed 0.4% protocol part ([FEES.md](FEES.md)). The pool's 1% LP fee never goes to holders; it goes to the fee recipient through the locker.
 - Every fee is `bps` of the trader's gross quote amount, in all four swap modes. Fees under one wei round down to zero, so trades of a few wei pay nothing.
 
 ## How a trade pays holders: streamed over one hour

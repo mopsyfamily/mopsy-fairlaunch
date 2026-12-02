@@ -6,6 +6,7 @@ import { formatUnits, maxUint160, maxUint256, parseUnits, type Address } from "v
 import { useAccount, useBalance, usePublicClient, useReadContracts } from "wagmi";
 import { Segmented, TxButton, errorText, isRevert } from "@/components/ui";
 import { V4, WHYPE, chain } from "@/lib/chain";
+import { totalCostBps } from "@/lib/economics";
 import { erc20Abi, permit2Abi, quoterAbi, universalRouterAbi, whypeAbi } from "@/lib/external";
 import { strictReads, useChainNow, type LaunchRow, useWrite } from "@/lib/hooks";
 import { exactInSwap, fmt, fmtNum, pct, poolKey } from "@/lib/mopsy";
@@ -151,6 +152,7 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
     </div>
   );
 
+  const tierBps = side === "buy" ? l.buyFeeBps : l.sellFeeBps;
   return (
     <section className="glass rounded-[28px] p-6" aria-labelledby="trade-title">
       <div className="flex items-center justify-between gap-4">
@@ -232,8 +234,9 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
           "Versus pool price",
           impact !== undefined ? <span className={impact > 3 ? "text-down" : ""}>{impact > 0 ? "+" : ""}{impact.toFixed(2)}%</span> : "—",
         )}
-        {row2(`MOPSY ${side} fee`, `${pct(side === "buy" ? l.buyFeeBps : l.sellFeeBps)} in ${quoteSymbol}`)}
-        {row2("Pool LP fee", "1%, to the locked position")}
+        {row2(`MOPSY ${side} fee`, `${pct(tierBps)} in ${quoteSymbol}, incl. 0.4% protocol`)}
+        {row2("Uniswap pool fee", side === "buy" ? "1%, to the locked position" : "1% of the tokens, to the locked position")}
+        {row2("Fees in total", `≈ ${pct(totalCostBps(tierBps))} before price impact`)}
         {row2("Route", "Universal Router 2.2.0 · Uniswap v4")}
       </dl>
       {quote.error && (

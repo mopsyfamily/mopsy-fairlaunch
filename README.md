@@ -16,7 +16,7 @@ Contract names (`FairLaunchFactory`, `FairLaunchHook`, ...) are technical identi
 |---|---|---|
 | `FairLaunchFactory` | One-tx launch: token → hook registration → pool init → LP mint to locker → allocations → dust burn | Owner can only add/remove quote assets for **future** launches |
 | `LaunchToken` | Fixed-supply ERC20, optional holder rewards in the quote asset | none |
-| `FairLaunchHook` | v4 hook: buy/sell fees in the quote asset, capped by the constant `MAX_FEE_BPS = 500` | none |
+| `FairLaunchHook` | v4 hook: buy/sell fees in WHYPE at a fixed tier (1/2/3/5%), with a constant 0.4% protocol part to the immutable treasury ([docs/FEES.md](docs/FEES.md)) | none |
 | `PermanentLPLocker` | Holds every launch LP NFT forever. Only callable action: collect LP fees to a fixed recipient | none |
 | `VestingVault` | Write-once cliff/linear schedules for creator/treasury allocations | none |
 
@@ -35,7 +35,7 @@ The pool is created directly at the opening price, with no bonding curve. Pool s
 - **Only on executed amounts.**
   - When the quote is the side the trader specifies (exact-in buy, exact-out sell), the hook checks the raw executed delta in `afterSwap`. A partial fill reverts with `PartialFill`, so nobody pays a fee on an amount that didn't trade.
   - When the quote is the other side (exact-in sell, exact-out buy), the fee is computed from the executed delta, so partial fills pay pro rata.
-- **Holder rewards are streamed.** `rewardBps` of each fee is added to a stream that pays holders over the next hour (`LaunchToken.REWARD_DURATION`), pro rata to balance and time held. The exact rules and risks are in [docs/REWARDS.md](docs/REWARDS.md). Consequences:
+- **Holder rewards are streamed.** `rewardBps` of each fee's creator side (after the 0.4% protocol part) is added to a stream that pays holders over the next hour (`LaunchToken.REWARD_DURATION`), pro rata to balance and time held. The exact rules and risks are in [docs/REWARDS.md](docs/REWARDS.md). Consequences:
   - Tokens borrowed for a trade, from the PoolManager or anywhere else, are held for zero time and earn nothing.
   - Buyers who keep their tokens share in later streaming like any holder.
   - There is no stored pot. When less than 0.0001% of supply is eligible at the time of a trade, the holder share goes to `feeRecipient` instead. If holders drop below that mid-stream, the stream pauses and resumes later.

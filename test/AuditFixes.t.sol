@@ -171,7 +171,7 @@ contract AuditFixesForkTest is ForkBase {
         vm.revertToState(snap);
         uint256 flash = t.balanceOf(address(pm)) * 9 / 10;
         (uint256 flashGain, uint256 flashAlice, uint256 fee) = _m01Trade(id, t, flash);
-        assertEq(fee, 5 ether, "5% hook fee charged in full");
+        assertEq(fee, 4.6 ether, "5% hook fee charged in full: 4.6% creator side here, 0.4% protocol");
         assertApproxEqAbs(flashGain, plainGain, 10, "the borrow adds nothing to the buyer's rewards");
         assertApproxEqAbs(flashAlice, plainAlice, 10, "existing holders lose nothing to the borrow");
         assertGt(flashAlice, aliceBefore, "existing holders keep earning from the new fee");
@@ -212,16 +212,16 @@ contract AuditFixesForkTest is ForkBase {
         PoolId pid = factory.getLaunch(id).poolId;
         _fundWhype(alice, 100 ether);
 
-        uint256 f0 = hook.pendingFees(pid);
+        uint256 f0 = _fees(pid);
         uint256 q0 = IERC20(WHYPE).balanceOf(alice);
         _swap(alice, id, true, int256(1_000_000 ether)); // exact-out buy
         uint256 paid = q0 - IERC20(WHYPE).balanceOf(alice);
-        uint256 fee = hook.pendingFees(pid) - f0;
+        uint256 fee = _fees(pid) - f0;
         assertApproxEqAbs(fee * 10_000, paid * 500, 10_000, "exact-out buy: 5% of what the trader paid");
 
-        f0 = hook.pendingFees(pid);
+        f0 = _fees(pid);
         _swap(alice, id, false, int256(0.001 ether)); // exact-out sell: receives exactly 0.001
-        fee = hook.pendingFees(pid) - f0;
+        fee = _fees(pid) - f0;
         assertApproxEqAbs(fee * 10_000, (0.001 ether + fee) * 500, 10_000, "exact-out sell: 5% of the gross output");
         t;
     }

@@ -15,7 +15,9 @@ export function LaunchTable({ rows, caption }: { rows: LaunchRow[]; caption: str
             <th scope="col" className="px-6 py-4 font-semibold">Token</th>
             <th scope="col" className="px-4 py-4 text-right font-semibold">Price</th>
             <th scope="col" className="px-4 py-4 text-right font-semibold">Fully diluted</th>
-            <th scope="col" className="px-4 py-4 text-right font-semibold">Buy / sell</th>
+            <th scope="col" className="px-4 py-4 text-right font-semibold">
+              Buy / sell fee <span className="font-normal text-text-3">+1% pool</span>
+            </th>
             <th scope="col" className="px-4 py-4 text-right font-semibold">Locked</th>
             <th scope="col" className="px-6 py-4 text-right font-semibold">Launched</th>
           </tr>

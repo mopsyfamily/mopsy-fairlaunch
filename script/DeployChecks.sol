@@ -51,9 +51,10 @@ library DeployChecks {
     struct Plan {
         address deployer;
         address owner;
-        address treasury; // optional (0): an operations address kept apart from the owner; contracts never use it
+        address treasury; // receives every protocol fee, immutably (FairLaunchHook.treasury): a Safe, apart from the owner
         bool allowEoaOwner; // owner should be a multisig; an EOA only for rehearsals, explicitly
         bool allowNonSafeOwner; // a contract owner should be a Safe; any other multisig only explicitly
+        bool allowNonSafeTreasury; // the treasury should be a Safe; anything else only for rehearsals, explicitly
         uint256 minDeployerBalance;
         address hook; // predicted
         address factory; // predicted
@@ -84,11 +85,13 @@ library DeployChecks {
             p.allowEoaOwner || p.owner.code.length > 0, "owner: not a contract (use a multisig, or ALLOW_EOA_OWNER)"
         );
         if (p.owner.code.length > 0) _checkSafeOwner(p);
-        if (p.treasury != address(0)) {
-            require(p.treasury != p.owner, "treasury: must differ from the owner");
-            require(p.treasury != p.deployer, "treasury: must differ from the deployer");
-            require(!_isInfrastructure(p.treasury), "treasury: is a protocol or Uniswap contract");
-        }
+        // The treasury can never be changed after deployment: it must be a Safe the team controls.
+        require(p.treasury != address(0), "treasury: zero address");
+        require(p.treasury != p.owner, "treasury: must differ from the owner");
+        require(p.treasury != p.deployer, "treasury: must differ from the deployer");
+        require(!_isInfrastructure(p.treasury), "treasury: is a protocol or Uniswap contract");
+        require(p.treasury != p.hook && p.treasury != p.factory, "treasury: is the hook or the factory");
+        if (!p.allowNonSafeTreasury) _checkSafeTreasury(p);
 
         require(p.deployer.balance >= p.minDeployerBalance, "deployer: balance below MIN_DEPLOYER_BALANCE");
         require(p.hook.code.length == 0, "plan: predicted hook address already has code");
@@ -113,7 +116,10 @@ library DeployChecks {
     // ───────────────────────── after ─────────────────────────
 
     /// Wiring, ownership and bytecode of a deployment. `fresh` also requires no launches yet.
-    function postDeploy(FairLaunchHook hook, FairLaunchFactory factory, address owner, bool fresh) internal view {
+    function postDeploy(FairLaunchHook hook, FairLaunchFactory factory, address owner, address treasury, bool fresh)
+        internal
+        view
+    {
         require(block.chainid == Elysium.CHAIN_ID, "chain: not Elysium mainnet (99901)");
         PermanentLPLocker locker = factory.locker();
         VestingVault vault = factory.vault();
@@ -129,6 +135,9 @@ library DeployChecks {
         require(address(hook.poolManager()) == Elysium.POOL_MANAGER, "hook: poolManager");
         require(hook.factory() == address(factory), "hook: factory");
         require(hook.MAX_FEE_BPS() == 500, "hook: fee cap");
+        require(hook.PROTOCOL_FEE_BPS() == 40, "hook: protocol fee");
+        require(hook.whype() == Elysium.WHYPE, "hook: whype");
+        require(hook.treasury() == treasury, "hook: treasury is not TREASURY");
         require(address(factory.hook()) == address(hook), "factory: hook");
         require(address(factory.poolManager()) == Elysium.POOL_MANAGER, "factory: poolManager");
         require(address(factory.positionManager()) == Elysium.POSITION_MANAGER, "factory: positionManager");
@@ -212,6 +221,26 @@ library DeployChecks {
         for (uint256 i; i < signers.length; i++) {
             require(signers[i] != p.deployer, "owner: the deployer is a Safe signer");
             require(signers[i] != p.treasury, "owner: the treasury is a Safe signer");
+        }
+    }
+
+    /// The treasury Safe: canonical singleton, at least two signatures, and neither the deployer nor the owner Safe
+    /// among its signers.
+    function _checkSafeTreasury(Plan memory p) private view {
+        require(p.treasury.code.length > 0, "treasury: not a contract (use a Safe, or ALLOW_NON_SAFE_TREASURY)");
+        (bool ok, bytes memory ret) = p.treasury.staticcall(abi.encodeWithSignature("getThreshold()"));
+        require(ok && ret.length == 32, "treasury: not a Safe (use a Safe, or ALLOW_NON_SAFE_TREASURY)");
+        address singleton = _slotAddress(p.treasury, bytes32(0));
+        require(
+            singleton == SAFE_L2_1_4_1 || singleton == SAFE_1_4_1 || singleton == SAFE_L2_1_3_0
+                || singleton == SAFE_1_3_0,
+            "treasury: Safe singleton is not a canonical Safe"
+        );
+        require(abi.decode(ret, (uint256)) >= 2, "treasury: Safe threshold below 2");
+        (, bytes memory list) = p.treasury.staticcall(abi.encodeWithSignature("getOwners()"));
+        address[] memory signers = abi.decode(list, (address[]));
+        for (uint256 i; i < signers.length; i++) {
+            require(signers[i] != p.deployer, "treasury: the deployer is a Safe signer");
         }
     }
 

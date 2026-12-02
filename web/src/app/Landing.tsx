@@ -24,8 +24,8 @@ const TERMS = [
   ["The supply is fixed at birth.", "Minted once, in full. No mint function, no owner, no transfer tax.", "LaunchToken"],
   ["The liquidity can never leave.", "Minted straight to a locker with no withdraw, transfer or approve path.", "PermanentLPLocker"],
   ["At least half goes to the pool.", "Creator allocations are capped at 50% and must be locked or vested.", "FairLaunchFactory"],
-  ["Fees are capped in code.", "Buy and sell fees are fixed at launch and can never exceed 5%.", "FairLaunchHook"],
-  ["Holders share as they hold.", "Rewards are credited trade by trade, so nobody can step in before a payout.", "LaunchToken"],
+  ["Fees are fixed in code.", "Free to launch. Creators pick 1%, 2%, 3% or 5% per side, with MOPSY's 0.4% inside it; the pool's 1% is separate.", "FairLaunchHook"],
+  ["Holders share as they hold.", "Each fee's holder share streams over an hour, so nobody can step in just before a payout.", "LaunchToken"],
 ] as const;
 
 function MagneticLink({ href, children, primary }: { href: string; children: React.ReactNode; primary?: boolean }) {

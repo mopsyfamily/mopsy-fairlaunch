@@ -82,3 +82,22 @@ test("vesting text matches VestingVault (nothing before the cliff, linear after)
   assert.equal(vestingText(-1, 180), "Schedule incomplete");
   assert.equal(vestingText(1.5, 0.25), "Locked 1.5 days, then vests linearly over 0.25 days (all released at day 1.75)");
 });
+
+test("fee tiers: 0.4% protocol inside the tier, the 1% pool fee compounds on top", async () => {
+  const { FEE_TIERS, PROTOCOL_FEE_BPS, feeSplit, isFeeTier, totalCostBps } = await import("../src/lib/economics.ts");
+  assert.deepEqual([...FEE_TIERS], [100, 200, 300, 500]);
+  assert.equal(PROTOCOL_FEE_BPS, 40);
+  for (const b of [0, 40, 150, 400, 501]) assert.equal(isFeeTier(b), false);
+  // The 2% tier, holder share 0% and 50%: 0.4% protocol, 1.6% creator side.
+  assert.deepEqual(feeSplit(200, 0), { protocol: 40, creator: 160, holders: 0, recipient: 160 });
+  assert.deepEqual(feeSplit(200, 5_000), { protocol: 40, creator: 160, holders: 80, recipient: 80 });
+  assert.deepEqual(feeSplit(100, 0), { protocol: 40, creator: 60, holders: 0, recipient: 60 });
+  for (const t of FEE_TIERS) {
+    const s = feeSplit(t, 2_500);
+    assert.equal(s.protocol + s.holders + s.recipient, t, "nothing lost");
+  }
+  // 100 HYPE buy at 2%: 2 hook fee, then 1% of 98 = 0.98 pool fee -> 2.98 in total.
+  assert.ok(Math.abs(totalCostBps(200) - 298) < 1e-9);
+  assert.ok(Math.abs(totalCostBps(100) - 199) < 1e-9);
+  assert.ok(Math.abs(totalCostBps(500) - 595) < 1e-9);
+});

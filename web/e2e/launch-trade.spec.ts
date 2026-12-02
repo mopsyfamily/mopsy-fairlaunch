@@ -1,7 +1,7 @@
 import { expect, test, type BrowserContext, type Page, type Request } from "@playwright/test";
-import { getAddress, parseEther, parseAbi, type Address } from "viem";
+import { createWalletClient, getAddress, parseEther, parseAbi, type Address } from "viem";
 import { fairLaunchFactoryAbi, fairLaunchHookAbi, launchTokenAbi, vestingVaultAbi } from "../src/lib/abi";
-import { HOLDER, TRADER, erc20, rpc, txDiagnostics, warp } from "./chain";
+import { HOLDER, TRADER, erc20, forkTransport, rpc, txDiagnostics, warp } from "./chain";
 import { injectWallet, rejectNextTx, sendLog, sentCount } from "./wallet";
 
 const FACTORY = getAddress(process.env.E2E_FACTORY ?? "0x0000000000000000000000000000000000000000");
@@ -66,9 +66,14 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     await A.getByLabel(/Opening fully diluted value/).fill("10");
     await expect(A.getByText("Start tick")).toBeVisible();
     await A.getByRole("button", { name: "Continue" }).click();
-    await A.getByLabel("Buy fee, %").fill("2");
-    await A.getByLabel("Sell fee, %").fill("3");
-    await A.getByLabel("To holders, % of fees").fill("50");
+    await A.getByRole("radiogroup", { name: "Buy fee" }).getByRole("radio", { name: "2%" }).click();
+    await A.getByRole("radiogroup", { name: "Sell fee" }).getByRole("radio", { name: "3%" }).click();
+    await A.getByLabel("To holders, % of your share").fill("50");
+    // Where the fees go: 0.4% protocol inside each tier, the rest split 50/50, and the 1% pool fee on top.
+    const fees = A.locator('section[aria-labelledby="fees-title"]');
+    await expect(fees.getByRole("row", { name: /MOPSY protocol/ })).toContainText("0.4%0.4%");
+    await expect(fees.getByRole("row", { name: /To holders/ })).toContainText("0.8%1.3%");
+    await expect(fees.getByRole("row", { name: /Trader pays in total/ })).toContainText("≈ 2.98%≈ 3.97%");
     await A.getByRole("button", { name: "Continue" }).click();
     await A.getByRole("button", { name: "Continue" }).click(); // Pure Fair is the default
     const launch = A.getByRole("button", { name: "Launch on Elysium" });
@@ -279,6 +284,15 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     await A.getByRole("button", { name: "Collect LP fees" }).click();
     await expect.poll(() => bal(WHYPE, TRADER)).toBeGreaterThan(w0); // 1% LP fee on the quote side, to the recipient
     expect(await rpc.readContract({ address: POSM, abi: posmAbi, functionName: "getPositionLiquidity", args: [l.positionId] })).toBe(liq0);
+    // The protocol's 0.4% waited apart from the creator's fees; anyone can send it, only to the treasury, in WHYPE.
+    const treasury = await rpc.readContract({ address: hook, abi: fairLaunchHookAbi, functionName: "treasury" });
+    const owed = await rpc.readContract({ address: hook, abi: fairLaunchHookAbi, functionName: "pendingProtocol" });
+    expect(owed).toBeGreaterThan(0n);
+    const t0 = await bal(WHYPE, treasury);
+    const stranger = createWalletClient({ account: HOLDER, transport: forkTransport() });
+    await rpc.waitForTransactionReceipt({ hash: await stranger.writeContract({ chain: null, address: hook, abi: fairLaunchHookAbi, functionName: "sweepProtocol" }) });
+    expect(await bal(WHYPE, treasury)).toBe(t0 + owed);
+    expect(await rpc.readContract({ address: hook, abi: fairLaunchHookAbi, functionName: "pendingProtocol" })).toBe(0n);
     // Nobody, creator included, can move the position out of the locker.
     const locker = await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "locker" });
     await expect(

@@ -36,7 +36,7 @@ export function LaunchCard({ r }: { r: LaunchRow }) {
         <div>
           <dt className="text-text-3">Buy / sell fee</dt>
           <dd className="num mt-0.5">
-            {pct(r.launch.buyFeeBps)} / {pct(r.launch.sellFeeBps)}
+            {pct(r.launch.buyFeeBps)} / {pct(r.launch.sellFeeBps)} <span className="text-text-3">+1% pool</span>
           </dd>
         </div>
         <div>
@@ -46,7 +46,7 @@ export function LaunchCard({ r }: { r: LaunchRow }) {
       </dl>
       <p className="mt-6 border-t border-line pt-4 text-[12.5px] text-text-3">
         Launched {date(r.launch.launchedAt)}
-        {r.launch.rewardBps > 0 && <> · {pct(r.launch.rewardBps)} of fees to holders</>}
+        {r.launch.rewardBps > 0 && <> · {pct(r.launch.rewardBps)} of the creator fee to holders</>}
       </p>
     </Link>
   );

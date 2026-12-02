@@ -19,9 +19,9 @@ Status as of 2026-12-01. The steps are in [DEPLOYMENT.md](DEPLOYMENT.md). This p
 
 | Role | What it is | Rules (enforced by `script/DeployChecks.sol`) | Status |
 |---|---|---|---|
-| **Owner** | Safe multisig. Can only enable or disable quote assets for future launches and set the factory fee recipient. It never touches pools, LP, rewards or vesting. | contract; canonical Safe 1.4.1/1.3.0; threshold ≥ 2; ≠ deployer; deployer and treasury not signers; not a protocol contract | **missing** |
+| **Owner** | Safe multisig. Can only enable or disable quote assets for future launches (the hook still accepts WHYPE only). It never touches pools, LP, fees, rewards or vesting. | contract; canonical Safe 1.4.1/1.3.0; threshold ≥ 2; ≠ deployer; deployer and treasury not signers; not a protocol contract | **missing** |
 | **Deployer** | one fresh key that sends the 4 deployment transactions, then has no role | ≠ owner; not a Safe signer; balance ≥ `MIN_DEPLOYER_BALANCE` (0.05 HYPE default; about 0.008 needed) | **missing** |
-| **Treasury** | operations address for protocol funds, kept apart from the owner. The contracts never use it | ≠ owner, ≠ deployer, not a Safe signer | **missing** (optional) |
+| **Treasury** | Safe that receives the 0.4% protocol fee in WHYPE. Fixed in the hook forever ([FEES.md](FEES.md)) | canonical Safe, threshold ≥ 2; ≠ owner, ≠ deployer; deployer not a signer | **missing** (required) |
 | **Launch fee recipients** | each creator sets their own when launching | refused if it is a protocol, Uniswap or MOPSY contract | per launch |
 
 **Owner Safe setup.** Signers use their own hardware wallets. Pick at least 3 signers and threshold 2 (or 3 of 5).
@@ -80,7 +80,7 @@ Automated tests cover the wallet flows with a scripted wallet (35 browser tests 
 |---|---|---|
 | Owner Safe address, signers, threshold | `OWNER` | no |
 | Deployer address; the key stays in your keystore or hardware wallet | `EXPECTED_DEPLOYER`, `--account`/`--ledger` | the key is; never send it |
-| Treasury address (optional) | `TREASURY` | no |
+| Treasury Safe address (required, immutable) | `TREASURY` | no |
 | Dedicated RPC URL with an origin-restricted key | `NEXT_PUBLIC_RPC_URL` | public in the browser; restrict it at the provider |
 | External audit report | GO line 1 | no |
 | Written GO (names, date) for deployment and for enabling public launching | E. GO / NO-GO | no |
