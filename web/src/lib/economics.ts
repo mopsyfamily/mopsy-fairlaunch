@@ -1,0 +1,63 @@
+// Launch economics, derived from FairLaunchFactory.launch and its Uniswap v4 position:
+// - The LP position is single-sided: only launch tokens, in a range from the opening price up to the highest usable
+//   price (_seedLiquidity). No HYPE goes in, so the pool holds 0 HYPE at launch and the creator deposits nothing.
+// - The opening price is the tick the creator picks (startTick): 1.0001^tick quote per token, in raw units.
+// - Pool tokens = supply - supply * allocBps / 10_000; each allocation = supply * bps / 10_000 (both floored, in wei).
+//   Whatever rounding leaves in the factory is burned, with the LP's own rounding dust: about 1/sqrt(price) wei
+//   (~2e4 wei at 5e-10 HYPE per token; up to ~10 tokens at the lowest price a pool can open at).
+// Token amounts here are exact bigints. Prices are floats: they come from a tick, and only describe the curve.
+
+export const BPS = 10_000n;
+export const LP_FEE_BPS = 100; // FairLaunchFactory.LP_FEE = 10_000 pips = 1%, paid by every swap to the locked LP
+
+export type Split = { supply: bigint; pool: bigint; allocations: bigint[]; dust: bigint };
+
+/** Exactly how the factory divides `supply` (wei) between the pool and the allocations (bps each). */
+export function splitSupply(supply: bigint, allocBps: readonly number[]): Split {
+  const total = allocBps.reduce((s, b) => s + BigInt(b), 0n);
+  const pool = supply - (supply * total) / BPS;
+  const allocations = allocBps.map((b) => (supply * BigInt(b)) / BPS);
+  // Each allocation is floored separately, so together they can be a few wei short of supply * total / BPS.
+  const dust = supply - pool - allocations.reduce((s, a) => s + a, 0n);
+  return { supply, pool, allocations, dust };
+}
+
+/** Opening price in quote per launch token (human units, both 18 decimals for HYPE). */
+export function priceAtTick(tick: number, quoteDecimals = 18): number {
+  return 1.0001 ** tick * 10 ** (18 - quoteDecimals);
+}
+
+/**
+ * Quote needed to buy `tokens` from a single-sided position holding `poolTokens`, opening at `price`, before fees.
+ * On [P0, max) the position has L = poolTokens * sqrt(P0) (the max price's term is negligible). Taking a fraction f of
+ * its tokens moves sqrt(P) to sqrt(P0) / (1 - f) and costs L * (sqrt(P) - sqrt(P0)) = poolTokens * P0 * f / (1 - f).
+ * Undefined when the pool doesn't hold that many tokens.
+ */
+export function buyCost(poolTokens: number, price: number, tokens: number): number | undefined {
+  if (!(poolTokens > 0) || !(tokens >= 0) || tokens >= poolTokens) return undefined;
+  const f = tokens / poolTokens;
+  return (poolTokens * price * f) / (1 - f);
+}
+
+/** The quote a buyer actually sends for a pre-fee cost: the hook's buy fee comes off the input first, then 1% LP fee. */
+export function withBuyFees(cost: number, buyFeeBps: number): number {
+  return cost / ((1 - buyFeeBps / 10_000) * (1 - LP_FEE_BPS / 10_000));
+}
+
+/** Price after buying a fraction `f` of the pool's tokens: P0 / (1 - f)^2. */
+export function priceAfter(price: number, f: number): number {
+  return price / (1 - f) ** 2;
+}
+
+/** VestingVault: nothing before cliff = launch + cliff; then linear until end = cliff + vesting (a lock if 0). */
+export function vestingText(cliffDays: number, vestDays: number): string {
+  if (!Number.isFinite(cliffDays) || !Number.isFinite(vestDays) || cliffDays < 0 || vestDays < 0) return "Schedule incomplete";
+  // FairLaunchFactory rejects an allocation with neither (BadAllocations): it must be locked or vested.
+  if (cliffDays + vestDays === 0) return "Needs a cliff or a vesting period";
+  const c = cliffDays;
+  const v = vestDays;
+  const d = (n: number) => `${n.toLocaleString("en-US", { maximumFractionDigits: 2 })} day${n === 1 ? "" : "s"}`;
+  if (v === 0) return `Locked ${d(c)}, then fully released`;
+  if (c === 0) return `Vests linearly over ${d(v)}`;
+  return `Locked ${d(c)}, then vests linearly over ${d(v)} (all released at day ${(c + v).toLocaleString("en-US", { maximumFractionDigits: 2 })})`;
+}

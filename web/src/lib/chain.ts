@@ -64,14 +64,13 @@ export const V4 = {
 
 export const WHYPE: Address = "0xbA876237B0F021A6c6D852d6c26E107997cC5E81";
 
-/** Candidate quote assets. The factory's isQuoteAsset() is the source of truth; this list only says what to ask about.
- *  xStocks have no Elysium deployment yet (2026-11-30); the owner adds them on chain once verified. */
-export const QUOTE_CANDIDATES: Address[] = [
-  WHYPE,
-  "0x248888D396A546A69A188f3Deb476964e581E9d0", // kHYPE
-  "0x119e8ab9F722295DC32F284Ef8D4cf95671C485E", // vkHYPE
-  "0xa60a69b0508500a0181C299Ba4EAC4B81E19aC96", // kmHYPE
-];
+/** The market a new launch pairs with. V1 offers HYPE only; Uniswap v4 pools hold it as WHYPE (wrapped 1:1). */
+export const HYPE_MARKET = { quote: WHYPE, symbol: "HYPE", name: "Hyperliquid™", decimals: 18 } as const;
+
+/** Quote assets the app asks the factory about (isQuoteAsset() is the source of truth). V1: WHYPE only. A later
+ *  market (Kinetiq's kHYPE, vkHYPE, kmHYPE, or xStocks once deployed on Elysium) is added here after the owner Safe
+ *  enables it on chain with setQuoteAsset. */
+export const QUOTE_CANDIDATES: Address[] = [WHYPE];
 
 const factoryEnv = process.env.NEXT_PUBLIC_FACTORY?.trim() ?? "";
 /** Undefined until MOPSY is deployed and NEXT_PUBLIC_FACTORY is set. Pages say so instead of showing anything made up. */

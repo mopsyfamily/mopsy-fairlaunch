@@ -52,7 +52,7 @@ The pool is created directly at the opening price, with no bonding curve. Pool s
 | PositionManager | `0x1d1C…E518` | name "Uniswap v4 Positions NFT", 228,603 positions |
 | Permit2 | `0x0000…8BA3` | `PositionManager.permit2()` |
 | WHYPE | `0xbA87…5E81` | `PositionManager.WETH9()`, symbol WHYPE, listed as canonical in the Elysium docs |
-| kHYPE / vkHYPE / kmHYPE | `0x2488…E9d0` / `0x119e…485E` / `0xa60a…aC96` | Kinetiq docs, symbols match on chain |
+| kHYPE / vkHYPE / kmHYPE | `0x2488…E9d0` / `0x119e…485E` / `0xa60a…aC96` | Kinetiq docs, symbols match on chain. Not enabled in V1: launches pair with HYPE (WHYPE) only |
 | CREATE2 deployer | `0x4e59…956C` | code present |
 
 ## Test
@@ -99,7 +99,7 @@ Broadcasting refuses unless `MOPSY_DEPLOY_APPROVED=99901` and the reviewed `EXPE
 ## Limitations and blockers
 
 1. **xStocks: blocker.** No xStocks deployment on Elysium was found: xstocks.fi doesn't list Elysium among its chains. The factory supports them through `setQuoteAsset` once real addresses exist. Verify the issuer contract before adding one.
-2. **Quote-asset trust.** All four quote assets are upgradeable: WHYPE is an EIP-1967 proxy and kHYPE, vkHYPE and kmHYPE are beacon proxies, all controlled by `0xce4C…42b9`. If an issuer upgrade added transfer fees or blocklists, `distribute`, swaps or claims for that quote could fail. LP principal stays locked either way, but it could become unusable. This is why quote assets are allowlisted.
+2. **Quote-asset trust.** V1 launches pair with HYPE only, so WHYPE is the one quote asset enabled at deployment. It is upgradeable (an EIP-1967 proxy controlled by `0xce4C…42b9`), as are kHYPE, vkHYPE and kmHYPE (beacon proxies, same authority) should they be enabled later. If an issuer upgrade added transfer fees or blocklists, `distribute`, swaps or claims for that quote could fail. LP principal stays locked either way, but it could become unusable. This is why quote assets are allowlisted.
 3. **Partial fills on quote-specified swaps revert** rather than refund. Refunding inside v4 would need the hook to pay the router mid-swap, which strands funds in routers. Universal Router single swaps use no price limit, so this only triggers when pool reserves run out. The router then reverts with `PartialFill`, and the frontend should show that.
 4. **No anti-snipe.** Trading opens in the launch transaction, so bots can buy in the next block.
 5. **Holder rewards, remaining risks:**

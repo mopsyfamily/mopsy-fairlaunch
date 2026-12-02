@@ -6,17 +6,20 @@ import gsap from "gsap";
 import { useGSAP } from "@gsap/react";
 import { isAddress, parseEventLogs, type Address } from "viem";
 import { usePublicClient } from "wagmi";
-import { Field, NotDeployed, PageHead, Segmented, Select, TxButton } from "@/components/ui";
+import { Field, NotDeployed, PageHead, Segmented, TxButton } from "@/components/ui";
 import { LinksFields, linkEntries } from "@/components/TokenLinks";
 import { SupplyField } from "@/components/SupplyField";
 import { DEFAULT_SUPPLY_MODE, groupDigits, parseSupply, restoreSupply, supplyInput, type SupplyMode } from "@/lib/supply";
 import { checkLinks, emptyLinksForm, encodeLinks, hasLinks, type LinksForm } from "@/lib/links";
 import { useReady } from "@/components/Wallet";
 import { fairLaunchFactoryAbi } from "@/lib/abi";
-import { FACTORY, chain } from "@/lib/chain";
+import { FACTORY, HYPE_MARKET, chain } from "@/lib/chain";
 import { useQuoteAssets, useWrite } from "@/lib/hooks";
 import { MAX_ALLOCATIONS, MAX_FEE_BPS, fdvAtTick, fmtNum, pct, startTickFor } from "@/lib/mopsy";
 import { RewardRules } from "@/components/RewardRules";
+import { MarketField } from "@/components/MarketField";
+import { PoolEconomics, SupplyBreakdown } from "@/components/LaunchEconomics";
+import { priceAtTick, splitSupply, vestingText } from "@/lib/economics";
 
 type Alloc = { beneficiary: string; percent: string; cliffDays: string; vestDays: string };
 const DAY = 86_400;
@@ -27,7 +30,7 @@ const bps = (v: string) => Math.round(Number(v) * 100);
 const STEPS = [
   { key: "token", title: "The token", hint: "Fixed supply, 18 decimals, minted once. Nothing about it can change later." },
   { key: "pool", title: "The pool", hint: "Trading opens at this valuation on Uniswap v4. The price is rounded to the pool's tick spacing." },
-  { key: "fees", title: "Trading fees", hint: "Charged in the quote asset on every trade, fixed at launch, never above 5%." },
+  { key: "fees", title: "Trading fees", hint: "Charged in HYPE (as WHYPE) on every trade, fixed at launch, never above 5%." },
   { key: "split", title: "Supply split", hint: "Pure Fair puts everything in the pool. Flexible keeps up to half, locked or vested." },
   { key: "review", title: "On the record", hint: "Exactly what the factory will store. None of it can be edited after launch." },
 ] as const;
@@ -46,7 +49,6 @@ export default function CreateWizard() {
   const [symbol, setSymbol] = useState("");
   const [supplyMode, setSupplyMode] = useState<SupplyMode>(DEFAULT_SUPPLY_MODE);
   const [customSupply, setCustomSupply] = useState(""); // kept while presets are selected
-  const [quote, setQuote] = useState<Address>(assets[0].address);
   const [fdv, setFdv] = useState("");
   const [buyFee, setBuyFee] = useState("1");
   const [sellFee, setSellFee] = useState("1");
@@ -68,7 +70,7 @@ export default function CreateWizard() {
         const sup = restoreSupply(d);
         setSupplyMode(sup.mode);
         setCustomSupply(sup.custom);
-        if (typeof d.quote === "string" && isAddress(d.quote)) setQuote(d.quote as Address);
+        // d.quote from older drafts is ignored: V1 launches always pair with HYPE.
         setFdv(str(d.fdv, ""));
         setBuyFee(str(d.buyFee, "1"));
         setSellFee(str(d.sellFee, "1"));
@@ -97,26 +99,34 @@ export default function CreateWizard() {
   }, []);
   useEffect(() => {
     if (!restored) return; // never overwrite a saved draft with the initial empty form
-    const draft = { name, symbol, supplyMode, customSupply, quote, fdv, buyFee, sellFee, holderShare, recipient, flexible, allocs, links };
+    const draft = { name, symbol, supplyMode, customSupply, fdv, buyFee, sellFee, holderShare, recipient, flexible, allocs, links };
     sessionStorage.setItem(DRAFT, JSON.stringify(draft));
-  }, [restored, name, symbol, supplyMode, customSupply, quote, fdv, buyFee, sellFee, holderShare, recipient, flexible, allocs, links]);
+  }, [restored, name, symbol, supplyMode, customSupply, fdv, buyFee, sellFee, holderShare, recipient, flexible, allocs, links]);
 
-  const q = assets.find((a) => a.address === quote) ?? assets[0];
-  const usable = assets.filter((a) => a.allowed);
+  // V1: always HYPE (WHYPE in the pool). The factory's allow-list is still checked here, and enforced on chain.
+  const quote = HYPE_MARKET.quote;
+  const quoteAllowed = assets.find((a) => a.address === quote)?.allowed;
   const supplyCheck = parseSupply(supplyInput(supplyMode, customSupply));
   // Exact as a number (at most 10^15 tokens); used only for price estimates. The launch itself sends supplyCheck.wei.
   const supplyN = supplyCheck.ok ? Number(supplyCheck.tokens) : 0;
-  const tick = q.decimals !== undefined ? startTickFor(Number(fdv), supplyN, q.decimals) : undefined;
-  const openFdv = tick !== undefined && q.decimals !== undefined ? fdvAtTick(tick, supplyN, q.decimals) : undefined;
+  const tick = startTickFor(Number(fdv), supplyN, HYPE_MARKET.decimals);
+  const openFdv = tick !== undefined ? fdvAtTick(tick, supplyN, HYPE_MARKET.decimals) : undefined;
   const feeTo = (recipient || address || "") as string;
   const allocBps = flexible ? allocs.reduce((s, a) => s + bps(a.percent || "0"), 0) : 0;
   const linkCheck = checkLinks(links);
+  // Live economics, computed as the factory will: exact token amounts for the current supply and split.
+  // Display uses each share clamped to a finite, non-negative bps (validation below still sees the raw input), so a
+  // half-typed or invalid share never shows NaN or amounts that disagree with their percentages.
+  const allocList = flexible ? allocs.map((a) => Math.max(0, bps(a.percent || "0") || 0)) : [];
+  const shownBps = Math.min(allocList.reduce((s, b) => s + b, 0), 10_000);
+  const split = supplyCheck.ok && shownBps <= 5_000 ? splitSupply(supplyCheck.wei, allocList) : undefined;
+  const poolBps = 10_000 - shownBps;
 
   const errors: Record<string, string | undefined> = {
     name: !name.trim() ? "Required." : undefined,
     symbol: !symbol.trim() ? "Required." : symbol.length > 11 ? "Keep it to 11 characters." : undefined,
     supply: supplyCheck.ok ? undefined : supplyCheck.error,
-    quote: q.allowed === false ? "The factory does not accept this quote asset." : undefined,
+    quote: quoteAllowed === false ? "HYPE isn't enabled on the factory yet, so launches can't open." : undefined,
     fdv: !fdv ? "Required." : tick === undefined ? "Outside the range a pool can open at." : undefined,
     buyFee: !(bps(buyFee) >= 0 && bps(buyFee) <= MAX_FEE_BPS) ? "Between 0% and 5%." : undefined,
     sellFee: !(bps(sellFee) >= 0 && bps(sellFee) <= MAX_FEE_BPS) ? "Between 0% and 5%." : undefined,
@@ -133,9 +143,12 @@ export default function CreateWizard() {
             ? "Every allocation needs a valid address."
             : allocs.some((a) => !(bps(a.percent) > 0))
               ? "Every allocation needs a share above 0%."
-              : allocs.some((a) => !(Number(a.cliffDays || 0) * DAY + Number(a.vestDays || 0) * DAY > 0))
-                ? "Every allocation must be locked or vested: set a cliff or a vesting period."
-                : undefined,
+              : allocs.some((a) => [a.cliffDays, a.vestDays].some((d) => !(Number(d || 0) >= 0)))
+                ? "Cliff and vesting must be zero or more days."
+                : // Same rounding as params(): a cliff that rounds to 0 s is no lock at all.
+                  allocs.some((a) => !(Math.round(Number(a.cliffDays || 0) * DAY) + Math.round(Number(a.vestDays || 0) * DAY) > 0))
+                  ? "Every allocation must be locked or vested: set a cliff or a vesting period."
+                  : undefined,
   };
   const stepKeys: string[][] = [["name", "symbol", "supply", "links"], ["quote", "fdv"], ["buyFee", "sellFee", "holderShare", "recipient"], ["allocs"], []];
   const stepOk = (i: number) => stepKeys[i].every((k) => !errors[k]);
@@ -196,11 +209,11 @@ export default function CreateWizard() {
   const record: [string, string][] = [
     ["Token", name && symbol ? `${name} (${symbol})` : "—"],
     ["Supply", supplyCheck.ok ? groupDigits(supplyCheck.digits) : "—"],
-    ["Quote", q.symbol ?? "—"],
-    ["Opening value", openFdv ? `${fmtNum(openFdv, 4)} ${q.symbol}` : "—"],
+    ["Paired with", `${HYPE_MARKET.symbol} (as WHYPE)`],
+    ["Opening value", openFdv ? `${fmtNum(openFdv, 4)} ${HYPE_MARKET.symbol}` : "—"],
     ["Buy / sell fee", `${pct(bps(buyFee) || 0)} / ${pct(bps(sellFee) || 0)}`],
     ["To holders", `${pct(bps(holderShare) || 0)} of fees`],
-    ["Liquidity", `${pct(10_000 - allocBps)}, locked forever`],
+    ["Liquidity", `${pct(poolBps)}, locked forever`],
     ["Mode", flexible ? `Flexible · ${allocs.length} allocation${allocs.length === 1 ? "" : "s"}` : "Pure Fair"],
     ["Links", hasLinks(linkCheck.links) ? `${linkEntries(linkCheck.links).length} in the launch transaction` : "None"],
   ];
@@ -266,38 +279,11 @@ export default function CreateWizard() {
 
                 {step === 1 && (
                   <>
-                    <div>
-                      <Select
-                        label="Quote asset"
-                        value={quote}
-                        onChange={setQuote}
-                        options={(usable.length ? usable : assets).map((a) => ({ value: a.address, label: a.symbol ?? a.address, hint: `${a.address.slice(0, 6)}…` }))}
-                      />
-                      {show("quote") && <p className="mt-1.5 text-[12.5px] text-down">{show("quote")}</p>}
-                    </div>
-                    <Field label={`Opening fully diluted value, in ${q.symbol ?? "quote"}`} error={show("fdv")}>
+                    <MarketField error={show("quote")} />
+                    <Field label={`Opening fully diluted value, in ${HYPE_MARKET.symbol}`} error={show("fdv")}>
                       <input className="field num" inputMode="decimal" aria-invalid={!!show("fdv")} value={fdv} onChange={(e) => setFdv(e.target.value.replace(/[^0-9.]/g, ""))} placeholder="Amount" />
                     </Field>
-                    {openFdv !== undefined && (
-                      <div className="grid gap-4 rounded-2xl border border-line p-5 sm:grid-cols-3">
-                        <div>
-                          <p className="label">Opening price</p>
-                          <p className="num mt-1.5 text-[17px]">
-                            {fmtNum(openFdv / supplyN, 6)} <span className="text-text-3">{q.symbol}</span>
-                          </p>
-                        </div>
-                        <div>
-                          <p className="label">Opens at</p>
-                          <p className="num mt-1.5 text-[17px]">
-                            {fmtNum(openFdv, 4)} <span className="text-text-3">{q.symbol}</span>
-                          </p>
-                        </div>
-                        <div>
-                          <p className="label">Start tick</p>
-                          <p className="num mt-1.5 text-[17px]">{tick}</p>
-                        </div>
-                      </div>
-                    )}
+                    <PoolEconomics price={tick !== undefined ? priceAtTick(tick, HYPE_MARKET.decimals) : undefined} fdv={openFdv} tick={tick} split={split} poolBps={poolBps} />
                   </>
                 )}
 
@@ -314,7 +300,7 @@ export default function CreateWizard() {
                         <input className="field num" inputMode="decimal" value={holderShare} onChange={(e) => setHolderShare(e.target.value)} />
                       </Field>
                     </div>
-                    {bps(holderShare) > 0 && <RewardRules quote={q.symbol} />}
+                    {bps(holderShare) > 0 && <RewardRules quote="WHYPE" />}
                     <Field label="Fee recipient" error={show("recipient")} hint="Receives trading fees, the pool's 1% LP fee, and any holder share that can't be credited. Defaults to your wallet.">
                       <input className="field num" value={recipient} onChange={(e) => setRecipient(e.target.value.trim())} placeholder={address ?? "0x…"} />
                     </Field>
@@ -370,13 +356,21 @@ export default function CreateWizard() {
                     {/* The split, drawn to scale: pool always at least half. */}
                     <div>
                       <div className="flex h-2 overflow-hidden rounded-full bg-white/[0.06]" aria-hidden>
-                        <div className="bg-copper transition-[width] duration-500" style={{ width: `${(10_000 - Math.min(allocBps, 10_000)) / 100}%` }} />
-                        <div className="bg-silver/60 transition-[width] duration-500" style={{ width: `${Math.min(allocBps, 10_000) / 100}%` }} />
+                        <div className="bg-copper transition-[width] duration-500" style={{ width: `${poolBps / 100}%` }} />
+                        <div className="bg-silver/60 transition-[width] duration-500" style={{ width: `${shownBps / 100}%` }} />
                       </div>
-                      <p className="num mt-2 text-[13px] text-text-2">
-                        Pool {pct(10_000 - allocBps)} · allocations {pct(allocBps)}
-                      </p>
                     </div>
+                    {split ? (
+                      <SupplyBreakdown
+                        split={split}
+                        poolBps={poolBps}
+                        allocations={allocs.map((a, i) => ({ beneficiary: a.beneficiary, bps: allocList[i], schedule: vestingText(Number(a.cliffDays || 0), Number(a.vestDays || 0)) }))}
+                      />
+                    ) : (
+                      <p className="num text-[13px] text-text-2">
+                        Pool {pct(poolBps)} · allocations {pct(shownBps)}
+                      </p>
+                    )}
                   </>
                 )}
 

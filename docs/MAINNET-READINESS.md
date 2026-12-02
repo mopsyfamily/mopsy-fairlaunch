@@ -10,6 +10,7 @@ Status as of 2026-12-01. The steps are in [DEPLOYMENT.md](DEPLOYMENT.md). This p
 |---|---|
 | All 57 Foundry tests on **current** mainnet state (`FORK_LATEST=true forge test`), not just the pinned block | pass |
 | Real `Deploy.s.sol` dry run against live mainnet, block 14,067,485, nothing sent | every gate passes: Uniswap v4 PoolManager / PositionManager / Permit2 / CREATE2 deployer code unchanged, PositionManager wiring, all four quote assets' proxies, implementations and beacon unchanged; simulated deployment passes post-deploy bytecode and wiring checks |
+| V1 market (PR #10) | `Deploy.s.sol` now constructs the factory with WHYPE only (`DeployChecks.v1QuoteAssets()`); the post-deploy check requires WHYPE enabled and, on a fresh deployment, kHYPE, vkHYPE and kmHYPE off. Later markets are enabled by the owner Safe with `setQuoteAsset` after review (DEPLOYMENT.md, "More markets") |
 | Gas for the deployment | 8,021,031, about 0.008 HYPE at the measured fees |
 | Safe contracts on Elysium | Safe 1.4.1 (singleton, SafeL2, proxy factory, MultiSend, fallback handler) and 1.3.0 at canonical addresses |
 | Owner Safe gate | owner must be a canonical Safe with threshold ≥ 2 that does not count the deployer or treasury as signers; tested against real Safes on the fork |
