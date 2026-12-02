@@ -12,6 +12,10 @@ the reasons behind each gate are in [DEPLOYMENT.md](DEPLOYMENT.md). The rehearse
 
 ## 2. Roles (addresses only; never send keys)
 
+Step-by-step creation, checks and the rehearsal: [WALLETS.md](WALLETS.md). Safe{Wallet} does not list Elysium; the
+canonical Safe 1.4.1 contracts are deployed and work, executed with `cast` and hardware wallets (`ops/safe-tx.sh`).
+
+
 - [ ] **Treasury Safe** on Elysium:
   - canonical Safe, threshold ≥ 2, signers confirmed able to execute;
   - receives every protocol fee, **immutably**;

@@ -2,11 +2,14 @@
 # Rehearse the mainnet deployment (docs/DEPLOYMENT.md B1-B5, C1, F, D2) on a LOCAL anvil fork. Sends nothing to
 # mainnet: every transaction goes to $R, a fork started with
 #   anvil --fork-url https://rpc.elysium.kinetiq.xyz --port 8546 --chain-id 99901
-# With OWNER, TREASURY and DEPLOYER set to the real addresses, it runs the exact procedure against them (the deployer
-# is impersonated on the fork: no key is needed). Without them it creates two 2-of-3 Safes from anvil test accounts
-# and also drills the owner Safe's incident lever (disable/re-enable WHYPE for new launches).
+# Three modes, no keys in any (the deployer and signers are impersonated on the fork):
+#   OWNER, TREASURY, DEPLOYER: existing mainnet Safes and deployer, the exact procedure against them.
+#   OWNER_SIGNERS, TREASURY_SIGNERS (+ OWNER_SALT, TREASURY_SALT), DEPLOYER: creates the Safes you are about to create
+#     on mainnet (same addresses: CREATE2), checks them, and drills a 2-of-3 owner transaction with two of your signers.
+#   nothing: the same with anvil test accounts.
 # Needs: forge, cast, anvil, node. Writes deployments/rehearsal-{plan,record}.json (gitignored).
 set -euo pipefail
+shopt -s inherit_errexit # failures inside $(...) stop the script too
 cd "$(dirname "$0")/.."
 R=${R:-http://127.0.0.1:8546}
 Z=0x0000000000000000000000000000000000000000
@@ -17,25 +20,39 @@ j() { node -e 'const r=require(process.argv[2]); console.log(r[process.argv[1]])
 
 DEPLOYER=${DEPLOYER:-0xa0Ee7A142d267C1f36714E4a8F75612F20a79720} # anvil #9 unless the real deployer is given
 cast rpc anvil_impersonateAccount "$DEPLOYER" --rpc-url "$R" >/dev/null
+if [ "$(cast balance "$DEPLOYER" --rpc-url "$R")" -lt 50000000000000000 ]; then
+  cast rpc anvil_setBalance "$DEPLOYER" 0xB1A2BC2EC50000 --rpc-url "$R" >/dev/null # 0.05 HYPE, on the fork only
+  echo "note: the deployer holds < 0.05 HYPE on mainnet; funded on the fork only. Fund it on mainnet before the plan."
+fi
 if [ -z "${OWNER:-}" ] || [ -z "${TREASURY:-}" ]; then
-  echo "== Roles: creating two 2-of-3 test Safes (canonical Safe 1.4.1 factory, as in MAINNET-READINESS.md)"
+  # Your signer addresses (comma-separated, in brackets) and salts give the exact Safes you will create on mainnet:
+  # Safe addresses are CREATE2-deterministic, so the addresses printed here are the mainnet addresses too.
+  OWNER_SIGNERS=${OWNER_SIGNERS:-[0x70997970C51812dc3A010C7d01b50e0d17dc79C8,0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC,0x90F79bf6EB2c4f870365E785982E1f101E93b906]}
+  TREASURY_SIGNERS=${TREASURY_SIGNERS:-[0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65,0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc,0x976EA74026E726554dB657fA54763abd0C3a0aa9]}
+  OWNER_SALT=${OWNER_SALT:-990101}; TREASURY_SALT=${TREASURY_SALT:-990102}
+  echo "== Roles: creating the owner and treasury Safes on the fork (2 of 3, canonical SafeL2 1.4.1, docs/WALLETS.md)"
   FACTORY_SAFE=0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67; SAFE_L2=0x29fcB43b46531BcA003ddC8FCB67FFE91900C762
   FALLBACK=0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99; FUNDER=0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266
   mk_safe() {
     local init addr
     init=$(cast calldata "setup(address[],uint256,address,bytes,address,address,uint256,address)" "$1" 2 $Z 0x $FALLBACK $Z 0 $Z)
-    addr=$(cast call $FACTORY_SAFE "createProxyWithNonce(address,bytes,uint256)(address)" $SAFE_L2 "$init" "$2" --rpc-url "$R")
+    # A just-started anvil fork can refuse its first eth_call ("Excess blob gas not set"); retry briefly.
+    for _ in 1 2 3; do addr=$(cast call $FACTORY_SAFE "createProxyWithNonce(address,bytes,uint256)(address)" $SAFE_L2 "$init" "$2" --rpc-url "$R" 2>/dev/null) && break; sleep 2; done
+    [[ "${addr:-}" =~ ^0x[0-9a-fA-F]{40}$ ]] || { echo "FAIL: could not predict the Safe address" >&2; return 1; }
     cast send $FACTORY_SAFE "createProxyWithNonce(address,bytes,uint256)" $SAFE_L2 "$init" "$2" --rpc-url "$R" --unlocked --from $FUNDER >/dev/null
     echo "$addr"
   }
-  OWNER=$(mk_safe "[0x70997970C51812dc3A010C7d01b50e0d17dc79C8,0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC,0x90F79bf6EB2c4f870365E785982E1f101E93b906]" 990101)
-  TREASURY=$(mk_safe "[0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65,0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc,0x976EA74026E726554dB657fA54763abd0C3a0aa9]" 990102)
+  OWNER=$(mk_safe "$OWNER_SIGNERS" "$OWNER_SALT") || exit 1
+  TREASURY=$(mk_safe "$TREASURY_SIGNERS" "$TREASURY_SALT") || exit 1
   DRILL=1
 fi
 export OWNER TREASURY
 echo "owner    $OWNER  threshold $(cast call "$OWNER" 'getThreshold()(uint256)' --rpc-url "$R")"
 echo "treasury $TREASURY  threshold $(cast call "$TREASURY" 'getThreshold()(uint256)' --rpc-url "$R")"
 echo "deployer $DEPLOYER  balance $(cast balance "$DEPLOYER" --rpc-url "$R" -e) HYPE, nonce $(cast nonce "$DEPLOYER" --rpc-url "$R")"
+echo "== Role checks (ops/safe-check.sh): canonical 1.4.1, threshold, no modules or guard, separation"
+R=$R bash ops/safe-check.sh "$OWNER" "$DEPLOYER" "$TREASURY" || { echo "FAIL: owner Safe"; exit 1; }
+R=$R bash ops/safe-check.sh "$TREASURY" "$DEPLOYER" "$OWNER" || { echo "FAIL: treasury Safe"; exit 1; }
 
 echo "== B1 dry run: every gate enforced (no ALLOW_* overrides)"
 PLAN=deployments/rehearsal-plan.json
@@ -62,7 +79,10 @@ grep -E "bytecode, wiring and ownership: OK|quote assets|WARNING" <<<"$out"
 
 if [ "${DRILL:-0}" = 1 ]; then
   echo "== F incident lever, through the owner Safe (2 of 3)"
-  S1=0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC; S2=0x70997970C51812dc3A010C7d01b50e0d17dc79C8 # ascending
+  # Two of the owner's signers, ascending (Safe requires sorted signatures), impersonated on the fork: no keys needed.
+  SIGNERS=($(cast call "$OWNER" "getOwners()(address[])" --rpc-url "$R" | tr -d '[] ' | tr ',' ' ' | xargs -n1 | sort -f))
+  S1=${SIGNERS[0]}; S2=${SIGNERS[1]}
+  for s in $S1 $S2; do cast rpc anvil_impersonateAccount "$s" --rpc-url "$R" >/dev/null; cast rpc anvil_setBalance "$s" 0x56BC75E2D63100000 --rpc-url "$R" >/dev/null; done
   safe_exec() {
     local n h sig
     n=$(cast call "$OWNER" "nonce()(uint256)" --rpc-url "$R")

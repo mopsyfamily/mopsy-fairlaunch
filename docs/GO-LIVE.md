@@ -8,6 +8,8 @@ browser suite (including the full lifecycle test) run against that rehearsed dep
 
 ## 0. Inputs (from you)
 
+How to create the Safes and the deployer, step by step: [WALLETS.md](WALLETS.md).
+
 - Owner Safe and treasury Safe on Elysium: canonical Safe, threshold ≥ 2, different from each other. The deployer must
   not be a signer of either.
 - A fresh deployer address with its key in a keystore or on a hardware wallet. Fund it with 0.05 HYPE (the run uses
