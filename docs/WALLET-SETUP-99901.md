@@ -43,8 +43,12 @@ addresses, and the deploy gate then refuses the reviewed plan.
    - symbol `HYPE`;
    - explorer `https://elysium.kinetiq.xyz`.
 2. **Turn on hex data.** Settings → Advanced → **Show hex data** on. This adds a "Hex data" field when sending.
+   **If your MetaMask send screen has no Hex data field, stop.** Never send without the data. Use the explorer route
+   below instead.
 3. **Hardware wallets in MetaMask** (recommended): in the device's Ethereum app, allow contract data or blind signing.
-   Then check on the device screen that the **to** address and the start of the data match this page.
+   The device can show only the **to** address and a hash or the start of the data, never the full payload. So
+   before confirming, compare the **full** hex in MetaMask's review screen with this page. A second person should
+   decode it on another machine (see "Verify the data yourself").
 4. **Fund the four acting signers** with 0.01 HYPE each, from your own wallet:
    - owner signers 1 and 2;
    - treasury signers 1 and 2.
@@ -64,9 +68,33 @@ Every step is the same action. In MetaMask:
 MetaMask may warn that you are sending to a contract; that is expected. Wait for each transaction to confirm before
 the next step. Check each result on the explorer.
 
-**Alternative for creation:** the explorer's Write contract tab. SafeProxyFactory and SafeL2 are verified on
-`elysium.kinetiq.xyz`, so it works there too: connect MetaMask, open SafeProxyFactory, choose
-`createProxyWithNonce`, and enter the same three values. The hex-data route above is exactly what was rehearsed.
+**Never send any of these from the deployer** (`0x104CEbB6…79Bc`): any transaction from it moves the MOPSY
+addresses above.
+
+**Alternative for creation only** (if the Hex data field is missing): the explorer's Write contract tab. The
+explorer's API reported SafeProxyFactory and SafeL2 as verified on 2026-12-03.
+1. Open `https://elysium.kinetiq.xyz/address/0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67`. Check that the URL
+   shows exactly this factory address.
+2. Open Contract → Write contract, and connect MetaMask on Elysium.
+3. Fill `createProxyWithNonce` with:
+   - `_singleton` = `0x29fcB43b46531BcA003ddC8FCB67FFE91900C762`;
+   - `initializer` = the value below for that Safe;
+   - `saltNonce` = `1` (owner) or `2` (treasury).
+4. Before signing, MetaMask's data must equal that Safe's CREATE data below.
+
+The hex-data route is the one that was rehearsed.
+
+Owner Safe `initializer`:
+
+```
+0xb63e800d0000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000180000000000000000000000000fd0732dc9e303f09fcef3a7388ad10a83459ec9900000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000030000000000000000000000001923cc2d10457e08584ae7ab3fb528304cdb6268000000000000000000000000900c4dd49334548e63f5c7ddfb7f57d1fd97558b000000000000000000000000d0f35c420121aa22b462ff0e291bfb11bb6dc07b0000000000000000000000000000000000000000000000000000000000000000
+```
+
+Treasury Safe `initializer`:
+
+```
+0xb63e800d0000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000180000000000000000000000000fd0732dc9e303f09fcef3a7388ad10a83459ec990000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003000000000000000000000000b45e91cb00ffcde7de1242c2ab22e39258e4bb5400000000000000000000000002c91acf61007656b09e0f2b4457fef6a7185b1900000000000000000000000012ade295315e1f0b5d86cf0ed4e40c5b86cea1e60000000000000000000000000000000000000000000000000000000000000000
+```
 
 ## Verify the data yourself (optional, read-only)
 
@@ -81,19 +109,26 @@ cast call 0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67 <CREATE data> --rpc-url htt
 
 Each step is one transaction, needs your approval, and costs at most about 0.0002 HYPE in gas.
 
-1. **Owner Safe CREATE.** Then check: `R=https://rpc.elysium.kinetiq.xyz bash ops/safe-check.sh 0x13734839c1EBbBe483cF725328517C3613260218 0x104CEbB648F7Ad8620e17C9Ee06804694a3e79Bc` must print PASS.
-2. **Treasury Safe CREATE.** Check it the same way with `0xe6F196fB4f618eB9F951c9E60Edf8662c2Ead843`.
+0. **Before each CREATE, check that nothing exists at the predicted address** (read-only):
+   `cast code 0x13734839c1EBbBe483cF725328517C3613260218 --rpc-url https://rpc.elysium.kinetiq.xyz` (owner), and
+   `cast code 0xe6F196fB4f618eB9F951c9E60Edf8662c2Ead843 …` (treasury). Each must print `0x`.
+   - **If code exists:** someone created the identical Safe first (same signers and settings, so it is harmless).
+     Skip that CREATE and just run `safe-check` on it.
+1. **Owner Safe CREATE** (from owner signer 1). Then check: `R=https://rpc.elysium.kinetiq.xyz bash ops/safe-check.sh 0x13734839c1EBbBe483cF725328517C3613260218 0x104CEbB648F7Ad8620e17C9Ee06804694a3e79Bc` must print PASS.
+2. **Treasury Safe CREATE** (from treasury signer 1). Check it the same way with `0xe6F196fB4f618eB9F951c9E60Edf8662c2Ead843`.
 3. **Owner Safe TEST-1, TEST-2, TEST-3** (the 2-of-3 test). Afterwards the owner Safe's `nonce()` is 1.
 4. **Treasury Safe TEST-1, TEST-2, TEST-3.** Afterwards its `nonce()` is 1.
 5. **Send me the transaction hashes.** I re-check both Safes on mainnet, then rehearse the deployment again against
    the real Safes.
 
-The TEST payloads are valid only for the named signers and only at Safe nonce 0. If a different pair approves, or any
+The TEST payloads are valid only for the named signers and only at Safe nonce 0. TEST-3 is sent by one of the two
+approvers; Safe would accept that signer's own approval implicitly, but sending both approvals first, as listed,
+keeps the steps simple and checkable. If a different pair approves, or any
 other Safe transaction executes first, regenerate them with `ops/safe-tx.sh`. It prints the matching commands.
 
 
 ## owner Safe 0x13734839c1EBbBe483cF725328517C3613260218 (salt 1) - verified on a fork: created, 2-of-3 test transaction executed (nonce 0 -> 1)
-**CREATE** from any funded wallet; to 0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67
+**CREATE** from any funded wallet **except the deployer** (signer 1 of that Safe as listed above); to 0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67
 
 ```
 0x1688f0b900000000000000000000000029fcb43b46531bca003ddc8fcb67ffe91900c7620000000000000000000000000000000000000000000000000000000000000060000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000001a4b63e800d0000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000180000000000000000000000000fd0732dc9e303f09fcef3a7388ad10a83459ec9900000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000030000000000000000000000001923cc2d10457e08584ae7ab3fb528304cdb6268000000000000000000000000900c4dd49334548e63f5c7ddfb7f57d1fd97558b000000000000000000000000d0f35c420121aa22b462ff0e291bfb11bb6dc07b000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
@@ -114,7 +149,7 @@ other Safe transaction executes first, regenerate them with `ops/safe-tx.sh`. It
 
 
 ## treasury Safe 0xe6F196fB4f618eB9F951c9E60Edf8662c2Ead843 (salt 2) - verified on a fork: created, 2-of-3 test transaction executed (nonce 0 -> 1)
-**CREATE** from any funded wallet; to 0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67
+**CREATE** from any funded wallet **except the deployer** (signer 1 of that Safe as listed above); to 0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67
 
 ```
 0x1688f0b900000000000000000000000029fcb43b46531bca003ddc8fcb67ffe91900c7620000000000000000000000000000000000000000000000000000000000000060000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000001a4b63e800d0000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000180000000000000000000000000fd0732dc9e303f09fcef3a7388ad10a83459ec990000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003000000000000000000000000b45e91cb00ffcde7de1242c2ab22e39258e4bb5400000000000000000000000002c91acf61007656b09e0f2b4457fef6a7185b1900000000000000000000000012ade295315e1f0b5d86cf0ed4e40c5b86cea1e6000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
