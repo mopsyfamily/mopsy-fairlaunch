@@ -202,9 +202,8 @@ git log --all --name-only --format= | Sort-Object -Unique | Select-String -Patte
   notices present, security headers sent, no upload API). The former https://mopsy-fairlaunch.vercel.app returns 404,
   and no active configuration (CI, scripts, CSP, `vercel.json`, app, keeper, deploy) refers to it.
 - **Project:** `modesenyapszn` (renamed from `mopsy-fairlaunch`) in the Vercel team gLabs (`gonzlabs`). Its only domain is
-  `modesenyapszn.vercel.app` (verified). One leftover team alias, `mopsy-fairlaunch-gonzlabs.vercel.app`, still points
-  at the production deployment and is public; nothing depends on it, and it can be removed in Vercel (Deployments →
-  the production deployment → Domains). Production deployment `dpl_8ar2oFwB…` (CLI, promoted 2026-12-02). Root Directory `web`, files outside the root included, Node 24.x, framework Next.js.
+  `modesenyapszn.vercel.app` (verified). The leftover team alias `mopsy-fairlaunch-gonzlabs.vercel.app` was removed on
+  2026-12-02 with the owner's approval; both old addresses now return 404. Production deployment `dpl_8ar2oFwB…` (CLI, promoted 2026-12-02). Root Directory `web`, files outside the root included, Node 24.x, framework Next.js.
 - **Environment:** `MOPSY_PRELAUNCH=1` for Production and Preview. `NEXT_PUBLIC_FACTORY` and `NEXT_PUBLIC_RPC_URL` are unset (public Elysium RPC).
 - **Deployment Protection:** Vercel Authentication on Preview deployments only, so production is public and previews redirect to a Vercel login.
 - **Deployed from the CLI,** from a `git archive` of the commit, so no local files are uploaded. The GitHub repository is **not connected**: Vercel answered "add a Login Connection to your GitHub account first". To deploy on push, the team owner adds a GitHub login connection in Vercel and installs the Vercel GitHub app on `mopsyfamily/mopsy-fairlaunch`. After that, every push to `main` deploys to production.

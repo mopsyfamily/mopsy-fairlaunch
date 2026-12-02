@@ -44,8 +44,7 @@ the reasons behind each gate are in [DEPLOYMENT.md](DEPLOYMENT.md). The audit pa
 
 - [x] **Production domain:** `modesenyapszn.vercel.app`, the project's only domain, verified. The old
       `mopsy-fairlaunch.vercel.app` returns 404, and nothing in the repo depends on it.
-- [ ] Remove the leftover alias `mopsy-fairlaunch-gonzlabs.vercel.app`. It still serves production publicly; nothing
-      depends on it.
+- [x] Leftover alias `mopsy-fairlaunch-gonzlabs.vercel.app` removed (2026-12-02); it returns 404.
 - [x] **Root Directory** is `web`, with "Include files outside the root directory" on (`check:env` reads
       `deployments/99901.json`). Node 24.x, Next.js.
 - [x] **Environment (Production)** until launch, as checked: only `MOPSY_PRELAUNCH` (Production and Preview); no
