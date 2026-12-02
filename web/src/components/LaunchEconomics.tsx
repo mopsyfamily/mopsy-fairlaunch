@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { formatUnits } from "viem";
-import { buyCost, feeSplit, totalCostBps, type Split } from "@/lib/economics";
+import { buyCost, feeSplit, graduation, totalCostBps, type Split } from "@/lib/economics";
 import { fmtNum, pct, short } from "@/lib/mopsy";
 import { groupDigits } from "@/lib/supply";
 
@@ -64,13 +64,14 @@ export function PoolEconomics({ price, fdv, tick, split, poolBps }: { price?: nu
  * Where each side's fees go, as FairLaunchHook and the locked LP charge them. The trading fee holds MOPSY's 0.4%;
  * the 1% Uniswap pool fee is separate, so the trader's total is shown too, never the tier alone.
  */
-export function FeeBreakdown({ buyBps, sellBps, rewardBps }: { buyBps: number; sellBps: number; rewardBps: number }) {
-  const b = feeSplit(buyBps, rewardBps);
-  const s = feeSplit(sellBps, rewardBps);
+export function FeeBreakdown({ buyBps, sellBps, rewardBps, shareBps = 0 }: { buyBps: number; sellBps: number; rewardBps: number; shareBps?: number }) {
+  const b = feeSplit(buyBps, rewardBps, shareBps);
+  const s = feeSplit(sellBps, rewardBps, shareBps);
   const rows: [string, string, string, string?][] = [
     ["Trading fee", pct(buyBps), pct(sellBps), "Charged by the MOPSY hook, in HYPE"],
     ["MOPSY protocol", pct(b.protocol), pct(s.protocol), "Inside the trading fee, never on top"],
     ...(rewardBps > 0 ? ([["To holders", pct(b.holders), pct(s.holders), "Streamed over an hour"]] as [string, string, string, string][]) : []),
+    ...(shareBps > 0 ? ([["To the share recipient", pct(b.share), pct(s.share), "Paid automatically, like your fees"]] as [string, string, string, string][]) : []),
     ["To your fee recipient", pct(b.recipient), pct(s.recipient)],
     ["Uniswap pool fee", "1%", "1%", "To your fee recipient; paid in tokens on sells"],
     ["Trader pays in total", `≈ ${pct(totalCostBps(buyBps))}`, `≈ ${pct(totalCostBps(sellBps))}`, "Before price impact"],
@@ -107,6 +108,55 @@ export function FeeBreakdown({ buyBps, sellBps, rewardBps }: { buyBps: number; s
           ))}
         </tbody>
       </table>
+    </section>
+  );
+}
+
+const usd = (n: number) => `$${n.toLocaleString("en-US", { maximumFractionDigits: n < 100 ? 2 : 0 })}`;
+
+/**
+ * The graduation milestone of a USD preset, on the pool as it will open. FDV is a valuation of every token at the
+ * last price; the pool only ever holds the HYPE buyers paid in. Graduation moves nothing: no migration, no unlock.
+ */
+export function GraduationPanel({
+  label,
+  openUsd,
+  targetUsd,
+  hypeUsd,
+  openFdv,
+  split,
+}: {
+  label: string;
+  openUsd: number;
+  targetUsd: number;
+  hypeUsd: number;
+  openFdv?: number;
+  split?: Split;
+}) {
+  const supply = split ? Number(formatUnits(split.supply, 18)) : undefined;
+  const pool = split ? Number(formatUnits(split.pool, 18)) : undefined;
+  const g = openFdv && supply && pool ? graduation(openFdv, targetUsd / hypeUsd, pool, supply) : undefined;
+  return (
+    <section aria-labelledby="graduation-title" className="grid gap-2">
+      <h3 id="graduation-title" className="label">
+        {label} milestone
+      </h3>
+      <dl className="grid rounded-2xl border border-line sm:grid-cols-2">
+        <Item label="Opening FDV" value={openFdv ? `${usd(openFdv * hypeUsd)} · ${fmtNum(openFdv, 4)} ${H}` : usd(openUsd)} note="Snapped to the pool's price steps (about 2% apart)." />
+        <Item label="Graduation FDV" value={`${usd(targetUsd)} · ${fmtNum(targetUsd / hypeUsd, 4)} ${H}`} note={g ? `${fmtNum(g.priceMultiple, 3)}x the opening price` : undefined} />
+        <Item
+          label="HYPE in the pool at graduation"
+          value={g ? `${fmtNum(g.quoteInPool, 4)} ${H} · ${usd(g.quoteInPool * hypeUsd)}` : "—"}
+          note="Paid in by buyers, before fees. Far below the FDV: FDV values every token, the pool holds only this."
+        />
+        <Item label="Pool tokens bought by then" value={g ? `${fmtNum(g.tokensSold / (pool ?? 1) * 100, 3)}%` : "—"} note="Of the tokens in the pool." />
+        <Item
+          wide
+          label="What graduation means"
+          value="A milestone, nothing moves"
+          note="No migration and no unlock: the same pool keeps trading, and its liquidity stays locked forever. USD figures use HYPE at the confirmed price."
+        />
+      </dl>
     </section>
   );
 }

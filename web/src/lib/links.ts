@@ -10,13 +10,29 @@
  */
 
 export type ExtraLink = { label: string; url: string };
-export type TokenLinks = { website?: string; x?: string; telegram?: string; extra: ExtraLink[] };
+/** An image pinned on IPFS: the CID is content-addressed, so it is its own integrity proof. */
+export type TokenImage = { cid: string; mime: string };
+/** The USD valuation preset chosen at launch: opening and graduation FDV, and the HYPE/USD price used. */
+export type Graduation = { openUsd: number; targetUsd: number; hypeUsd: number };
+export type TokenLinks = {
+  website?: string;
+  x?: string;
+  telegram?: string;
+  extra: ExtraLink[];
+  description?: string;
+  image?: TokenImage;
+  graduation?: Graduation;
+};
 export type LinkKind = "any" | "x" | "telegram";
 
 export const MAX_EXTRA_LINKS = 5;
 export const MAX_LABEL = 24;
 export const MAX_URL = 200;
 export const MAX_JSON_BYTES = 2048;
+export const MAX_DESCRIPTION = 280;
+export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
+// CIDv0 (Qm…, base58btc) or CIDv1 in base32 (b…), the two forms Pinata returns.
+const CID = /^(Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{58,})$/;
 const MARKER = "4d4f50535901"; // "MOPSY" 0x01
 
 // Shorteners hide the destination; links must point where they say.
@@ -87,6 +103,35 @@ export function normalizeLabel(raw: string): { label?: string; error?: string } 
   return { label: s };
 }
 
+/** Plain-text description: at most MAX_DESCRIPTION characters and 4 lines, no control characters or markup. */
+export function normalizeDescription(raw: string): { description?: string; error?: string } {
+  const s = raw
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, "")
+    .trim();
+  if (!s) return {};
+  if ([...s].length > MAX_DESCRIPTION) return { error: `Keep it to ${MAX_DESCRIPTION} characters.` };
+  if (s.split("\n").length > 4) return { error: "Keep it to 4 lines." };
+  if (/<[a-z/!]/i.test(s)) return { error: "Plain text only, no HTML." };
+  return { description: s };
+}
+
+export function normalizeImage(v: unknown): TokenImage | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const { cid, mime } = v as { cid?: unknown; mime?: unknown };
+  if (typeof cid !== "string" || !CID.test(cid)) return undefined;
+  if (typeof mime !== "string" || !(IMAGE_TYPES as readonly string[]).includes(mime)) return undefined;
+  return { cid, mime };
+}
+
+export function normalizeGraduation(v: unknown): Graduation | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const { openUsd, targetUsd, hypeUsd } = v as Record<string, unknown>;
+  const ok = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n > 0 && n < 1e12;
+  if (!ok(openUsd) || !ok(targetUsd) || !ok(hypeUsd) || targetUsd <= openUsd) return undefined;
+  return { openUsd, targetUsd, hypeUsd };
+}
+
 export type LinksForm = { website: string; x: string; telegram: string; extra: { label: string; url: string }[] };
 export type LinksErrors = { website?: string; x?: string; telegram?: string; extra: { label?: string; url?: string }[]; size?: string };
 
@@ -122,7 +167,11 @@ export function checkLinks(f: LinksForm): { ok: boolean; links: TokenLinks; erro
   return { ok, links, errors };
 }
 
-export const hasLinks = (l: TokenLinks) => !!(l.website || l.x || l.telegram || l.extra.length);
+export const hasLinks = (l: TokenLinks) =>
+  !!(l.website || l.x || l.telegram || l.extra.length || l.description || l.image || l.graduation);
+
+/** Bytes the metadata takes in the launch transaction (at most MAX_JSON_BYTES). */
+export const metaBytes = (l: TokenLinks) => byteLength(toJson(l));
 
 // Compact on-chain form: short keys, extra links as [label, url] pairs.
 function toJson(l: TokenLinks): string {
@@ -131,6 +180,9 @@ function toJson(l: TokenLinks): string {
   if (l.x) o.x = l.x;
   if (l.telegram) o.t = l.telegram;
   if (l.extra.length) o.l = l.extra.map((e) => [e.label, e.url]);
+  if (l.description) o.d = l.description;
+  if (l.image) o.i = [l.image.cid, l.image.mime];
+  if (l.graduation) o.g = [l.graduation.openUsd, l.graduation.targetUsd, l.graduation.hypeUsd];
   return JSON.stringify(o);
 }
 
@@ -163,7 +215,7 @@ export function decodeLinks(input: string): TokenLinks | undefined {
     return undefined;
   }
   if (!o || typeof o !== "object" || (o as { v?: unknown }).v !== 1) return undefined;
-  const r = o as { w?: unknown; x?: unknown; t?: unknown; l?: unknown };
+  const r = o as { w?: unknown; x?: unknown; t?: unknown; l?: unknown; d?: unknown; i?: unknown; g?: unknown };
   const str = (v: unknown) => (typeof v === "string" ? v : "");
   const extra = Array.isArray(r.l)
     ? r.l.slice(0, MAX_EXTRA_LINKS).flatMap((p) => {
@@ -179,5 +231,12 @@ export function decodeLinks(input: string): TokenLinks | undefined {
     telegram: normalizeUrl(str(r.t), "telegram").url,
     extra,
   };
+  // Optional v1 additions: present only when valid (older launches carry none of them).
+  const description = normalizeDescription(str(r.d)).description;
+  const image = Array.isArray(r.i) ? normalizeImage({ cid: r.i[0], mime: r.i[1] }) : undefined;
+  const graduation = Array.isArray(r.g) ? normalizeGraduation({ openUsd: r.g[0], targetUsd: r.g[1], hypeUsd: r.g[2] }) : undefined;
+  if (description) links.description = description;
+  if (image) links.image = image;
+  if (graduation) links.graduation = graduation;
   return hasLinks(links) ? links : undefined;
 }

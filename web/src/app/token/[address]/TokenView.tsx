@@ -13,6 +13,8 @@ import { fairLaunchHookAbi, launchTokenAbi, permanentLPLockerAbi, vestingVaultAb
 import { FACTORY, V4, chain, explorer } from "@/lib/chain";
 import { positionManagerAbi } from "@/lib/external";
 import { usePriceHistory, useTokenLinks } from "@/lib/history";
+import { ipfsUrl } from "@/lib/image";
+import { useHypeUsd } from "@/lib/price";
 import { TokenLinksView } from "@/components/TokenLinks";
 import { strictReads, useLaunchIdOf, useLaunchRows, useChainNow, useProtocol, type LaunchRow, useWrite } from "@/lib/hooks";
 import { date, fmt, fmtNum, pct } from "@/lib/mopsy";
@@ -78,6 +80,8 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
   const now = useChainNow(); // vesting is measured in chain time, not this computer's clock
   const history = usePriceHistory(row);
   const meta = useTokenLinks(row);
+  const hype = useHypeUsd();
+  const hypeUsd = hype.data?.ok ? hype.data.usd : undefined;
   const root = useRef<HTMLElement>(null);
 
   const live = useReadContracts({
@@ -133,6 +137,9 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
   );
 
   const intact = lockedLiq !== undefined && liveLiq !== undefined && liveLiq >= lockedLiq;
+  const info = meta.data?.links;
+  const grad = info?.graduation;
+  const fdvUsd = row.fdv !== undefined && hypeUsd ? row.fdv * hypeUsd : undefined;
 
   return (
     <article ref={root} className="pt-36 md:pt-44">
@@ -144,9 +151,16 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
           <h1 className="display mt-5 break-words text-[clamp(56px,9vw,140px)]">
             <Words text={row.name ?? "…"} />
           </h1>
-          <p className="num mt-4 text-[14px] text-text-2">
-            {row.symbol} · <Addr a={l.token} href={explorer("token", l.token)} />
+          <p className="num mt-4 flex items-center gap-3 text-[14px] text-text-2">
+            {info?.image && (
+              // eslint-disable-next-line @next/next/no-img-element -- IPFS gateway; the CID was recorded in the launch
+              <img src={ipfsUrl(info.image.cid)} alt={`${row.symbol ?? "Token"} image`} className="h-10 w-10 rounded-xl border border-line object-cover" />
+            )}
+            <span>
+              {row.symbol} · <Addr a={l.token} href={explorer("token", l.token)} />
+            </span>
           </p>
+          {info?.description && <p className="mt-4 max-w-[60ch] whitespace-pre-line text-[15px] text-text-2">{info.description}</p>}
         </div>
         <dl className="grid grid-cols-2 gap-x-8 gap-y-6 self-end lg:col-span-4">
           <Figure fig label={`Price · ${row.quoteSymbol}`} value={row.price !== undefined ? fmtNum(row.price, 6) : "…"} tone="copper" />
@@ -158,6 +172,14 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
             note={`+1% pool fee · 0.4% to MOPSY${l.rewardBps > 0 ? ` · ${pct(l.rewardBps)} of the rest to holders` : ""}`}
           />
           <Figure fig label="Liquidity" value={pct(l.liquidityBps)} note="of supply, locked forever" />
+          {grad && (
+            <Figure
+              fig
+              label="Graduation"
+              value={fdvUsd !== undefined ? `${Math.min(100, (fdvUsd / grad.targetUsd) * 100).toFixed(1)}%` : "…"}
+              note={`of the $${grad.targetUsd.toLocaleString("en-US")} FDV milestone${fdvUsd !== undefined ? ` · now $${Math.round(fdvUsd).toLocaleString("en-US")}` : ""}. A milestone: nothing migrates or unlocks.`}
+            />
+          )}
         </dl>
       </header>
 
@@ -249,6 +271,9 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
                 [
                   ["Creator", <Addr key="c" a={l.creator} full />],
                   ["Fee recipient", <Addr key="f" a={l.feeRecipient} full />],
+                  ...(l.shareBps > 0
+                    ? ([["Revenue share", <span key="s">{pct(l.shareBps)} of the creator side to <Addr a={l.shareRecipient} full /></span>]] as const)
+                    : []),
                   ["Quote asset", <Addr key="q" a={l.quote} href={explorer("token", l.quote)} full />],
                   ["Pool id", <span key="p" className="num break-all text-text-2">{l.poolId}</span>],
                   ["Hook", <Addr key="h" a={hook} full />],

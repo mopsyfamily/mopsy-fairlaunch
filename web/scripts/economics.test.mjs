@@ -89,15 +89,46 @@ test("fee tiers: 0.4% protocol inside the tier, the 1% pool fee compounds on top
   assert.equal(PROTOCOL_FEE_BPS, 40);
   for (const b of [0, 40, 150, 400, 501]) assert.equal(isFeeTier(b), false);
   // The 2% tier, holder share 0% and 50%: 0.4% protocol, 1.6% creator side.
-  assert.deepEqual(feeSplit(200, 0), { protocol: 40, creator: 160, holders: 0, recipient: 160 });
-  assert.deepEqual(feeSplit(200, 5_000), { protocol: 40, creator: 160, holders: 80, recipient: 80 });
-  assert.deepEqual(feeSplit(100, 0), { protocol: 40, creator: 60, holders: 0, recipient: 60 });
+  assert.deepEqual(feeSplit(200, 0), { protocol: 40, creator: 160, holders: 0, share: 0, recipient: 160 });
+  assert.deepEqual(feeSplit(200, 5_000), { protocol: 40, creator: 160, holders: 80, share: 0, recipient: 80 });
+  assert.deepEqual(feeSplit(100, 0), { protocol: 40, creator: 60, holders: 0, share: 0, recipient: 60 });
+  // Revenue share side by side with holders: 2% tier, 50% holders, 30% share -> 0.8 / 0.48 / 0.32 points.
+  assert.deepEqual(feeSplit(200, 5_000, 3_000), { protocol: 40, creator: 160, holders: 80, share: 48, recipient: 32 });
   for (const t of FEE_TIERS) {
-    const s = feeSplit(t, 2_500);
-    assert.equal(s.protocol + s.holders + s.recipient, t, "nothing lost");
+    const s = feeSplit(t, 2_500, 1_500);
+    assert.equal(s.protocol + s.holders + s.share + s.recipient, t, "nothing lost");
   }
   // 100 HYPE buy at 2%: 2 hook fee, then 1% of 98 = 0.98 pool fee -> 2.98 in total.
   assert.ok(Math.abs(totalCostBps(200) - 298) < 1e-9);
   assert.ok(Math.abs(totalCostBps(100) - 199) < 1e-9);
   assert.ok(Math.abs(totalCostBps(500) - 595) < 1e-9);
+});
+
+test("USD presets and graduation: the milestone is an FDV, the pool holds far less quote", async () => {
+  const { VALUATION_PRESETS, graduation, buyCost } = await import("../src/lib/economics.ts");
+  assert.deepEqual(
+    VALUATION_PRESETS.map((p) => [p.key, p.openUsd, p.targetUsd]),
+    [["starter", 3000, 50000], ["standard", 5000, 80000], ["premium", 10000, 150000]],
+  );
+  // Starter, Pure Fair, 1B supply, HYPE at $50: opens at 60 HYPE FDV, graduates at 1,000 HYPE FDV.
+  const g = graduation(60, 1000, 1e9, 1e9);
+  assert.ok(Math.abs(g.priceMultiple - 50000 / 3000) < 1e-9);
+  // Quote in the pool = FDV0 * (sqrt(r) - 1): 60 * (4.0825 - 1) = 184.95 HYPE, about 18% of the 1,000 HYPE FDV.
+  assert.ok(Math.abs(g.quoteInPool - 60 * (Math.sqrt(50000 / 3000) - 1)) < 1e-9);
+  // Independent check against the curve: buying the same tokens costs exactly that.
+  const cost = buyCost(1e9, 60 / 1e9, g.tokensSold);
+  assert.ok(Math.abs(cost / g.quoteInPool - 1) < 1e-12);
+  // Allocations shrink the pool, not the milestone: 80% in the pool needs 80% of the quote.
+  assert.ok(Math.abs(graduation(60, 1000, 0.8e9, 1e9).quoteInPool / g.quoteInPool - 0.8) < 1e-12);
+  assert.equal(graduation(60, 50, 1e9, 1e9), undefined, "target must be above the opening value");
+});
+
+test("HYPE/USD needs two agreeing sources", async () => {
+  const { validateHypeUsd } = await import("../src/lib/price.ts");
+  assert.deepEqual(validateHypeUsd(67.02, 67.3, 1).ok, true);
+  assert.equal(validateHypeUsd(67.02, 67.3, 1).usd, 67.02, "Hyperliquid spot is used; CoinGecko confirms");
+  assert.equal(validateHypeUsd(67, 70, 1).ok, false, "4.5% apart: refused");
+  assert.equal(validateHypeUsd(undefined, 67, 1).ok, false);
+  assert.equal(validateHypeUsd(67, Number.NaN, 1).ok, false);
+  assert.equal(validateHypeUsd(0, 0, 1).ok, false);
 });

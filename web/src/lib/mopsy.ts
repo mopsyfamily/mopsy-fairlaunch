@@ -21,7 +21,9 @@ export type Launch = {
   buyFeeBps: number;
   sellFeeBps: number;
   rewardBps: number;
+  shareBps: number;
   feeRecipient: Address;
+  shareRecipient: Address;
   launchedAt: bigint;
   pureFair: boolean;
 };
