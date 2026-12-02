@@ -21,7 +21,7 @@ Neither may run without a recorded GO (section E).
 
 **Roles.**
 - **OWNER** (`Ownable2Step`) can only call `setQuoteAsset`, which affects **future** launches. It can't touch launched tokens, pools, LP positions, fees, rewards or vesting. Use a multisig.
-- **TREASURY** receives MOPSY's 0.4% protocol fee from every trade, in WHYPE ([FEES.md](FEES.md)). It is written into the hook at deployment and can never change, so it is required and must be a canonical Safe with threshold ≥ 2, apart from the owner and the deployer, with the deployer not a signer. `ALLOW_NON_SAFE_TREASURY=true` relaxes that for rehearsals only.
+- **TREASURY** receives MOPSY's 0.4% protocol fee from every trade, in WHYPE ([FEES.md](FEES.md)). It is written into the ProtocolFeeVault at deployment (the hook sweeps to the vault; anyone can forward the vault to it) and can never change, so it is required and must be a canonical Safe with threshold ≥ 2, apart from the owner and the deployer, with the deployer not a signer. `ALLOW_NON_SAFE_TREASURY=true` relaxes that for rehearsals only.
 - **The deployer** is a fresh, single-use EOA. After deployment it has no rights at all.
 
 **Gas.** The dry run on a mainnet fork used about 8.0M gas. At the 2026-11-30 base fee of about 0.5 gwei that's roughly 0.004 HYPE. The scripts require at least 0.05 HYPE (`MIN_DEPLOYER_BALANCE`).
@@ -66,7 +66,7 @@ WHYPE is the only quote asset of a V1 deployment. It is upgradeable, and its upg
 4. **Broadcast (SENDS 2 transactions; requires GO).**
    ```powershell
    $env:MOPSY_DEPLOY_APPROVED="99901"
-   $env:EXPECTED_DEPLOYER="0x<deployer>"; $env:EXPECTED_HOOK="0x<from plan>"; $env:EXPECTED_FACTORY="0x<from plan>"
+   $env:EXPECTED_DEPLOYER="0x<deployer>"; $env:EXPECTED_HOOK="0x<from plan>"; $env:EXPECTED_FACTORY="0x<from plan>"; $env:EXPECTED_FEE_VAULT="0x<from plan>"
    forge script script/Deploy.s.sol --rpc-url $env:ELYSIUM_RPC_URL --account mopsy-deployer --sender 0x<deployer> --broadcast --slow
    ```
    `--slow` waits for the hook transaction before it sends the factory.
@@ -247,7 +247,10 @@ The code can't produce any of these; each is an input or a decision from the tea
 |---|---|---|---|
 | RPC provider | A dedicated Elysium (chain 99901) HTTPS endpoint sized for the site's traffic, API key restricted to `https://mopsy.family`. A second provider is optional; the public RPC is always the last fallback | `NEXT_PUBLIC_RPC_URL`; the CSP follows it automatically | missing |
 | Owner multisig | A deployed multisig on Elysium, signers and threshold confirmed. It can only enable or disable quote assets and set the fee recipient | `MOPSY_OWNER`; B1 refuses an EOA owner | missing |
-| Treasury | Safe receiving the 0.4% protocol fee, immutably; different from owner and deployer | `TREASURY` | missing |
+| Treasury | Safe receiving the 0.4% protocol fee via the ProtocolFeeVault, immutably; different from owner and deployer | `TREASURY` | missing |
+| Image pinning | Pinata JWT for `/api/upload` (server-only Vercel env; uploads stay off without it and on the pre-launch site) | `PINATA_JWT` | missing |
+| IPFS gateway | Origin that serves token images (optional; default `https://ipfs.io`) | `NEXT_PUBLIC_IPFS_GATEWAY` | default |
+| Keeper wallet | Low-value EOA paying gas for automatic payouts ([KEEPER.md](KEEPER.md)); never holds revenue | `KEEPER_PRIVATE_KEY` (keeper host only) | missing |
 | Deployer | A fresh key in a hardware wallet or encrypted keystore, funded with HYPE for about 8.0M gas, no pending transactions, no role afterwards | B2–B4 (`--account` / `--ledger`) | missing |
 | External audit | Independent review of `src/` at the commit to be deployed; findings fixed or accepted in writing | GO line 1 | not started |
 | Transaction approvals | Written GO with names and date at B4 (deploy) and again at D3 (first real launch); a second person reviews the dry-run plan; the three `EXPECTED_*` addresses are copied from the reviewed plan | E. GO / NO-GO; `MOPSY_DEPLOY_APPROVED=99901` | pending |
@@ -269,4 +272,4 @@ To use the official logo, request written permission from Hyper Foundation (noti
 
 - **Dependencies:** `npm audit --omit=dev` reports 0 advisories since Privy was removed; CI fails on any moderate or higher.
 - **Content-Security-Policy:** built from the configured RPCs plus the public fallback RPC (`web/next.config.ts`). No third-party script, frame or connect origin. Tested in the browser suite with no violations.
-- **More markets (after V1):** the contracts accept any ERC-20 quote asset the owner enables. To add one (Kinetiq's kHYPE `0x2488…E9d0`, vkHYPE `0x119e…485E`, kmHYPE `0xa60a…aC96`, or xStocks once deployed on Elysium): review its code, upgrade path and transfer behaviour as WHYPE was (see REWARDS.md, "Upgradeable quote assets"), have the owner Safe call `setQuoteAsset(asset, true)`, then add it to `QUOTE_CANDIDATES` in `web/src/lib/chain.ts` and turn the Create step's market row into a selector. The Kinetiq tokens are beacon proxies on beacon `0x659f…625E` (implementation `0xbD08…EfD6` when last reviewed), upgraded by the same `0xce4C…42b9`.
+- **More markets (after V1):** see [QUOTE-ASSETS.md](QUOTE-ASSETS.md) for the current evidence. The V1 hook registers WHYPE pools only (protocol fees are WHYPE), so a new market also needs a new hook and factory. The factory side accepts any ERC-20 quote asset the owner enables. To add one (Kinetiq's kHYPE `0x2488…E9d0`, vkHYPE `0x119e…485E`, kmHYPE `0xa60a…aC96`, or xStocks once deployed on Elysium): review its code, upgrade path and transfer behaviour as WHYPE was (see REWARDS.md, "Upgradeable quote assets"), have the owner Safe call `setQuoteAsset(asset, true)`, then add it to `QUOTE_CANDIDATES` in `web/src/lib/chain.ts` and turn the Create step's market row into a selector. The Kinetiq tokens are beacon proxies on beacon `0x659f…625E` (implementation `0xbD08…EfD6` when last reviewed), upgraded by the same `0xce4C…42b9`.

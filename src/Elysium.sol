@@ -19,7 +19,10 @@ library Elysium {
     address internal constant KHYPE = 0x248888D396A546A69A188f3Deb476964e581E9d0;
     address internal constant VKHYPE = 0x119e8ab9F722295DC32F284Ef8D4cf95671C485E;
     address internal constant KMHYPE = 0xa60a69b0508500a0181C299Ba4EAC4B81E19aC96;
-    // xStocks: no Elysium deployment found (xstocks.fi chain list, 2026-11-30). Add with setQuoteAsset once verified.
+    // Revalidated 2026-12-02 at block 15,152,052 (docs/QUOTE-ASSETS.md): kHYPE has real v4 liquidity (~9,143 in the
+    // PoolManager); vkHYPE and kmHYPE have a total supply of 0.01 each, so they are not usable markets. None is enabled:
+    // the hook takes protocol fees in WHYPE only (V1).
+    // xStocks: not deployed on Elysium (xStocks assets API, 2026-12-02: 11 chains, none is Elysium). No address here.
 
     uint160 internal constant HOOK_FLAGS = Hooks.BEFORE_INITIALIZE_FLAG | Hooks.BEFORE_SWAP_FLAG | Hooks.AFTER_SWAP_FLAG
         | Hooks.BEFORE_SWAP_RETURNS_DELTA_FLAG | Hooks.AFTER_SWAP_RETURNS_DELTA_FLAG;
