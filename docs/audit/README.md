@@ -1,6 +1,6 @@
 # MOPSY V1: external audit handoff
 
-**Commit to audit:** `89b3ab637a674df60b4f09ceb1cca03b6437ee03`, the head of `feat/fee-destinations` (PR #18). It
+**Commit to audit:** `89b3ab637a674df60b4f09ceb1cca03b6437ee03` (annotated tag `v1-audit`), the head of `feat/fee-destinations` (PR #18). It
 contains every stacked change from PR #7 through #18 on top of `main` (`5e1e58e`, the live pre-launch website). The
 handoff branch `audit/handoff` adds documentation only, plus one website metadata line; `src/`, `script/` and
 `test/` are byte-identical to the audit commit. Nothing in scope is deployed on mainnet.
@@ -201,7 +201,7 @@ traders ──swap──▶ PoolManager ◀──beforeSwap/afterSwap──▶ F
 | Keeper dust-holder reads (R-07 residual) | accepted; RPC cost only |
 | Tiny trades round the protocol part to 0 (below about `tier/40` wei of fee) | accepted |
 | Sequencer timestamps drive the 1-hour stream | accepted ([REWARDS.md](../REWARDS.md), "Why one hour") |
-| Static analysis (Slither, Aderyn) not yet run | **open**: please include it |
+| Static analysis | Slither 0.11.6 run on the audit commit: 42 findings, no true vulnerability ([STATIC-ANALYSIS.md](STATIC-ANALYSIS.md)). Aderyn is retired upstream (no supported install), so please include your own detector set |
 
 ## 11. Questions for the auditors
 

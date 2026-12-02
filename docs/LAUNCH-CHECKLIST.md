@@ -7,7 +7,7 @@ the reasons behind each gate are in [DEPLOYMENT.md](DEPLOYMENT.md). The audit pa
 ## 1. Before the audit starts
 
 - [ ] Engage an independent auditor. Give them the commit `89b3ab637a674df60b4f09ceb1cca03b6437ee03` and
-      `docs/audit/README.md`. Ask them to include static analysis (Slither and Aderyn have not been run).
+      `docs/audit/README.md` (tag `v1-audit`). Slither has been run and triaged ([audit/STATIC-ANALYSIS.md](audit/STATIC-ANALYSIS.md)); ask them to add their own detectors, since Aderyn is retired upstream.
 - [ ] Decide who on your side answers auditor questions and approves fixes.
 
 ## 2. Roles (addresses only; never send keys)
