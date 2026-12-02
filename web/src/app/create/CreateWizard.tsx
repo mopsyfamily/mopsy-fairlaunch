@@ -36,6 +36,8 @@ import { RewardRules } from "@/components/RewardRules";
 import { MarketField } from "@/components/MarketField";
 import { FeeBreakdown, GraduationPanel, InitialBuyPanel, PoolEconomics } from "@/components/LaunchEconomics";
 import {
+  DESTINATIONS,
+  DESTINATION_LABEL,
   FEE_TIERS,
   MAX_LOCK_DAYS,
   MIN_LOCK_DAYS,
@@ -43,8 +45,12 @@ import {
   initialBuyEstimate,
   isFeeTier,
   maxInitialBuy,
+  isValidRoute,
   priceAtTick,
+  routeBps,
+  routeOf,
   splitSupply,
+  type Destination,
   type PresetKey,
 } from "@/lib/economics";
 
@@ -102,7 +108,9 @@ export default function CreateWizard() {
   const [fdv, setFdv] = useState("");
   const [buyFee, setBuyFee] = useState("1");
   const [sellFee, setSellFee] = useState("1");
-  const [holderShare, setHolderShare] = useState("0");
+  // Where the creator side of the fee goes: one destination (100%) or two, split by `splitPct` to the first.
+  const [dests, setDests] = useState<Destination[]>(["creator"]);
+  const [splitPct, setSplitPct] = useState("50");
   const [recipient, setRecipient] = useState("");
   const [buyHype, setBuyHype] = useState("");
   const [lockPct, setLockPct] = useState("0");
@@ -113,7 +121,6 @@ export default function CreateWizard() {
   const [image, setImage] = useState<TokenImage | undefined>();
   const [valuation, setValuation] = useState<Valuation>("custom");
   const [shareTo, setShareTo] = useState("");
-  const [sharePct, setSharePct] = useState("0");
   const hype = useHypeUsd();
   const hypeUsd = hype.data?.ok ? hype.data.usd : undefined;
   const preset = VALUATION_PRESETS.find((p) => p.key === valuation);
@@ -136,13 +143,23 @@ export default function CreateWizard() {
         const tier = (v: unknown) => (typeof v === "string" && isFeeTier(bps(v)) ? v : "1");
         setBuyFee(tier(d.buyFee));
         setSellFee(tier(d.sellFee));
-        setHolderShare(str(d.holderShare, "0"));
+        const saved = Array.isArray(d.dests) ? DESTINATIONS.filter((x) => d.dests.includes(x)) : undefined;
+        if (saved && saved.length >= 1 && saved.length <= 2) {
+          setDests(saved);
+          setSplitPct(str(d.splitPct, "50"));
+        } else {
+          // Older drafts: holder and revenue-share percentages. A valid split carries over; three ways starts again.
+          const r = bps(str(d.holderShare, "0"));
+          const sh = bps(str(d.sharePct, "0"));
+          const old = isValidRoute(r, sh) ? routeOf(r, sh) : [];
+          setDests(old.length ? old.map((x) => x.destination) : ["creator"]);
+          setSplitPct(old.length === 2 ? String(old[0].bps / 100) : "50");
+        }
         setRecipient(str(d.recipient, ""));
         setDescription(str(d.description, ""));
         setImage(normalizeImage(d.image));
         setValuation(VALUATION_OPTIONS.some((o) => o.value === d.valuation) ? d.valuation : "custom");
         setShareTo(str(d.shareTo, ""));
-        setSharePct(str(d.sharePct, "0"));
         // d.flexible / d.allocs from older drafts are ignored: creators get no free allocation.
         setBuyHype(str(d.buyHype, ""));
         setLockPct(str(d.lockPct, "0"));
@@ -168,9 +185,9 @@ export default function CreateWizard() {
   }, []);
   useEffect(() => {
     if (!restored) return; // never overwrite a saved draft with the initial empty form
-    const draft = { name, symbol, supplyMode, customSupply, fdv, buyFee, sellFee, holderShare, recipient, buyHype, lockPct, lockDays, links, description, image, valuation, shareTo, sharePct };
+    const draft = { name, symbol, supplyMode, customSupply, fdv, buyFee, sellFee, dests, splitPct, recipient, buyHype, lockPct, lockDays, links, description, image, valuation, shareTo };
     sessionStorage.setItem(DRAFT, JSON.stringify(draft));
-  }, [restored, name, symbol, supplyMode, customSupply, fdv, buyFee, sellFee, holderShare, recipient, buyHype, lockPct, lockDays, links, description, image, valuation, shareTo, sharePct]);
+  }, [restored, name, symbol, supplyMode, customSupply, fdv, buyFee, sellFee, dests, splitPct, recipient, buyHype, lockPct, lockDays, links, description, image, valuation, shareTo]);
 
   // V1: always HYPE (WHYPE in the pool). The factory's allow-list is still checked here, and enforced on chain.
   const quote = HYPE_MARKET.quote;
@@ -186,7 +203,12 @@ export default function CreateWizard() {
   const feeTo = (recipient || address || "") as string;
   const linkCheck = checkLinks(links);
   const desc = normalizeDescription(description);
-  const shareBpsN = bps(sharePct || "0");
+  const route = routeBps(dests, Number(splitPct));
+  const rewardBpsN = route?.rewardBps ?? 0;
+  const shareBpsN = route?.shareBps ?? 0;
+  const routeMap: Record<Destination, number> | undefined = route ? { creator: route.creatorBps, holders: route.rewardBps, recipient: route.shareBps } : undefined;
+  const pair = dests.length === 2 ? DESTINATIONS.filter((x) => dests.includes(x)) : undefined;
+  const splitN = Number(splitPct);
   const meta: TokenLinks = {
     ...linkCheck.links,
     ...(desc.description ? { description: desc.description } : {}),
@@ -224,16 +246,19 @@ export default function CreateWizard() {
           ? "Outside the range a pool can open at."
           : undefined,
     description: desc.error,
-    share: !(shareBpsN >= 0 && shareBpsN <= 10_000)
-      ? "Between 0% and 100%."
-      : shareBpsN > 0 && (!isAddress(shareTo) || /^0x0{40}$/i.test(shareTo))
-        ? "Enter the wallet that receives the share."
-        : bps(holderShare) + shareBpsN > 10_000
-          ? "Holders and the share recipient can take at most 100% together."
+    route: !route
+      ? dests.length === 0
+        ? "Pick where your share goes: one destination, or two to split it."
+        : "Enter a split between 0% and 100%."
+      : undefined,
+    shareTo:
+      shareBpsN > 0 && (!isAddress(shareTo) || /^0x0{40}$/i.test(shareTo))
+        ? "Enter the recipient wallet."
+        : shareBpsN > 0 && isAddress(feeTo) && shareTo.toLowerCase() === feeTo.toLowerCase()
+          ? "Must differ from the creator wallet."
           : undefined,
     buyFee: !isFeeTier(bps(buyFee)) ? "Pick 1%, 2%, 3% or 5%." : undefined,
     sellFee: !isFeeTier(bps(sellFee)) ? "Pick 1%, 2%, 3% or 5%." : undefined,
-    holderShare: !(bps(holderShare) >= 0 && bps(holderShare) <= 10_000) ? "Between 0% and 100%." : undefined,
     links: !linkCheck.ok
       ? "Fix the highlighted links, or clear them."
       : metaBytes(meta) > MAX_JSON_BYTES
@@ -253,7 +278,7 @@ export default function CreateWizard() {
                 ? `Lock for ${MIN_LOCK_DAYS} to ${MAX_LOCK_DAYS} days.`
                 : undefined,
   };
-  const stepKeys: string[][] = [["name", "symbol", "description", "supply", "links"], ["quote", "fdv"], ["buyFee", "sellFee", "holderShare", "share", "recipient"], ["buy"], []];
+  const stepKeys: string[][] = [["name", "symbol", "description", "supply", "links"], ["quote", "fdv"], ["buyFee", "sellFee", "route", "shareTo", "recipient"], ["buy"], []];
   const stepOk = (i: number) => stepKeys[i].every((k) => !errors[k]);
   const allOk = stepKeys.every((_, i) => stepOk(i));
   const show = (k: string) => (tried[step] ? errors[k] : undefined);
@@ -286,7 +311,7 @@ export default function CreateWizard() {
     startTick: tick!,
     buyFeeBps: bps(buyFee),
     sellFeeBps: bps(sellFee),
-    rewardBps: bps(holderShare),
+    rewardBps: rewardBpsN,
     feeRecipient: feeTo as Address,
     shareRecipient: shareBpsN > 0 ? (shareTo as Address) : zeroAddress,
     shareBps: shareBpsN > 0 ? shareBpsN : 0,
@@ -332,8 +357,9 @@ export default function CreateWizard() {
     ["Valuation", preset ? `${preset.label}: ${kUsd(preset.openUsd)} → ${kUsd(preset.targetUsd)} FDV` : "Custom, in HYPE"],
     ["Trading fee", `${pct(bps(buyFee) || 0)} buy / ${pct(bps(sellFee) || 0)} sell`],
     ["To MOPSY", "0.4% of each trade, inside the fee"],
-    ["To holders", `${pct(bps(holderShare) || 0)} of your share`],
-    ["Revenue share", shareBpsN > 0 && isAddress(shareTo) ? `${pct(shareBpsN)} to ${shareTo.slice(0, 6)}…${shareTo.slice(-4)}` : "None"],
+    ["Your share goes to", route ? routeOf(rewardBpsN, shareBpsN).map((x) => `${DESTINATION_LABEL[x.destination]} ${pct(x.bps)}`).join(" · ") : "—"],
+    ["Creator wallet", isAddress(feeTo) ? `${feeTo.slice(0, 6)}…${feeTo.slice(-4)}` : "—"],
+    ["Recipient wallet", shareBpsN > 0 && isAddress(shareTo) ? `${shareTo.slice(0, 6)}…${shareTo.slice(-4)}` : "None"],
     ["Liquidity", "100% of supply, locked forever"],
     ["Your launch buy", buyWei > 0n && estimate ? `${fmtNum(buyN, 6)} HYPE → ≈ ${fmtNum(exactOut !== undefined ? Number(formatEther(exactOut)) : estimate.tokens, 4)} tokens` : "None"],
     ["Locked", buyWei > 0n && lockPctN > 0 ? `${lockPctN}% for ${lockDaysN} days` : "Nothing"],
@@ -459,29 +485,84 @@ export default function CreateWizard() {
                     <p className="-mt-2 text-[12.5px] text-text-3">
                       Launching is free; you pay only network gas. MOPSY keeps 0.4% of each trade, inside the fee you pick.
                     </p>
-                    <Field label="To holders, % of your share" error={show("holderShare")} hint="Of the fee after MOPSY's 0.4%. 0 turns rewards off.">
-                      <input className="field num" inputMode="decimal" value={holderShare} onChange={(e) => setHolderShare(e.target.value)} />
-                    </Field>
-                    <div className="grid gap-6 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-                      <Field label="Revenue share, % of your share" error={show("share")} hint="Optional second wallet, fixed forever. 0 = none.">
-                        <input className="field num" inputMode="decimal" value={sharePct} onChange={(e) => setSharePct(e.target.value)} />
-                      </Field>
-                      <Field label="Share recipient" hint="Paid automatically with your fees; it can never be changed.">
-                        <input className="field num" value={shareTo} onChange={(e) => setShareTo(e.target.value.trim())} placeholder="0x…" disabled={!(shareBpsN > 0)} />
-                      </Field>
-                    </div>
-                    {isFeeTier(bps(buyFee)) && isFeeTier(bps(sellFee)) && (
-                      <FeeBreakdown
-                        buyBps={bps(buyFee)}
-                        sellBps={bps(sellFee)}
-                        rewardBps={bps(holderShare) >= 0 && bps(holderShare) <= 10_000 ? bps(holderShare) : 0}
-                        shareBps={!errors.share && shareBpsN > 0 ? shareBpsN : 0}
-                      />
+                    <fieldset className="grid gap-2">
+                      <legend className="label mb-2">Where your share goes</legend>
+                      <p className="text-[12.5px] text-text-3">
+                        Your share is the fee after MOPSY&apos;s 0.4%. Send all of it to one destination, or split it between two. Fixed forever at
+                        launch.
+                      </p>
+                      <div className="grid gap-2 sm:grid-cols-3">
+                        {DESTINATIONS.map((d) => {
+                          const on = dests.includes(d);
+                          const full = !on && dests.length >= 2;
+                          return (
+                            <label
+                              key={d}
+                              className={`flex min-h-11 items-center gap-3 rounded-xl border px-4 py-2.5 text-[14px] ${on ? "border-text text-text" : "border-line text-text-2"} ${full ? "opacity-50" : "cursor-pointer"}`}
+                            >
+                              <input
+                                type="checkbox"
+                                className="size-4 accent-[var(--color-copper,#c08457)]"
+                                checked={on}
+                                disabled={full}
+                                onChange={() => setDests(on ? dests.filter((x) => x !== d) : [...dests, d])}
+                              />
+                              {DESTINATION_LABEL[d]}
+                            </label>
+                          );
+                        })}
+                      </div>
+                      <p className="text-[12.5px] text-text-3">At most two. Uncheck one to choose another.</p>
+                      {show("route") && <p className="text-[12.5px] text-down">{show("route")}</p>}
+                    </fieldset>
+                    {pair && (
+                      <div>
+                        <label htmlFor="fee-split" className="label">
+                          {DESTINATION_LABEL[pair[0]]} / {DESTINATION_LABEL[pair[1]]} split
+                        </label>
+                        <div className="mt-2 grid grid-cols-[minmax(0,1fr)_6.5rem] items-center gap-4">
+                          <input
+                            id="fee-split"
+                            type="range"
+                            min={0}
+                            max={100}
+                            step={1}
+                            value={Number.isFinite(splitN) ? Math.min(100, Math.max(0, splitN)) : 50}
+                            onChange={(e) => setSplitPct(e.target.value)}
+                            className="h-11 w-full accent-[var(--color-copper,#c08457)] sm:h-6"
+                            aria-valuetext={routeMap ? `${pct(routeMap[pair[0]])} to ${DESTINATION_LABEL[pair[0]]}, ${pct(routeMap[pair[1]])} to ${DESTINATION_LABEL[pair[1]]}` : undefined}
+                          />
+                          <input
+                            className="field num"
+                            inputMode="decimal"
+                            aria-label={`${DESTINATION_LABEL[pair[0]]}, % of your share`}
+                            value={splitPct}
+                            onChange={(e) => setSplitPct(e.target.value.replace(/[^0-9.]/g, ""))}
+                          />
+                        </div>
+                        {routeMap && (
+                          <p className="num mt-1.5 text-[12.5px] text-text-3" aria-live="polite">
+                            {pct(routeMap[pair[0]])} to {DESTINATION_LABEL[pair[0]]} · {pct(routeMap[pair[1]])} to {DESTINATION_LABEL[pair[1]]}
+                          </p>
+                        )}
+                      </div>
                     )}
-                    {bps(holderShare) > 0 && <RewardRules quote="WHYPE" />}
-                    <Field label="Fee recipient" error={show("recipient")} hint="Receives trading fees, the pool's 1% LP fee, and any holder share that can't be credited. Defaults to your wallet.">
+                    {dests.includes("recipient") && (
+                      <Field label="Recipient wallet address" error={show("shareTo")} hint="Paid automatically with your fees; it can never be changed. Not the creator wallet.">
+                        <input className="field num" value={shareTo} onChange={(e) => setShareTo(e.target.value.trim())} placeholder="0x…" />
+                      </Field>
+                    )}
+                    <Field
+                      label="Creator wallet address"
+                      error={show("recipient")}
+                      hint="Always needed: it receives the pool's 1% LP fee and any holder part that can't be credited (as on your launch buy), plus the creator-wallet part of trading fees if you chose it. Defaults to your wallet."
+                    >
                       <input className="field num" value={recipient} onChange={(e) => setRecipient(e.target.value.trim())} placeholder={address ?? "0x…"} />
                     </Field>
+                    {isFeeTier(bps(buyFee)) && isFeeTier(bps(sellFee)) && route && (
+                      <FeeBreakdown buyBps={bps(buyFee)} sellBps={bps(sellFee)} rewardBps={rewardBpsN} shareBps={shareBpsN} />
+                    )}
+                    {rewardBpsN > 0 && <RewardRules quote="WHYPE" />}
                   </>
                 )}
 
@@ -622,7 +703,7 @@ export default function CreateWizard() {
                 </div>
               ))}
             </dl>
-            <p className="mt-5 text-[12.5px] text-text-3">Plus the Uniswap pool&apos;s 1% fee on every trade, paid to the fee recipient by the locked position. Launching is free.</p>
+            <p className="mt-5 text-[12.5px] text-text-3">Plus the Uniswap pool&apos;s 1% fee on every trade, paid to the creator wallet by the locked position. Launching is free.</p>
           </div>
         </aside>
       </div>

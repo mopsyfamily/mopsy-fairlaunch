@@ -19,8 +19,8 @@ documented below.
 | R-04 | Info | `lockScheduleId` is 0 when there is no lock (also a real schedule id) | Documented |
 | R-05 | Info | `minTokensOut` and `lockDuration` are ignored when there is no buy | Documented |
 | R-06 | Info | Non-WHYPE quote assets can be allow-listed but every launch with them reverts | Documented |
-| R-07 | Info | The keeper's holder index can be inflated with dust transfers | Documented |
-| R-08 | Info | Unchecked `transfer` return values in the factory | Documented |
+| R-07 | Info | The keeper's holder index can be inflated with dust transfers | Pruning added in the follow-up ([FEE-CONFIG-REPORT.md](FEE-CONFIG-REPORT.md#r-07-and-r-08-from-17)) |
+| R-08 | Info | Unchecked `transfer` return values in the factory | Confirmed not exploitable (settlement checks balances); no change |
 | R-09 | Test | `test_noEscapeOpcodes` read embedded metadata as opcodes | **Fixed** (test) |
 
 ### R-01: The creator recovers most of its own launch-buy fees (Low, economic)

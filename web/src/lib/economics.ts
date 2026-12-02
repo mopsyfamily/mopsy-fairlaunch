@@ -47,14 +47,58 @@ export const PROTOCOL_FEE_BPS = 40;
 export const isFeeTier = (bps: number) => (FEE_TIERS as readonly number[]).includes(bps);
 
 /**
- * How the hook splits one side's trading fee, in bps of the gross trade: 0.4% protocol, then the holder share of
- * what is left (rewardBps of it), the rest to the fee recipient. The 1% LP fee is separate (see totalCostBps).
+ * How the hook splits one side's trading fee, in bps of the gross trade: 0.4% protocol, then the creator side to its
+ * destinations: holders (rewardBps of it), the recipient wallet (shareBps) and the creator wallet (the rest). `creator`
+ * is the whole creator side; `recipient` is the creator wallet's part. The 1% LP fee is separate (see totalCostBps).
  */
 export function feeSplit(tierBps: number, rewardBps: number, shareBps = 0) {
   const creator = tierBps - PROTOCOL_FEE_BPS;
   const holders = (creator * rewardBps) / 10_000;
   const share = (creator * shareBps) / 10_000;
   return { protocol: PROTOCOL_FEE_BPS, creator, holders, share, recipient: creator - holders - share };
+}
+
+/** Where the creator side of the trading fee can go (FairLaunchHook): one at 100%, or two with any split. */
+export const DESTINATIONS = ["creator", "holders", "recipient"] as const;
+export type Destination = (typeof DESTINATIONS)[number];
+export const DESTINATION_LABEL: Record<Destination, string> = {
+  creator: "Creator wallet",
+  holders: "Holder rewards",
+  recipient: "Recipient wallet",
+};
+
+/**
+ * The launch parameters for a choice of destinations: `chosen` in any order (one or two), `firstPct` the percentage
+ * (0-100, 0.01 steps) of the creator side to the first chosen in DESTINATIONS order; the second gets the rest.
+ * undefined when the choice can't be launched (none, three, or a split out of range).
+ */
+export function routeBps(chosen: readonly Destination[], firstPct: number) {
+  const sel = DESTINATIONS.filter((d) => chosen.includes(d));
+  if (sel.length < 1 || sel.length > 2) return undefined;
+  const first = sel.length === 1 ? 10_000 : Math.round(firstPct * 100);
+  if (!Number.isFinite(first) || first < 0 || first > 10_000) return undefined;
+  const bps: Record<Destination, number> = { creator: 0, holders: 0, recipient: 0 };
+  bps[sel[0]] = first;
+  if (sel[1]) bps[sel[1]] = 10_000 - first;
+  return { rewardBps: bps.holders, shareBps: bps.recipient, creatorBps: bps.creator };
+}
+
+/** FairLaunchFactory's rule: never three destinations, never over 100% (the creator wallet takes the remainder). */
+export const isValidRoute = (rewardBps: number, shareBps: number) =>
+  rewardBps >= 0 && shareBps >= 0 && rewardBps + shareBps <= 10_000 && (rewardBps === 0 || shareBps === 0 || rewardBps + shareBps === 10_000);
+
+/** A launched (or drafted) split, back to the destinations it pays, each with its bps of the creator side. */
+export function routeOf(rewardBps: number, shareBps: number): { destination: Destination; bps: number }[] {
+  const creatorBps = 10_000 - rewardBps - shareBps;
+  return (
+    [
+      ["creator", creatorBps],
+      ["holders", rewardBps],
+      ["recipient", shareBps],
+    ] as const
+  )
+    .filter(([, b]) => b > 0)
+    .map(([destination, bps]) => ({ destination, bps }));
 }
 
 /** What a trader pays in fees before price impact, in bps: the trading fee, then the 1% LP fee on the rest. */

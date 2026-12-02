@@ -23,11 +23,26 @@ they buy.
 5. Record the buy in the launch (`initialBuyQuote`, `initialBuyTokens`, `lockedTokens`, `lockScheduleId`,
    `lockUntil`) and emit `InitialBuy`.
 
-**Where the launch buy's fees go.** They are charged exactly as on any buy, but at that moment nobody holds tokens,
-so the holder part is refused and goes to the fee recipient with the rest of the creator side; the 1% LP fee accrues
-to the locked position and is collected to the fee recipient too. When the creator is its own fee recipient, its net
-cost is about the 0.4% protocol share plus any revenue share, not the full tier. The 10% cap is what bounds the launch
-buy, not its fees. The token page says so under "The creator's launch buy".
+### Where the launch buy's fees go
+
+They are charged exactly as on any buy: 0.4% to MOPSY (no exemption, no burn), the rest by the launch's route. But
+at that moment nobody holds tokens, so:
+- any holder part is refused and goes to the creator wallet;
+- the 1% LP fee accrues to the locked position and is collected to the creator wallet too.
+
+So when the creator wallet is the creator's own, its net cost is about 0.4% plus whatever goes to a recipient
+wallet, not the full tier. This recycling is kept on purpose and disclosed in the wizard's launch-buy step and on
+the token page ("The creator's launch buy"). The 10% cap bounds the launch buy, not its fees.
+
+| Route (2% tier, 1 HYPE launch buy) | MOPSY | Creator wallet | Recipient wallet |
+|---|---|---|---|
+| Creator 100% | 0.004 | 0.016 | |
+| Holders 100% | 0.004 | 0.016 (refused) | |
+| Recipient 100% | 0.004 | | 0.016 |
+| Holders 50 + recipient 50 | 0.004 | 0.008 (refused) | 0.008 |
+
+Plus the 1% LP fee (≈ 0.0098) to the creator wallet. Tested: `FeeDestinations.t.sol`,
+`test_launchBuy_everyRoute_protocolPaidAndRecycled`.
 
 Any failure reverts everything, including the HYPE. The pool exists only inside this transaction until it lands, so
 nobody can trade before the creator's buy. `minTokensOut` guards only against the transaction itself changing.

@@ -86,7 +86,7 @@ test.describe.serial("wizard metadata, presets and revenue share", () => {
     await ctx.close();
   });
 
-  test("launch with description, image, Standard preset and a 30% revenue share; all of it on chain and shown", async ({ browser }) => {
+  test("launch with description, image, Standard preset, holder rewards 70% and a 30% recipient wallet; all of it on chain and shown", async ({ browser }) => {
     const ctx = await browser.newContext();
     await prices(ctx, 50, 50);
     await injectWallet(ctx, TRADER);
@@ -105,15 +105,22 @@ test.describe.serial("wizard metadata, presets and revenue share", () => {
     await expect(p.getByLabel("Opening fully diluted value, in HYPE")).toHaveText("100");
     await cont(p).click();
     await p.getByRole("radiogroup", { name: "Buy fee" }).getByRole("radio", { name: "2%" }).click();
-    await p.getByLabel("To holders, % of your share").fill("50");
-    await p.getByLabel("Revenue share, % of your share").fill("30");
+    // Holder rewards 70% + recipient wallet 30%: no creator-wallet part. Never three at once.
+    await p.getByRole("checkbox", { name: "Holder rewards" }).check();
+    await expect(p.getByRole("checkbox", { name: "Recipient wallet" })).toBeDisabled();
+    await p.getByRole("checkbox", { name: "Creator wallet" }).uncheck();
+    await p.getByRole("checkbox", { name: "Recipient wallet" }).check();
+    await p.getByLabel("Holder rewards, % of your share").fill("70");
     await cont(p).click();
-    await expect(p.getByText("Enter the wallet that receives the share.")).toBeVisible();
-    await p.getByLabel("Share recipient").fill(PARTNER);
+    await expect(p.getByText("Enter the recipient wallet.")).toBeVisible();
+    await p.getByLabel("Recipient wallet address").fill(TRADER);
+    await expect(p.getByText("Must differ from the creator wallet.")).toBeVisible();
+    await p.getByLabel("Recipient wallet address").fill(PARTNER);
     const fees = p.locator('section[aria-labelledby="fees-title"]');
-    // 2% buy: creator side 1.6%, 50% to holders = 0.8%, 30% to the share = 0.48%, the recipient keeps 0.32%.
-    await expect(fees.getByRole("row", { name: /To the share recipient/ })).toContainText("0.48%");
-    await expect(fees.getByRole("row", { name: /^To your fee recipient/ })).toContainText("0.32%");
+    // 2% buy: creator side 1.6%, 70% to holders = 1.12%, 30% to the recipient wallet = 0.48%, nothing else.
+    await expect(fees.getByRole("row", { name: /To holder rewards/ })).toContainText("1.12%");
+    await expect(fees.getByRole("row", { name: /To the recipient wallet/ })).toContainText("0.48%");
+    await expect(fees.getByRole("row", { name: /^To the creator wallet/ })).toHaveCount(0);
     await cont(p).click();
     await cont(p).click(); // Pure Fair
     await expect(p.getByText("Standard: $5K → $80K FDV").first()).toBeVisible();
@@ -124,7 +131,7 @@ test.describe.serial("wizard metadata, presets and revenue share", () => {
     const l = await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "getLaunch", args: [n - 1n] });
     expect(l.shareBps).toBe(3000);
     expect(getAddress(l.shareRecipient)).toBe(getAddress(PARTNER));
-    expect(l.rewardBps).toBe(5000);
+    expect(l.rewardBps).toBe(7000);
     // The metadata rides in the launch transaction itself.
     const [ev] = await rpc.getContractEvents({ address: FACTORY, abi: fairLaunchFactoryAbi, eventName: "Launched", args: { id: n - 1n }, fromBlock: (await rpc.getBlockNumber()) - 5_000n });
     const tx = await rpc.getTransaction({ hash: ev.transactionHash });
@@ -147,7 +154,7 @@ test.describe.serial("wizard metadata, presets and revenue share", () => {
     await expect(q.getByText("Image failed verification")).toBeVisible();
     await expect(q.getByRole("img", { name: "META image" })).toHaveCount(0);
     await expect(p.getByText(/of the \$80,000 FDV milestone/)).toBeVisible();
-    await expect(p.getByText(/30% of the creator side to/)).toBeVisible();
+    await expect(p.getByText("Holder rewards 70% · Recipient wallet 30%")).toBeVisible();
     await ctx.close();
   });
 
@@ -168,7 +175,11 @@ test.describe.serial("wizard metadata, presets and revenue share", () => {
       expect((await r.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     }
     await cont(p).click();
-    await p.getByLabel("Revenue share, % of your share").fill("10");
+    await p.getByRole("checkbox", { name: "Recipient wallet" }).check();
+    await p.getByLabel("Creator wallet, % of your share").fill("90");
+    for (const c of await p.getByRole("checkbox").all()) {
+      expect((await c.locator("xpath=ancestor::label").boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
     expect(await p.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
     await ctx.close();
   });

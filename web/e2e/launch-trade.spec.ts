@@ -70,11 +70,14 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     await A.getByRole("button", { name: "Continue" }).click();
     await A.getByRole("radiogroup", { name: "Buy fee" }).getByRole("radio", { name: "2%" }).click();
     await A.getByRole("radiogroup", { name: "Sell fee" }).getByRole("radio", { name: "3%" }).click();
-    await A.getByLabel("To holders, % of your share").fill("50");
+    // Creator wallet + holder rewards, split 50/50 (the creator wallet is preselected).
+    await A.getByRole("checkbox", { name: "Holder rewards" }).check();
+    await A.getByLabel("Creator wallet, % of your share").fill("50");
     // Where the fees go: 0.4% protocol inside each tier, the rest split 50/50, and the 1% pool fee on top.
     const fees = A.locator('section[aria-labelledby="fees-title"]');
     await expect(fees.getByRole("row", { name: /MOPSY protocol/ })).toContainText("0.4%0.4%");
-    await expect(fees.getByRole("row", { name: /To holders/ })).toContainText("0.8%1.3%");
+    await expect(fees.getByRole("row", { name: /To holder rewards/ })).toContainText("0.8%1.3%");
+    await expect(fees.getByRole("row", { name: /^To the creator wallet/ })).toContainText("0.8%1.3%");
     await expect(fees.getByRole("row", { name: /Trader pays in total/ })).toContainText("≈ 2.98%≈ 3.97%");
     await A.getByRole("button", { name: "Continue" }).click();
     await A.getByRole("button", { name: "Continue" }).click(); // Pure Fair is the default

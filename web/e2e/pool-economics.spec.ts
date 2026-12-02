@@ -180,7 +180,7 @@ test.describe.serial("launch economics", () => {
     await continueBtn(p).click();
     await p.getByLabel(/Opening fully diluted value/).fill("10");
     await continueBtn(p).click();
-    await p.getByLabel("Fee recipient").fill(TRADER);
+    await p.getByLabel("Creator wallet address").fill(TRADER);
     await continueBtn(p).click();
     const step = p.locator('section[aria-labelledby="step-title"]');
     // Over the 10% cap (10 HYPE FDV on 1B: 10% costs ~1.13 HYPE).
@@ -231,7 +231,7 @@ test.describe.serial("launch economics", () => {
     }
     await p.getByLabel(/Opening fully diluted value/).fill("1000000");
     await continueBtn(p).click();
-    await p.getByLabel("Fee recipient").fill(TRADER);
+    await p.getByLabel("Creator wallet address").fill(TRADER);
     await continueBtn(p).click();
     await p.getByLabel("HYPE to spend at launch").fill("0.0000001");
     await p.locator("#lock-pct").fill("50");

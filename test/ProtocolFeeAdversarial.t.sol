@@ -259,7 +259,7 @@ contract ProtocolFeeInvariantTest is ForkBase {
         (p.buyFeeBps, p.sellFeeBps, p.rewardBps) = (100, 500, 5_000);
         (, LaunchToken a) = _launch(p);
         (p.buyFeeBps, p.sellFeeBps, p.rewardBps, p.shareBps, p.shareRecipient) =
-        (300, 200, 6_000, 3_000, makeAddr("partner"));
+        (300, 200, 7_000, 3_000, makeAddr("partner"));
         (, LaunchToken b) = _launch(p);
         address[3] memory u = [alice, bob, eve];
         h = new ProtocolFeeHandler(

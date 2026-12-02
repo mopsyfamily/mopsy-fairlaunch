@@ -28,9 +28,14 @@ import {LaunchToken} from "./LaunchToken.sol";
 /// completely or it reverts; when the quote is the unspecified side the fee is computed from the executed delta, so
 /// partial fills pay pro rata.
 /// Every fee is split: PROTOCOL_FEE_BPS (0.4% of the gross quote, whatever the tier) to the immutable
-/// ProtocolFeeVault, which forwards only to the MOPSY treasury Safe. Of the rest (the creator side), `rewardBps` is
-/// streamed to holders (LaunchToken.notifyReward), `shareBps` goes to the launch's optional share recipient, and the
-/// exact remainder to the launch's fee recipient. rewardBps + shareBps <= 100%. The Uniswap LP fee (1%, FairLaunchFactory.LP_FEE) is separate and charged by the pool.
+/// ProtocolFeeVault, which forwards only to the MOPSY treasury Safe. The rest (the creator side) goes to at most two
+/// of three destinations, fixed per launch: holder rewards (`rewardBps`, streamed by LaunchToken.notifyReward), the
+/// recipient wallet (`shareRecipient`, `shareBps`), and the creator wallet (`feeRecipient`, the exact remainder).
+/// Either one takes 100%, or two split it; three at once is refused, so nothing is left for a third. Rounding is
+/// floor per part, the remainder to the creator wallet, except holders + recipient (no creator part), where the
+/// recipient takes the remainder. A holder part the token refuses (no eligible holders yet, e.g. the creator's launch
+/// buy) goes to the creator wallet. The Uniswap LP fee (1%, FairLaunchFactory.LP_FEE) is separate and charged by the
+/// pool; the locked position's fees are collected to the creator wallet.
 /// `distribute` and `sweepProtocol` (both permissionless) only move already-allocated quote out of the PoolManager.
 /// Only the factory can register and initialize pools with this hook. No owner, no setters, no upgrade path.
 /// The hook never touches liquidity (no liquidity callbacks), so it cannot affect LP principal.
@@ -146,9 +151,11 @@ contract FairLaunchHook is IHooks, IUnlockCallback {
     function register(PoolKey calldata key, PoolConfig calldata cfg) external {
         if (msg.sender != factory) revert OnlyFactory();
         if (!isFeeTier(cfg.buyFeeBps) || !isFeeTier(cfg.sellFeeBps)) revert BadFeeTier();
+        uint256 split = uint256(cfg.rewardBps) + cfg.shareBps;
         if (
-            uint256(cfg.rewardBps) + cfg.shareBps > BPS || cfg.feeRecipient == address(0)
+            split > BPS || (cfg.rewardBps != 0 && cfg.shareBps != 0 && split != BPS) || cfg.feeRecipient == address(0)
                 || cfg.launchToken == address(0) || (cfg.shareBps == 0) != (cfg.shareRecipient == address(0))
+                || cfg.shareRecipient == cfg.feeRecipient
         ) revert InvalidConfig();
         if (Currency.unwrap(cfg.quote) != whype) revert InvalidConfig();
         if (address(key.hooks) != address(this)) revert InvalidConfig();
@@ -262,8 +269,12 @@ contract FairLaunchHook is IHooks, IUnlockCallback {
         uint256 creatorSide = fee - protocol;
         Pending memory pend = _pending[id];
         pend.fees += creatorSide.toUint128();
-        if (c.shareBps != 0) pendingShareFees[id] += creatorSide * c.shareBps / BPS;
         uint256 toHolders = creatorSide * c.rewardBps / BPS;
+        if (c.shareBps != 0) {
+            // Holders + recipient (no creator part): the recipient takes the exact remainder, so the creator wallet
+            // gets nothing it wasn't configured for (refused holder parts aside).
+            pendingShareFees[id] += c.rewardBps != 0 ? creatorSide - toHolders : creatorSide * c.shareBps / BPS;
+        }
         // Refused (too little eligible supply) -> fee recipient, never the protocol.
         if (toHolders != 0 && LaunchToken(c.launchToken).notifyReward(toHolders)) {
             pend.holders += toHolders.toUint128();

@@ -121,7 +121,7 @@ test.describe.serial("total supply", () => {
     await p.getByRole("button", { name: "Continue" }).click();
     await p.getByLabel(/Opening fully diluted value/).fill("10");
     await p.getByRole("button", { name: "Continue" }).click();
-    await p.getByLabel("Fee recipient").fill(TRADER); // no wallet in this context
+    await p.getByLabel("Creator wallet address").fill(TRADER); // no wallet in this context
     for (let i = 0; i < 2; i++) await p.getByRole("button", { name: "Continue" }).click();
     await expect(p.getByRole("heading", { name: "On the record", level: 2 })).toBeVisible();
     await expect(stepPanel(p).getByText("21,000,000", { exact: true })).toBeVisible();

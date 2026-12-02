@@ -138,20 +138,23 @@ export async function runKeeper(opts) {
     state.factoryScannedTo = head;
   }
 
-  /** @type {{ minPayout: bigint, gasPrice: bigint, balance: bigint | undefined, held: string | undefined, launches: { id: bigint, token: string, holders: number, payable: number, toPay: bigint, distribute: boolean }[], protocol: bigint, vault: bigint }} */
+  /** @type {{ minPayout: bigint, gasPrice: bigint, balance: bigint | undefined, held: string | undefined, launches: { id: bigint, token: string, holders: number, pruned: number, payable: number, toPay: bigint, distribute: boolean }[], protocol: bigint, vault: bigint }} */
   const plan = { minPayout, gasPrice, balance, held, launches: [], protocol: 0n, vault: 0n };
   for (let id = 0n; id < n; id++) {
-    const entry = { id, token: "", holders: 0, payable: 0, toPay: 0n, distribute: false };
+    const entry = { id, token: "", holders: 0, pruned: 0, payable: 0, toPay: 0n, distribute: false };
     plan.launches.push(entry);
     try {
       const l = await client.readContract({ address: factory, abi: factoryAbi, functionName: "getLaunch", args: [id] });
       entry.token = l.token;
       // 1. Creator-side fees: fee recipient, share recipient, holders' part to the token.
       const pending = await client.readContract({ address: hook, abi: hookAbi, functionName: "pendingFees", args: [l.poolId] });
-      if (pending > minPayout) {
+      // A distribute leaves up to 2 wei behind (1 per paid wallet bucket): compare only what it can pay, or a pool
+      // with nothing new would get a no-op transaction every pass.
+      if (pending > 2n && pending - 2n >= minPayout) {
         entry.distribute = true;
         await send({ address: hook, abi: hookAbi, functionName: "distribute", args: [l.poolId] });
       }
+      // No holder allocation: the token has no reward path, so there is nothing to index or pay (no reads, no sends).
       if (l.rewardBps === 0) continue;
 
       // 2. Holder index: every address that ever received the token, scanned incrementally.
@@ -188,6 +191,16 @@ export async function runKeeper(opts) {
         candidates.map((h) => ({ address: l.token, abi: tokenAbi, functionName: "claimable", args: [h] })),
       );
       const due = candidates.filter((_, i) => owed[i] >= minPayout && owed[i] > 0n);
+      // Prune addresses owed nothing that hold nothing: they can't earn until they receive tokens again, and that
+      // transfer re-indexes them (the scan is incremental from the cursor). Keeps the index from growing with churn.
+      const idle = candidates.filter((_, i) => owed[i] === 0n);
+      const balances = await reads(client, idle.map((h) => ({ address: l.token, abi: erc20Abi, functionName: "balanceOf", args: [h] })));
+      const gone = new Set(idle.filter((_, i) => balances[i] === 0n));
+      if (gone.size) {
+        t.holders = t.holders.filter((h) => !gone.has(h));
+        t.contracts = t.contracts.filter((h) => !gone.has(h));
+      }
+      entry.pruned = gone.size;
       entry.holders = t.holders.length;
       entry.payable = due.length;
       entry.toPay = owed.reduce((s, a) => (a >= minPayout ? s + a : s), 0n);
@@ -202,10 +215,11 @@ export async function runKeeper(opts) {
   try {
     const vault = await client.readContract({ address: hook, abi: hookAbi, functionName: "protocolVault" });
     plan.protocol = await client.readContract({ address: hook, abi: hookAbi, functionName: "pendingProtocol" });
-    if (plan.protocol > minPayout) await send({ address: hook, abi: hookAbi, functionName: "sweepProtocol" });
+    if (plan.protocol > 1n && plan.protocol - 1n >= minPayout) await send({ address: hook, abi: hookAbi, functionName: "sweepProtocol" });
     const whype = await client.readContract({ address: vault, abi: vaultAbi, functionName: "whype" });
     plan.vault = await client.readContract({ address: whype, abi: erc20Abi, functionName: "balanceOf", args: [vault] });
-    if (plan.vault > 0n) await send({ address: vault, abi: vaultAbi, functionName: "forward" });
+    // Only when worth a transaction: dust sent to the vault must not cost the keeper a send every pass.
+    if (plan.vault >= minPayout && plan.vault > 0n) await send({ address: vault, abi: vaultAbi, functionName: "forward" });
   } catch (e) {
     errors.push({ id: "protocol", error: String(e?.shortMessage ?? e?.message ?? e) });
     alert("error", `Keeper: protocol sweep/forward failed (${errors.at(-1).error}).`, {});
@@ -216,7 +230,7 @@ export async function runKeeper(opts) {
     if (after < opts.minBalance) alert("critical", `Keeper wallet low after this pass: ${after} wei. Top it up with HYPE.`, { balance: String(after) });
   }
   for (const e of plan.launches) {
-    log(`launch ${e.id} ${e.token}: ${e.holders} holders indexed, ${e.payable} owed >= min (${e.toPay} wei)${e.distribute ? ", distribute" : ""}`);
+    log(`launch ${e.id} ${e.token}: ${e.holders} holders indexed${e.pruned ? ` (${e.pruned} pruned)` : ""}, ${e.payable} owed >= min (${e.toPay} wei)${e.distribute ? ", distribute" : ""}`);
   }
   log(`protocol: ${plan.protocol} wei pending in the hook, ${plan.vault} in the vault; min payout ${minPayout} wei`);
   log(wallet ? `sent ${sent.length} transaction(s), ${errors.length} error(s)` : `dry run${held ? ` (held: ${held})` : ""}: nothing sent`);

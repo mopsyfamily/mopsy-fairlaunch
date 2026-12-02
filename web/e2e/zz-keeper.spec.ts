@@ -13,7 +13,8 @@ import { loadState, runKeeper, saveState } from "../scripts/keeper.mjs";
 /**
  * The production keeper on the fork: holders who never send a transaction receive their WHYPE; a crash mid-pass
  * recovers without paying anyone twice; the holder index is incremental; gas caps and a low keeper balance hold sends
- * back with an alert; fees are conserved and routed to the share recipient and, through the vault, the treasury.
+ * back with an alert; fees are conserved and routed to the recipient wallet and, through the vault, the treasury; holders who leave are
+ * pruned; launches without holder rewards are never indexed.
  * Named zz- so it runs after the specs that expect launch ids 0 and 1.
  */
 const FACTORY = getAddress(process.env.E2E_FACTORY ?? "0x0000000000000000000000000000000000000000");
@@ -53,7 +54,7 @@ const owedAll = (list: Address[]) => Promise.all(list.map((h) => rpc.readContrac
 test.describe.serial("keeper on the fork", () => {
   test.setTimeout(240_000);
 
-  test("setup: a launch with holder rewards and a 30% revenue share; trades; 20 holders by transfer", async () => {
+  test("setup: holder rewards 70% + recipient wallet 30%; trades; 20 holders by transfer", async () => {
     const w = createWalletClient({ account: CREATOR, transport: forkTransport() });
     const params = {
       name: "Keeper Check",
@@ -63,7 +64,7 @@ test.describe.serial("keeper on the fork", () => {
       startTick: -184_200,
       buyFeeBps: 300,
       sellFeeBps: 200,
-      rewardBps: 5_000,
+      rewardBps: 7_000,
       feeRecipient: CREATOR,
       shareRecipient: PARTNER,
       shareBps: 3_000,
@@ -113,11 +114,15 @@ test.describe.serial("keeper on the fork", () => {
       expect(await bal(WHYPE, list[i]), `holder ${i}`).toBe(before[i] + owed[i]); // exactly once, straight to the wallet
     }
     expect(await bal(WHYPE, KEEPER)).toBe(0n);
-    // The index holds every address that ever received the token, read independently from the logs.
+    // The index holds every address that ever received the token and still holds or is owed anything, read
+    // independently from the logs (addresses holding and owed nothing may have been pruned).
     const logs = await rpc.getContractEvents({ address: token, abi: launchTokenAbi, eventName: "Transfer", fromBlock: (await rpc.getBlockNumber()) - 20_000n });
-    const recipients = new Set(logs.map((l) => getAddress(l.args.to!)));
+    const recipients = [...new Set(logs.map((l) => getAddress(l.args.to!)))];
     const indexed = new Set(loadState(statePath).tokens[token].holders);
-    for (const r of recipients) expect(indexed.has(r), r).toBe(true);
+    for (const r of recipients) {
+      const live = (await bal(token, r)) > 0n || (await rpc.readContract({ address: token, abi: launchTokenAbi, functionName: "claimable", args: [r] })) > 0n;
+      if (live) expect(indexed.has(r), r).toBe(true);
+    }
   });
 
   test("no double payouts on a rerun; the index grows incrementally from its cursor", async () => {
@@ -196,5 +201,44 @@ test.describe.serial("keeper on the fork", () => {
     const forwarded = await rpc.readContract({ address: vault, abi: protocolFeeVaultAbi, functionName: "totalForwarded", args: [WHYPE] });
     expect(forwarded).toBeGreaterThan(0n);
     expect(await bal(WHYPE, treasury)).toBeGreaterThanOrEqual(forwarded);
+  });
+
+  test("holders who leave are pruned, and come back when they receive tokens again", async () => {
+    const leaver = fresh(5);
+    await anvil.impersonateAccount({ address: leaver });
+    await anvil.setBalance({ address: leaver, value: parseEther("1") });
+    const wl = createWalletClient({ account: leaver, transport: forkTransport() });
+    await rpc.waitForTransactionReceipt({ hash: await wl.writeContract({ chain: null, address: token, abi: launchTokenAbi, functionName: "transfer", args: [BUYERS[0], await bal(token, leaver)] }) });
+    await run(); // pays what it was still owed
+    await run(); // now nothing held, nothing owed: pruned
+    expect(loadState(statePath).tokens[token].holders).not.toContain(leaver);
+    const w0 = createWalletClient({ account: BUYERS[0], transport: forkTransport() });
+    await rpc.waitForTransactionReceipt({ hash: await w0.writeContract({ chain: null, address: token, abi: launchTokenAbi, functionName: "transfer", args: [leaver, (await bal(token, BUYERS[0])) / 100n] }) });
+    await run();
+    expect(loadState(statePath).tokens[token].holders).toContain(leaver);
+    await anvil.stopImpersonatingAccount({ address: leaver });
+  });
+
+  test("a launch with no holder allocation: fees distributed, nothing indexed, no payout transactions", async () => {
+    const w = createWalletClient({ account: CREATOR, transport: forkTransport() });
+    const params = { name: "NoHolders", symbol: "NOH", totalSupply: 10n ** 27n, quote: WHYPE, startTick: -184_200, buyFeeBps: 200, sellFeeBps: 200, rewardBps: 0, feeRecipient: CREATOR, shareRecipient: PARTNER, shareBps: 5_000, lockBps: 0, lockDuration: 0, minTokensOut: 0n } as const;
+    const { request, result } = await rpc.simulateContract({ account: CREATOR, address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "launch", args: [params] });
+    await rpc.waitForTransactionReceipt({ hash: await w.writeContract({ ...request, chain: null }) });
+    const [nid, ntoken] = result;
+    await trade(FACTORY, nid, BUYERS[1], "buy", parseEther("2"));
+    await trade(FACTORY, nid, BUYERS[2], "buy", parseEther("1"));
+    await warp(3_605);
+    const partner0 = await bal(WHYPE, PARTNER);
+    const r = await run();
+    expect(r.errors).toEqual([]);
+    const mine = r.plan.launches.find((e: { id: bigint }) => e.id === nid)!;
+    expect(mine.distribute).toBe(true);
+    expect(mine.holders).toBe(0);
+    expect(loadState(statePath).tokens[ntoken]).toBeUndefined();
+    expect(r.sent.filter((s: { fn: string }) => s.fn === "payout")).toHaveLength(0);
+    expect(await bal(WHYPE, PARTNER)).toBeGreaterThan(partner0);
+    // Nothing more to do: the next pass sends nothing for it.
+    const again = await run();
+    expect(again.plan.launches.find((e: { id: bigint }) => e.id === nid)!.distribute).toBe(false);
   });
 });
