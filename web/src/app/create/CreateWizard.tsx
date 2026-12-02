@@ -18,6 +18,8 @@ import { useQuoteAssets } from "@/lib/hooks";
 import { MAX_ALLOCATIONS, MAX_FEE_BPS, fdvAtTick, fmtNum, pct, startTickFor } from "@/lib/mopsy";
 import { RewardRules } from "@/components/RewardRules";
 import { MarketField } from "@/components/MarketField";
+import { PoolEconomics, SupplyBreakdown } from "@/components/LaunchEconomics";
+import { priceAtTick, splitSupply, vestingText } from "@/lib/economics";
 
 type Alloc = { beneficiary: string; percent: string; cliffDays: string; vestDays: string };
 const DAY = 86_400;
@@ -112,6 +114,13 @@ export default function CreateWizard() {
   const feeTo = (recipient || address || "") as string;
   const allocBps = flexible ? allocs.reduce((s, a) => s + bps(a.percent || "0"), 0) : 0;
   const linkCheck = checkLinks(links);
+  // Live economics, computed as the factory will: exact token amounts for the current supply and split.
+  // Display uses each share clamped to a finite, non-negative bps (validation below still sees the raw input), so a
+  // half-typed or invalid share never shows NaN or amounts that disagree with their percentages.
+  const allocList = flexible ? allocs.map((a) => Math.max(0, bps(a.percent || "0") || 0)) : [];
+  const shownBps = Math.min(allocList.reduce((s, b) => s + b, 0), 10_000);
+  const split = supplyCheck.ok && shownBps <= 5_000 ? splitSupply(supplyCheck.wei, allocList) : undefined;
+  const poolBps = 10_000 - shownBps;
 
   const errors: Record<string, string | undefined> = {
     name: !name.trim() ? "Required." : undefined,
@@ -134,9 +143,12 @@ export default function CreateWizard() {
             ? "Every allocation needs a valid address."
             : allocs.some((a) => !(bps(a.percent) > 0))
               ? "Every allocation needs a share above 0%."
-              : allocs.some((a) => !(Number(a.cliffDays || 0) * DAY + Number(a.vestDays || 0) * DAY > 0))
-                ? "Every allocation must be locked or vested: set a cliff or a vesting period."
-                : undefined,
+              : allocs.some((a) => [a.cliffDays, a.vestDays].some((d) => !(Number(d || 0) >= 0)))
+                ? "Cliff and vesting must be zero or more days."
+                : // Same rounding as params(): a cliff that rounds to 0 s is no lock at all.
+                  allocs.some((a) => !(Math.round(Number(a.cliffDays || 0) * DAY) + Math.round(Number(a.vestDays || 0) * DAY) > 0))
+                  ? "Every allocation must be locked or vested: set a cliff or a vesting period."
+                  : undefined,
   };
   const stepKeys: string[][] = [["name", "symbol", "supply", "links"], ["quote", "fdv"], ["buyFee", "sellFee", "holderShare", "recipient"], ["allocs"], []];
   const stepOk = (i: number) => stepKeys[i].every((k) => !errors[k]);
@@ -201,7 +213,7 @@ export default function CreateWizard() {
     ["Opening value", openFdv ? `${fmtNum(openFdv, 4)} ${HYPE_MARKET.symbol}` : "—"],
     ["Buy / sell fee", `${pct(bps(buyFee) || 0)} / ${pct(bps(sellFee) || 0)}`],
     ["To holders", `${pct(bps(holderShare) || 0)} of fees`],
-    ["Liquidity", `${pct(10_000 - allocBps)}, locked forever`],
+    ["Liquidity", `${pct(poolBps)}, locked forever`],
     ["Mode", flexible ? `Flexible · ${allocs.length} allocation${allocs.length === 1 ? "" : "s"}` : "Pure Fair"],
     ["Links", hasLinks(linkCheck.links) ? `${linkEntries(linkCheck.links).length} in the launch transaction` : "None"],
   ];
@@ -271,26 +283,7 @@ export default function CreateWizard() {
                     <Field label={`Opening fully diluted value, in ${HYPE_MARKET.symbol}`} error={show("fdv")}>
                       <input className="field num" inputMode="decimal" aria-invalid={!!show("fdv")} value={fdv} onChange={(e) => setFdv(e.target.value.replace(/[^0-9.]/g, ""))} placeholder="Amount" />
                     </Field>
-                    {openFdv !== undefined && (
-                      <div className="grid gap-4 rounded-2xl border border-line p-5 sm:grid-cols-3">
-                        <div>
-                          <p className="label">Opening price</p>
-                          <p className="num mt-1.5 text-[17px]">
-                            {fmtNum(openFdv / supplyN, 6)} <span className="text-text-3">{HYPE_MARKET.symbol}</span>
-                          </p>
-                        </div>
-                        <div>
-                          <p className="label">Opens at</p>
-                          <p className="num mt-1.5 text-[17px]">
-                            {fmtNum(openFdv, 4)} <span className="text-text-3">{HYPE_MARKET.symbol}</span>
-                          </p>
-                        </div>
-                        <div>
-                          <p className="label">Start tick</p>
-                          <p className="num mt-1.5 text-[17px]">{tick}</p>
-                        </div>
-                      </div>
-                    )}
+                    <PoolEconomics price={tick !== undefined ? priceAtTick(tick, HYPE_MARKET.decimals) : undefined} fdv={openFdv} tick={tick} split={split} poolBps={poolBps} />
                   </>
                 )}
 
@@ -363,13 +356,21 @@ export default function CreateWizard() {
                     {/* The split, drawn to scale: pool always at least half. */}
                     <div>
                       <div className="flex h-2 overflow-hidden rounded-full bg-white/[0.06]" aria-hidden>
-                        <div className="bg-copper transition-[width] duration-500" style={{ width: `${(10_000 - Math.min(allocBps, 10_000)) / 100}%` }} />
-                        <div className="bg-silver/60 transition-[width] duration-500" style={{ width: `${Math.min(allocBps, 10_000) / 100}%` }} />
+                        <div className="bg-copper transition-[width] duration-500" style={{ width: `${poolBps / 100}%` }} />
+                        <div className="bg-silver/60 transition-[width] duration-500" style={{ width: `${shownBps / 100}%` }} />
                       </div>
-                      <p className="num mt-2 text-[13px] text-text-2">
-                        Pool {pct(10_000 - allocBps)} · allocations {pct(allocBps)}
-                      </p>
                     </div>
+                    {split ? (
+                      <SupplyBreakdown
+                        split={split}
+                        poolBps={poolBps}
+                        allocations={allocs.map((a, i) => ({ beneficiary: a.beneficiary, bps: allocList[i], schedule: vestingText(Number(a.cliffDays || 0), Number(a.vestDays || 0)) }))}
+                      />
+                    ) : (
+                      <p className="num text-[13px] text-text-2">
+                        Pool {pct(poolBps)} · allocations {pct(shownBps)}
+                      </p>
+                    )}
                   </>
                 )}
 

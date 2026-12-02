@@ -50,7 +50,7 @@ test.describe.serial("market (paired with)", () => {
       // Single row, same height as the other fields.
       expect((await market(p).boundingBox())!.height).toBeLessThanOrEqual(48);
       await p.getByLabel(/Opening fully diluted value, in HYPE/).fill("10");
-      await expect(p.getByText("Opening price")).toBeVisible();
+      await expect(p.locator('section[aria-labelledby="economics-title"]').getByText("Opening price", { exact: true })).toBeVisible();
       expect(await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
       await ctx.close();
     }
