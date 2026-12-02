@@ -100,18 +100,16 @@ contract AuditFixesForkTest is ForkBase {
         ];
     }
 
-    /// L-01: an allocation to the PoolManager was released (permissionless) inside an attacker's unlock and
-    /// credited to the attacker by sync/settle. Every infrastructure address is now refused as a beneficiary.
-    function test_L01_allocationToInfrastructureRefused() public {
-        address[8] memory infra = _infrastructure();
-        for (uint256 i; i < infra.length; ++i) {
-            FairLaunchFactory.LaunchParams memory p = _params(WHYPE);
-            p.allocations = new FairLaunchFactory.Allocation[](1);
-            p.allocations[0] = FairLaunchFactory.Allocation(infra[i], 1_000, 1 days, 0);
-            vm.prank(creator);
-            vm.expectRevert(FairLaunchFactory.BadAllocations.selector);
-            factory.launch(p);
-        }
+    /// L-01: an allocation to the PoolManager was released (permissionless) inside an attacker's unlock and credited
+    /// to the attacker by sync/settle. Allocations no longer exist: the only vault schedule is the launching address's
+    /// own lock, so no infrastructure address can ever be a beneficiary.
+    function test_L01_onlyScheduleIsTheLaunchersOwnLock() public {
+        FairLaunchFactory.LaunchParams memory p = _params(WHYPE);
+        p.lockBps = 10_000;
+        p.lockDuration = 1 days;
+        (uint256 id,,) = _launchBuy(p, 1 ether);
+        VestingVault.Schedule memory s = factory.vault().getSchedule(factory.getLaunch(id).lockScheduleId);
+        assertEq(s.beneficiary, creator);
     }
 
     /// L-01: fees sent to infrastructure are stranded (or skimmable from the PoolManager). Refused as recipient.
@@ -126,24 +124,20 @@ contract AuditFixesForkTest is ForkBase {
         }
     }
 
-    /// The original exploit path, now closed at launch time.
+    /// The original exploit path: the skim cannot divert a lock's release, which only ever pays the creator.
     function test_L01_poolManagerSkimPathClosed() public {
         FairLaunchFactory.LaunchParams memory p = _params(WHYPE);
-        p.allocations = new FairLaunchFactory.Allocation[](1);
-        p.allocations[0] = FairLaunchFactory.Allocation(address(pm), 1_000, 1 days, 0);
-        vm.prank(creator);
-        vm.expectRevert(FairLaunchFactory.BadAllocations.selector);
-        factory.launch(p);
-        // An ordinary beneficiary is unaffected, and the skim cannot divert its release.
-        p.allocations[0] = FairLaunchFactory.Allocation(treasury, 1_000, 1 days, 0);
-        (, LaunchToken t) = _launch(p);
+        p.lockBps = 10_000;
+        p.lockDuration = 1 days;
+        (uint256 id, LaunchToken t, uint256 bought) = _launchBuy(p, 1 ether);
+        uint256 sid = factory.getLaunch(id).lockScheduleId;
         vm.warp(vm.getBlockTimestamp() + 1 days);
         VaultSkimmer s = new VaultSkimmer(pm, factory.vault());
         vm.prank(eve);
-        vm.expectRevert(); // release goes to the treasury, so settle credits nothing and take underflows
-        s.run(address(t), 0);
-        factory.vault().release(0);
-        assertEq(IERC20(address(t)).balanceOf(treasury), SUPPLY / 10);
+        vm.expectRevert(); // release goes to the creator, so settle credits nothing and take underflows
+        s.run(address(t), sid);
+        factory.vault().release(sid);
+        assertEq(IERC20(address(t)).balanceOf(creator), bought);
     }
 
     /// M-01: before the fix the attacker got back 90.5% of the hook fee it paid (all of it was holder share).

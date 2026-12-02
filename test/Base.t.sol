@@ -85,7 +85,19 @@ abstract contract ForkBase is Test {
     function _launch(FairLaunchFactory.LaunchParams memory p) internal returns (uint256 id, LaunchToken t) {
         vm.prank(creator);
         address a;
-        (id, a) = factory.launch(p);
+        (id, a,) = factory.launch(p);
+        t = LaunchToken(a);
+    }
+
+    /// Launch with the creator's initial buy of `value` HYPE (sent as msg.value). Returns the tokens it bought.
+    function _launchBuy(FairLaunchFactory.LaunchParams memory p, uint256 value)
+        internal
+        returns (uint256 id, LaunchToken t, uint256 bought)
+    {
+        vm.deal(creator, creator.balance + value);
+        vm.prank(creator);
+        address a;
+        (id, a, bought) = factory.launch{value: value}(p);
         t = LaunchToken(a);
     }
 

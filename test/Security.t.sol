@@ -82,9 +82,9 @@ contract SecurityForkTest is ForkBase {
     /// Locked or vesting tokens and every infrastructure address are excluded, permanently.
     function test_rewards_exclusionsFixed() public {
         FairLaunchFactory.LaunchParams memory p = _params(WHYPE);
-        p.allocations = new FairLaunchFactory.Allocation[](1);
-        p.allocations[0] = FairLaunchFactory.Allocation(creator, 4_000, 1 days, 0);
-        (uint256 id, LaunchToken t) = _launch(p);
+        p.lockBps = 10_000; // the creator's whole launch buy is locked
+        p.lockDuration = 1 days;
+        (uint256 id, LaunchToken t,) = _launchBuy(p, 1 ether);
         address[7] memory ex = [
             address(pm),
             address(posm),
@@ -96,15 +96,16 @@ contract SecurityForkTest is ForkBase {
         ];
         for (uint256 i; i < ex.length; ++i) assertTrue(t.isExcluded(ex[i]));
         assertEq(t.eligibleSupply(), 0, "vault + pool hold everything");
+        uint256 sid = factory.getLaunch(id).lockScheduleId;
         _fundWhype(alice, 1 ether);
         _swap(alice, id, true, -1 ether);
         _fundWhype(bob, 1 ether);
         _swap(bob, id, true, -1 ether);
         assertEq(t.claimable(address(factory.vault())), 0);
         assertEq(t.claimable(address(pm)), 0);
-        // Released allocation becomes eligible from release onward only.
+        // Released lock becomes eligible from release onward only.
         vm.warp(vm.getBlockTimestamp() + 1 days);
-        factory.vault().release(0);
+        factory.vault().release(sid);
         assertEq(t.claimable(creator), 0);
         _fundWhype(eve, 1 ether);
         _swap(eve, id, true, -1 ether);
