@@ -9,6 +9,7 @@ import {PoolId} from "@uniswap/v4-core/src/types/PoolId.sol";
 import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
 import {FairLaunchFactory} from "../src/FairLaunchFactory.sol";
 import {FairLaunchHook} from "../src/FairLaunchHook.sol";
+import {ProtocolFeeVault} from "../src/ProtocolFeeVault.sol";
 import {LaunchToken} from "../src/LaunchToken.sol";
 import {Elysium} from "../src/Elysium.sol";
 
@@ -103,7 +104,7 @@ contract ProtocolFeeForkTest is ForkBase {
         assertEq(hook.pendingFees(pid), 0.016 ether);
         hook.distribute(pid);
         assertEq(IERC20(WHYPE).balanceOf(feeRecipient), 0.016 ether - 1); // 1 wei stays in the hook
-        assertEq(IERC20(WHYPE).balanceOf(treasury), 0, "distribute never pays the treasury");
+        assertEq(IERC20(WHYPE).balanceOf(address(feeVault)), 0, "distribute never pays the treasury");
     }
 
     // ───────────────────────── payout ─────────────────────────
@@ -122,7 +123,7 @@ contract ProtocolFeeForkTest is ForkBase {
         emit FairLaunchHook.ProtocolFeesSwept(owed - 1);
         vm.prank(eve); // a stranger
         assertEq(hook.sweepProtocol(), owed - 1, "all but the 1 wei that keeps the slot warm");
-        assertEq(IERC20(WHYPE).balanceOf(treasury), owed - 1);
+        assertEq(IERC20(WHYPE).balanceOf(address(feeVault)), owed - 1);
         assertEq(IERC20(WHYPE).balanceOf(eve), 0, "the caller gets nothing");
         assertEq(IERC20(WHYPE).balanceOf(address(hook)), 0, "nothing stays in the hook");
         assertEq(hook.pendingProtocol(), 1, "1 wei kept: the next swap writes a warm slot");
@@ -131,7 +132,7 @@ contract ProtocolFeeForkTest is ForkBase {
 
         (uint256 toRecipient, uint256 toHolders) = hook.distribute(pid);
         assertEq(toRecipient + toHolders, creatorSide - 1);
-        assertEq(IERC20(WHYPE).balanceOf(treasury), owed - 1, "distribute pays the treasury nothing");
+        assertEq(IERC20(WHYPE).balanceOf(address(feeVault)), owed - 1, "distribute pays the treasury nothing");
         assertEq(pm.balanceOf(address(hook), uint256(uint160(WHYPE))), 2, "only the two kept wei, both backed");
     }
 
@@ -177,7 +178,55 @@ contract ProtocolFeeForkTest is ForkBase {
         swept += hook.sweepProtocol();
         assertEq(swept + hook.pendingProtocol(), protocolTotal, "every protocol wei swept or still owed");
         assertLe(hook.pendingProtocol(), 1, "a sweep keeps at most the 1 wei that keeps the slot warm");
+        assertEq(IERC20(WHYPE).balanceOf(address(feeVault)), swept);
+    }
+
+    // ───────────────────────── protocol fee vault ─────────────────────────
+
+    /// Hook -> vault -> treasury Safe, all permissionless; the vault's totals reconcile with the hook's sweeps.
+    function test_vault_forwardsOnlyToTheTreasury_withPublicTotals() public {
+        (uint256 id, LaunchToken t) = _launchWith(200, 300, 0);
+        _fundWhype(alice, 10 ether);
+        _swap(alice, id, true, -10 ether);
+        _swap(alice, id, false, -int256(t.balanceOf(alice) / 2));
+        uint256 swept = hook.sweepProtocol();
+        assertEq(IERC20(WHYPE).balanceOf(address(feeVault)), swept, "the hook pays the vault, never the Safe directly");
+        assertEq(feeVault.totalReceived(IERC20(WHYPE)), swept);
+
+        vm.expectEmit(address(feeVault));
+        emit ProtocolFeeVault.Forwarded(IERC20(WHYPE), swept, swept);
+        vm.prank(eve); // anyone
+        assertEq(feeVault.forward(), swept);
         assertEq(IERC20(WHYPE).balanceOf(treasury), swept);
+        assertEq(IERC20(WHYPE).balanceOf(eve), 0);
+        assertEq(feeVault.totalForwarded(IERC20(WHYPE)), swept);
+        assertEq(feeVault.totalReceived(IERC20(WHYPE)), swept);
+        assertEq(feeVault.forward(), 0, "nothing held: a no-op");
+
+        // A second round accumulates; a stray token sent by mistake can only reach the treasury too.
+        _swap(alice, id, true, -1 ether);
+        uint256 swept2 = hook.sweepProtocol();
+        feeVault.forward();
+        assertEq(feeVault.totalForwarded(IERC20(WHYPE)), swept + swept2);
+        assertEq(IERC20(WHYPE).balanceOf(treasury), swept + swept2);
+        vm.prank(alice);
+        t.transfer(address(feeVault), 1 ether);
+        assertEq(feeVault.forwardToken(IERC20(address(t))), 1 ether);
+        assertEq(t.balanceOf(treasury), 1 ether);
+    }
+
+    function test_vault_constructorAndNoControls() public {
+        vm.expectRevert(ProtocolFeeVault.ZeroAddress.selector);
+        new ProtocolFeeVault(IERC20(WHYPE), address(0));
+        vm.expectRevert(ProtocolFeeVault.ZeroAddress.selector);
+        new ProtocolFeeVault(IERC20(makeAddr("no-code")), treasury);
+        assertEq(address(feeVault.whype()), WHYPE);
+        assertEq(feeVault.treasury(), treasury);
+        // Native HYPE is refused (no receive): nothing can arrive that the vault could not forward.
+        vm.deal(eve, 1 ether);
+        vm.prank(eve);
+        (bool ok,) = address(feeVault).call{value: 1 ether}("");
+        assertFalse(ok);
     }
 
     // ───────────────────────── configuration ─────────────────────────
@@ -196,7 +245,8 @@ contract ProtocolFeeForkTest is ForkBase {
 
     /// No owner, no setter: the treasury, the protocol rate and the tiers are fixed at deployment.
     function test_noFeeControls() public view {
-        assertEq(hook.treasury(), treasury);
+        assertEq(hook.protocolVault(), address(feeVault));
+        assertEq(feeVault.treasury(), treasury);
         assertEq(hook.whype(), WHYPE);
         assertEq(hook.PROTOCOL_FEE_BPS(), 40);
         assertEq(uint160(address(hook)) & Hooks.ALL_HOOK_MASK, Elysium.HOOK_FLAGS);
@@ -237,7 +287,7 @@ contract ProtocolFeeForkTest is ForkBase {
         assertApproxEqAbs(t.balanceOf(feeRecipient) - tokBefore, sold / 100, 1e6, "LP fee: 1% of tokens sold");
 
         hook.sweepProtocol();
-        assertApproxEqAbs(IERC20(WHYPE).balanceOf(treasury), 0.4 ether + (received + sellFee) * 40 / 10_000, 1);
+        assertApproxEqAbs(IERC20(WHYPE).balanceOf(address(feeVault)), 0.4 ether + (received + sellFee) * 40 / 10_000, 1);
         // Round trip on the same curve: price impact cancels, so the trader keeps 0.98 x 0.99 of each leg, ~94.13%.
         assertApproxEqRel(received, 94.128804 ether, 0.0001e18);
     }

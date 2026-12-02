@@ -228,7 +228,7 @@ contract LaunchE2ETest is ForkBase {
         assertEq(IERC20(WHYPE).balanceOf(feeRecipient), 0.064 ether - 1, "recipient: 50% + the refused first share");
         assertEq(pm.balanceOf(address(hook), uint256(uint160(WHYPE))), 0.02 ether + 1, "the protocol part + 1 wei");
         assertEq(hook.sweepProtocol(), 0.02 ether - 1);
-        assertEq(IERC20(WHYPE).balanceOf(treasury), 0.02 ether - 1);
+        assertEq(IERC20(WHYPE).balanceOf(address(feeVault)), 0.02 ether - 1);
         assertEq(pm.balanceOf(address(hook), uint256(uint160(WHYPE))), 2, "only the two kept wei");
 
         // Earned rewards stay with the holder after transferring tokens away.

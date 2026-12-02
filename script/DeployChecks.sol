@@ -8,6 +8,7 @@ import {FairLaunchFactory} from "../src/FairLaunchFactory.sol";
 import {FairLaunchHook} from "../src/FairLaunchHook.sol";
 import {PermanentLPLocker} from "../src/PermanentLPLocker.sol";
 import {VestingVault} from "../src/VestingVault.sol";
+import {ProtocolFeeVault} from "../src/ProtocolFeeVault.sol";
 import {Elysium} from "../src/Elysium.sol";
 
 interface IPosmWiring {
@@ -51,11 +52,12 @@ library DeployChecks {
     struct Plan {
         address deployer;
         address owner;
-        address treasury; // receives every protocol fee, immutably (FairLaunchHook.treasury): a Safe, apart from the owner
+        address treasury; // receives every protocol fee, immutably, via the ProtocolFeeVault: a Safe, apart from the owner
         bool allowEoaOwner; // owner should be a multisig; an EOA only for rehearsals, explicitly
         bool allowNonSafeOwner; // a contract owner should be a Safe; any other multisig only explicitly
         bool allowNonSafeTreasury; // the treasury should be a Safe; anything else only for rehearsals, explicitly
         uint256 minDeployerBalance;
+        address feeVault; // predicted ProtocolFeeVault
         address hook; // predicted
         address factory; // predicted
     }
@@ -90,12 +92,16 @@ library DeployChecks {
         require(p.treasury != p.owner, "treasury: must differ from the owner");
         require(p.treasury != p.deployer, "treasury: must differ from the deployer");
         require(!_isInfrastructure(p.treasury), "treasury: is a protocol or Uniswap contract");
-        require(p.treasury != p.hook && p.treasury != p.factory, "treasury: is the hook or the factory");
+        require(
+            p.treasury != p.hook && p.treasury != p.factory && p.treasury != p.feeVault,
+            "treasury: is the hook, the factory or the fee vault"
+        );
         if (!p.allowNonSafeTreasury) _checkSafeTreasury(p);
 
         require(p.deployer.balance >= p.minDeployerBalance, "deployer: balance below MIN_DEPLOYER_BALANCE");
         require(p.hook.code.length == 0, "plan: predicted hook address already has code");
         require(p.factory.code.length == 0, "plan: predicted factory address already has code");
+        require(p.feeVault.code.length == 0, "plan: predicted fee vault address already has code");
         require(uint160(p.hook) & Hooks.ALL_HOOK_MASK == Elysium.HOOK_FLAGS, "plan: hook address flags wrong");
     }
 
@@ -120,6 +126,7 @@ library DeployChecks {
         internal
         view
     {
+        ProtocolFeeVault feeVault = ProtocolFeeVault(hook.protocolVault());
         require(block.chainid == Elysium.CHAIN_ID, "chain: not Elysium mainnet (99901)");
         PermanentLPLocker locker = factory.locker();
         VestingVault vault = factory.vault();
@@ -129,6 +136,7 @@ library DeployChecks {
         require(matchesArtifact(address(hook), "FairLaunchHook"), "bytecode: hook differs from this build");
         require(matchesArtifact(address(locker), "PermanentLPLocker"), "bytecode: locker differs from this build");
         require(matchesArtifact(address(vault), "VestingVault"), "bytecode: vault differs from this build");
+        require(matchesArtifact(address(feeVault), "ProtocolFeeVault"), "bytecode: fee vault differs from this build");
 
         // Wiring: every immutable points where it should.
         require(uint160(address(hook)) & Hooks.ALL_HOOK_MASK == Elysium.HOOK_FLAGS, "hook: address flags wrong");
@@ -137,7 +145,8 @@ library DeployChecks {
         require(hook.MAX_FEE_BPS() == 500, "hook: fee cap");
         require(hook.PROTOCOL_FEE_BPS() == 40, "hook: protocol fee");
         require(hook.whype() == Elysium.WHYPE, "hook: whype");
-        require(hook.treasury() == treasury, "hook: treasury is not TREASURY");
+        require(address(feeVault.whype()) == Elysium.WHYPE, "fee vault: whype");
+        require(feeVault.treasury() == treasury, "fee vault: treasury is not TREASURY");
         require(address(factory.hook()) == address(hook), "factory: hook");
         require(address(factory.poolManager()) == Elysium.POOL_MANAGER, "factory: poolManager");
         require(address(factory.positionManager()) == Elysium.POSITION_MANAGER, "factory: positionManager");

@@ -8,26 +8,30 @@ import {IPositionManager} from "@uniswap/v4-periphery/src/interfaces/IPositionMa
 import {IAllowanceTransfer} from "permit2/src/interfaces/IAllowanceTransfer.sol";
 import {FairLaunchFactory} from "../src/FairLaunchFactory.sol";
 import {FairLaunchHook} from "../src/FairLaunchHook.sol";
+import {ProtocolFeeVault} from "../src/ProtocolFeeVault.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Elysium} from "../src/Elysium.sol";
 import {DeployChecks} from "./DeployChecks.sol";
 
-/// MOPSY (mopsy.family) deployment for Elysium mainnet. Two transactions from the deployer:
-///   nonce n:   the hook, through the CREATE2 deployer with a mined salt (address flags = hook permissions)
-///   nonce n+1: the factory, which creates the locker and the vault in its constructor
+/// MOPSY (mopsy.family) deployment for Elysium mainnet. Three transactions from the deployer:
+///   nonce n:   the ProtocolFeeVault (forwards protocol fees only to TREASURY)
+///   nonce n+1: the hook, through the CREATE2 deployer with a mined salt (address flags = hook permissions)
+///   nonce n+2: the factory, which creates the locker and the vesting vault in its constructor
 /// See docs/DEPLOYMENT.md. Dry run (sends nothing; prints the plan):
 ///   $env:OWNER="0x<multisig>"; forge script script/Deploy.s.sol --rpc-url elysium --sender <deployer>
 /// Broadcasting additionally needs MOPSY_DEPLOY_APPROVED=99901, and EXPECTED_DEPLOYER, EXPECTED_HOOK and
-/// EXPECTED_FACTORY copied from the reviewed dry run: any difference (another nonce, another build) stops it.
+/// EXPECTED_FACTORY (and EXPECTED_FEE_VAULT) copied from the reviewed dry run: any difference (another nonce, another build) stops it.
 contract Deploy is Script {
     function run() external returns (FairLaunchHook hook, FairLaunchFactory factory) {
         bool live = vm.isContext(VmSafe.ForgeContext.ScriptBroadcast) || vm.isContext(VmSafe.ForgeContext.ScriptResume);
 
         uint64 nonce = vm.getNonce(msg.sender);
-        address predicted = vm.computeCreateAddress(msg.sender, nonce + 1);
+        address feeVault = vm.computeCreateAddress(msg.sender, nonce);
+        address predicted = vm.computeCreateAddress(msg.sender, nonce + 2);
         address treasury = vm.envAddress("TREASURY");
         bytes32 initHash = keccak256(
             abi.encodePacked(
-                type(FairLaunchHook).creationCode, abi.encode(Elysium.POOL_MANAGER, predicted, Elysium.WHYPE, treasury)
+                type(FairLaunchHook).creationCode, abi.encode(Elysium.POOL_MANAGER, predicted, Elysium.WHYPE, feeVault)
             )
         );
         (bytes32 salt, address hookAddr) = Elysium.mineSalt(Elysium.CREATE2_DEPLOYER, initHash);
@@ -40,6 +44,7 @@ contract Deploy is Script {
             allowNonSafeOwner: vm.envOr("ALLOW_NON_SAFE_OWNER", false),
             allowNonSafeTreasury: vm.envOr("ALLOW_NON_SAFE_TREASURY", false),
             minDeployerBalance: vm.envOr("MIN_DEPLOYER_BALANCE", uint256(0.05 ether)),
+            feeVault: feeVault,
             hook: hookAddr,
             factory: predicted
         });
@@ -52,6 +57,7 @@ contract Deploy is Script {
         console.log("deployer bal   ", msg.sender.balance);
         console.log("owner          ", plan.owner);
         console.log("treasury       ", plan.treasury);
+        console.log("fee vault      ", feeVault);
         console.log("hook (CREATE2) ", hookAddr);
         console.log("hook salt      ");
         console.logBytes32(salt);
@@ -67,10 +73,12 @@ contract Deploy is Script {
             require(vm.envAddress("EXPECTED_DEPLOYER") == msg.sender, "deployer differs from the reviewed plan");
             require(vm.envAddress("EXPECTED_HOOK") == hookAddr, "hook address differs from the reviewed plan");
             require(vm.envAddress("EXPECTED_FACTORY") == predicted, "factory address differs from the reviewed plan");
+            require(vm.envAddress("EXPECTED_FEE_VAULT") == feeVault, "fee vault address differs from the reviewed plan");
         }
 
         vm.startBroadcast();
-        hook = new FairLaunchHook{salt: salt}(IPoolManager(Elysium.POOL_MANAGER), predicted, Elysium.WHYPE, treasury);
+        ProtocolFeeVault vaultDeployed = new ProtocolFeeVault(IERC20(Elysium.WHYPE), treasury);
+        hook = new FairLaunchHook{salt: salt}(IPoolManager(Elysium.POOL_MANAGER), predicted, Elysium.WHYPE, feeVault);
         factory = new FairLaunchFactory(
             plan.owner,
             IPoolManager(Elysium.POOL_MANAGER),
@@ -81,7 +89,10 @@ contract Deploy is Script {
         );
         vm.stopBroadcast();
 
-        require(address(hook) == hookAddr && address(factory) == predicted, "address prediction failed");
+        require(
+            address(vaultDeployed) == feeVault && address(hook) == hookAddr && address(factory) == predicted,
+            "address prediction failed"
+        );
         DeployChecks.postDeploy(hook, factory, plan.owner, treasury, true);
         console.log("locker         ", address(factory.locker()));
         console.log("vault          ", address(factory.vault()));
@@ -107,6 +118,7 @@ contract Deploy is Script {
         vm.serializeAddress(k, "deployer", plan.deployer);
         vm.serializeAddress(k, "owner", plan.owner);
         vm.serializeAddress(k, "treasury", plan.treasury);
+        vm.serializeAddress(k, "protocolFeeVault", plan.feeVault);
         vm.serializeAddress(k, "hook", address(hook));
         vm.serializeBytes32(k, "hookSalt", salt);
         vm.serializeBytes32(k, "hookInitCodeHash", initHash);
