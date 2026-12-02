@@ -60,3 +60,18 @@ confirm screen.
 | D1 | Token page → **Collect LP fees** | LP fees go to the creator wallet; liquidity unchanged ("intact") |
 | D2 | Try to transfer the LP NFT out of the locker (explorer) | Reverts |
 | D3 | A launch with a locked creator buy, after expiry | **Release locked tokens** works once; the tokens arrive in the creator wallet |
+
+## E. Full lifecycle (small amounts; mirrors `web/e2e/lifecycle.spec.ts`)
+
+Use three wallets: **C** (creator), **H** (holder) and **T** (trader). On mainnet, the launch is permanent: name it
+as a test.
+
+| # | Do | Expect |
+|---|---|---|
+| E1 | C: Create → Starter preset → fees 2% / 2% → Creator wallet + Holder rewards, 50/50 → launch buy 0.05 HYPE, lock 50% for 1 day → Launch | One wallet confirmation; the token page shows "The creator's launch buy", the lock, and "Graduation x% of the $50,000 FDV milestone" |
+| E2 | H buys 0.05 HYPE; T buys 0.05 HYPE, then sells half | Each confirms once; prices move; the trade box shows the fee incl. 0.4% protocol |
+| E3 | Wait over an hour, then anyone: **Send trading fees** | C (creator wallet) receives WHYPE; the button greys out |
+| E4 | Keeper pass (or each holder claims in Portfolio) | H, T and C receive their holder rewards in WHYPE; the lock vault receives nothing; Portfolio shows nothing left |
+| E5 | After 1 day: C clicks **Release locked tokens** | The locked half arrives in C; the button disables |
+| E6 | Graduation (fork only: it takes ~185 HYPE of buying from Starter) | The token page shows 100.0%; liquidity stays "intact" |
+| E7 | Treasury: anyone calls `sweepProtocol()` then `forward()` (or the keeper does) | WHYPE arrives in the treasury Safe; `totalForwarded` rises by the same amount |

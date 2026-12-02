@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Rehearse the mainnet deployment (docs/DEPLOYMENT.md B1-B5, C1, F, D2) on a LOCAL anvil fork. Sends nothing to
+# mainnet: every transaction goes to $R, a fork started with
+#   anvil --fork-url https://rpc.elysium.kinetiq.xyz --port 8546 --chain-id 99901
+# With OWNER, TREASURY and DEPLOYER set to the real addresses, it runs the exact procedure against them (the deployer
+# is impersonated on the fork: no key is needed). Without them it creates two 2-of-3 Safes from anvil test accounts
+# and also drills the owner Safe's incident lever (disable/re-enable WHYPE for new launches).
+# Needs: forge, cast, anvil, node. Writes deployments/rehearsal-{plan,record}.json (gitignored).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+R=${R:-http://127.0.0.1:8546}
+Z=0x0000000000000000000000000000000000000000
+WHYPE=0xbA876237B0F021A6c6D852d6c26E107997cC5E81
+[ "$(cast chain-id --rpc-url "$R")" = 99901 ] || { echo "not an Elysium fork at $R"; exit 1; }
+case "$R" in http://127.0.0.1:*|http://localhost:*) ;; *) echo "refusing: $R is not a local fork"; exit 1 ;; esac
+j() { node -e 'const r=require(process.argv[2]); console.log(r[process.argv[1]])' "$1" "$(pwd)/$2"; }
+
+DEPLOYER=${DEPLOYER:-0xa0Ee7A142d267C1f36714E4a8F75612F20a79720} # anvil #9 unless the real deployer is given
+cast rpc anvil_impersonateAccount "$DEPLOYER" --rpc-url "$R" >/dev/null
+if [ -z "${OWNER:-}" ] || [ -z "${TREASURY:-}" ]; then
+  echo "== Roles: creating two 2-of-3 test Safes (canonical Safe 1.4.1 factory, as in MAINNET-READINESS.md)"
+  FACTORY_SAFE=0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67; SAFE_L2=0x29fcB43b46531BcA003ddC8FCB67FFE91900C762
+  FALLBACK=0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99; FUNDER=0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266
+  mk_safe() {
+    local init addr
+    init=$(cast calldata "setup(address[],uint256,address,bytes,address,address,uint256,address)" "$1" 2 $Z 0x $FALLBACK $Z 0 $Z)
+    addr=$(cast call $FACTORY_SAFE "createProxyWithNonce(address,bytes,uint256)(address)" $SAFE_L2 "$init" "$2" --rpc-url "$R")
+    cast send $FACTORY_SAFE "createProxyWithNonce(address,bytes,uint256)" $SAFE_L2 "$init" "$2" --rpc-url "$R" --unlocked --from $FUNDER >/dev/null
+    echo "$addr"
+  }
+  OWNER=$(mk_safe "[0x70997970C51812dc3A010C7d01b50e0d17dc79C8,0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC,0x90F79bf6EB2c4f870365E785982E1f101E93b906]" 990101)
+  TREASURY=$(mk_safe "[0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65,0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc,0x976EA74026E726554dB657fA54763abd0C3a0aa9]" 990102)
+  DRILL=1
+fi
+export OWNER TREASURY
+echo "owner    $OWNER  threshold $(cast call "$OWNER" 'getThreshold()(uint256)' --rpc-url "$R")"
+echo "treasury $TREASURY  threshold $(cast call "$TREASURY" 'getThreshold()(uint256)' --rpc-url "$R")"
+echo "deployer $DEPLOYER  balance $(cast balance "$DEPLOYER" --rpc-url "$R" -e) HYPE, nonce $(cast nonce "$DEPLOYER" --rpc-url "$R")"
+
+echo "== B1 dry run: every gate enforced (no ALLOW_* overrides)"
+PLAN=deployments/rehearsal-plan.json
+DEPLOY_PLAN=$PLAN forge script script/Deploy.s.sol --rpc-url "$R" --sender "$DEPLOYER" >/dev/null
+FEE_VAULT=$(j protocolFeeVault $PLAN); HOOK=$(j hook $PLAN); FACTORY=$(j factory $PLAN)
+echo "plan at block $(j planBlock $PLAN): fee vault $FEE_VAULT, hook $HOOK, factory $FACTORY"
+
+echo "== B4 gates"
+if forge script script/Deploy.s.sol --rpc-url "$R" --sender "$DEPLOYER" --unlocked --broadcast >/dev/null 2>&1; then echo "FAIL: broadcast without approval"; exit 1; fi
+echo "refused without MOPSY_DEPLOY_APPROVED (expected)"
+if MOPSY_DEPLOY_APPROVED=99901 EXPECTED_DEPLOYER=$DEPLOYER EXPECTED_HOOK=$HOOK EXPECTED_FACTORY=$FEE_VAULT EXPECTED_FEE_VAULT=$FEE_VAULT \
+  forge script script/Deploy.s.sol --rpc-url "$R" --sender "$DEPLOYER" --unlocked --broadcast >/dev/null 2>&1; then echo "FAIL: wrong plan accepted"; exit 1; fi
+echo "refused with a wrong EXPECTED_FACTORY (expected)"
+# Output is captured before matching: `grep -q` in a pipe would cut forge off and, with pipefail, read as a failure.
+out=$(MOPSY_DEPLOY_APPROVED=99901 EXPECTED_DEPLOYER=$DEPLOYER EXPECTED_HOOK=$HOOK EXPECTED_FACTORY=$FACTORY EXPECTED_FEE_VAULT=$FEE_VAULT DEPLOY_PLAN=$PLAN \
+  forge script script/Deploy.s.sol --rpc-url "$R" --sender "$DEPLOYER" --unlocked --broadcast --slow 2>&1) || { tail -5 <<<"$out"; echo "FAIL: broadcast"; exit 1; }
+grep -q "post-deploy checks passed" <<<"$out" || { echo "FAIL: post-deploy checks"; exit 1; }
+echo "deployed on the fork; deployer nonce now $(cast nonce "$DEPLOYER" --rpc-url "$R")"
+
+echo "== C1 verify and write the record"
+out=$(FACTORY=$FACTORY WRITE_RECORD=1 RECORD=deployments/rehearsal-record.json forge script script/Verify.s.sol --tc Verify --rpc-url "$R" 2>&1) \
+  || { tail -5 <<<"$out"; echo "FAIL: verify"; exit 1; }
+grep -E "bytecode, wiring and ownership: OK|quote assets|WARNING" <<<"$out"
+
+if [ "${DRILL:-0}" = 1 ]; then
+  echo "== F incident lever, through the owner Safe (2 of 3)"
+  S1=0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC; S2=0x70997970C51812dc3A010C7d01b50e0d17dc79C8 # ascending
+  safe_exec() {
+    local n h sig
+    n=$(cast call "$OWNER" "nonce()(uint256)" --rpc-url "$R")
+    h=$(cast call "$OWNER" "getTransactionHash(address,uint256,bytes,uint8,uint256,uint256,uint256,address,address,uint256)(bytes32)" "$FACTORY" 0 "$1" 0 0 0 0 $Z $Z "$n" --rpc-url "$R")
+    for s in $S1 $S2; do cast send "$OWNER" "approveHash(bytes32)" "$h" --rpc-url "$R" --unlocked --from $s >/dev/null; done
+    sig=0x$(printf '%064s' "${S1:2}" | tr ' ' 0)$(printf '%064d' 0)01$(printf '%064s' "${S2:2}" | tr ' ' 0)$(printf '%064d' 0)01
+    cast send "$OWNER" "execTransaction(address,uint256,bytes,uint8,uint256,uint256,uint256,address,address,bytes)" "$FACTORY" 0 "$1" 0 0 0 0 $Z $Z "$sig" --rpc-url "$R" --unlocked --from $S1 >/dev/null
+  }
+  if cast send "$FACTORY" "setQuoteAsset(address,bool)" $WHYPE false --rpc-url "$R" --unlocked --from $S1 >/dev/null 2>&1; then echo "FAIL: a single signer acted"; exit 1; fi
+  echo "a single signer is refused (expected)"
+  safe_exec "$(cast calldata 'setQuoteAsset(address,bool)' $WHYPE false)"; echo "disabled: isQuoteAsset(WHYPE) = $(cast call "$FACTORY" 'isQuoteAsset(address)(bool)' $WHYPE --rpc-url "$R")"
+  safe_exec "$(cast calldata 'setQuoteAsset(address,bool)' $WHYPE true)"; echo "re-enabled: isQuoteAsset(WHYPE) = $(cast call "$FACTORY" 'isQuoteAsset(address)(bool)' $WHYPE --rpc-url "$R")"
+fi
+
+echo "== D2 frontend env check against the record (offline: production requires an https RPC)"
+cd web
+MOPSY_RECORD=../deployments/rehearsal-record.json NEXT_PUBLIC_FACTORY=$FACTORY node scripts/check-env.mjs --offline
+if MOPSY_RECORD=../deployments/rehearsal-record.json NEXT_PUBLIC_FACTORY=$FEE_VAULT node scripts/check-env.mjs --offline >/dev/null 2>&1; then echo "FAIL"; exit 1; fi
+echo "a factory other than the verified one is refused (expected)"
+if MOPSY_PRELAUNCH=1 MOPSY_RECORD=../deployments/rehearsal-record.json NEXT_PUBLIC_FACTORY=$FACTORY node scripts/check-env.mjs --offline >/dev/null 2>&1; then echo "FAIL"; exit 1; fi
+echo "MOPSY_PRELAUNCH together with a factory is refused (expected)"
+
+echo "== Keeper on the fork: dry run, then the mainnet guard"
+out=$(FACTORY=$FACTORY RPC_URL=$R KEEPER_DIR="$(mktemp -d)" node scripts/keeper.mjs 2>&1) || { tail -5 <<<"$out"; echo "FAIL: keeper dry run"; exit 1; }
+tail -2 <<<"$out"
+out=$(FACTORY=$FACTORY RPC_URL=https://rpc.elysium.kinetiq.xyz KEEPER_PRIVATE_KEY=0x01 KEEPER_DIR="$(mktemp -d)" node scripts/keeper.mjs --send 2>&1) \
+  && { echo "FAIL: the keeper sent on mainnet"; exit 1; }
+grep -q "without KEEPER_MAINNET=enabled" <<<"$out" || { echo "FAIL: keeper mainnet guard"; exit 1; }
+echo "keeper refuses to send on mainnet without KEEPER_MAINNET=enabled (expected)"
+echo "REHEARSAL PASSED: FACTORY=$FACTORY HOOK=$HOOK FEE_VAULT=$FEE_VAULT OWNER=$OWNER TREASURY=$TREASURY"

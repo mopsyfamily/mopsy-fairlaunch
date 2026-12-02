@@ -1,14 +1,14 @@
 # What the owner configures by hand
 
 Everything the code can't do for you, in order. Nothing here may be done before the step it depends on. Commands and
-the reasons behind each gate are in [DEPLOYMENT.md](DEPLOYMENT.md). The audit package is in
-[audit/README.md](audit/README.md).
+the reasons behind each gate are in [DEPLOYMENT.md](DEPLOYMENT.md). The rehearsed, ordered procedure is [GO-LIVE.md](GO-LIVE.md).
 
-## 1. Before the audit starts
+## 1. External audit (recommended; your decision, not a prerequisite for preparation)
 
-- [ ] Engage an independent auditor. Give them the commit `89b3ab637a674df60b4f09ceb1cca03b6437ee03` and
-      `docs/audit/README.md` (tag `v1-audit`). Slither has been run and triaged ([audit/STATIC-ANALYSIS.md](audit/STATIC-ANALYSIS.md)); ask them to add their own detectors, since Aderyn is retired upstream.
-- [ ] Decide who on your side answers auditor questions and approves fixes.
+- [ ] If you commission one: commit `89b3ab637a674df60b4f09ceb1cca03b6437ee03` (tag `v1-audit`) and
+      [audit/README.md](audit/README.md). Slither has been run and triaged
+      ([audit/STATIC-ANALYSIS.md](audit/STATIC-ANALYSIS.md)).
+- [ ] If you go live without one, record that decision with the risks in `audit/README.md` §10.
 
 ## 2. Roles (addresses only; never send keys)
 
@@ -56,13 +56,12 @@ the reasons behind each gate are in [DEPLOYMENT.md](DEPLOYMENT.md). The audit pa
 - [x] **Deployment Protection** on for Preview deployments (Vercel Authentication; production public).
 - [ ] Git integration: not connected (CLI deploys). Decide before connecting it. Once connected, every push to `main` deploys to production.
 
-## 5. After the audit
+## 5. Before GO
 
-- [ ] Every finding fixed (with tests) or accepted in writing. If code changes, re-audit the diff and use the new
-      commit everywhere below.
 - [ ] Accept, in writing, the WHYPE upgrade-authority risk and the other risks in `audit/README.md` §10.
-- [ ] Merge decision for #7 and #12–#18, from the audited commit, with a green CI.
-- [ ] Real-wallet QA part 1 on a local fork ([WALLET-QA-V1.md](WALLET-QA-V1.md)).
+- [ ] Merge decision for #7 and #12–#20, with a green CI.
+- [ ] Rehearse with your real addresses: `ops/rehearse-mainnet.sh` must print `REHEARSAL PASSED` (GO-LIVE.md §1).
+- [ ] Real-wallet QA on a local fork ([WALLET-QA-V1.md](WALLET-QA-V1.md), sections A–E).
 
 ## 6. Deployment day (each step needs your written GO)
 

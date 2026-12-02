@@ -30,7 +30,13 @@ $env:NEXT_DIST_DIR=".next-e2e"; npx next start --port 3211
 $env:E2E_FACTORY="<FACTORY from step 2>"; npm run e2e
 ```
 
-On a fresh fork, step 2 deploys the factory to `0x84eA74d481Ee0A5332c457a4d796187F6Ba67fEB`.
+On a fresh fork, step 2 deploys the factory to `0xf5059a5D33d5853360D16C683c16e67980206f36`.
+
+**Against the real deployment procedure instead of `DeployLocal`:** on a fresh fork at port 8545, run
+`R=http://127.0.0.1:8545 bash ops/rehearse-mainnet.sh` (Safe owner and treasury, `Deploy.s.sol`, `Verify.s.sol`). Build
+the app with the factory it prints, then run with `E2E_FACTORY=<factory>` and `E2E_OWNER=<owner Safe>`. The market test
+impersonates the Safe to toggle the quote asset. Use a fresh fork for each full run: global setup snapshots the fork on
+its first run and reverts to that snapshot on every later run.
 
 ## Pre-launch build
 

@@ -64,7 +64,7 @@ WHYPE is the only quote asset of a V1 deployment. It is upgradeable, and its upg
    It writes `deployments/99901.plan.json`.
 2. **Review the plan** with a second person: chain id, deployer, the deployer's nonce, owner, treasury, hook address, salt, init-code hash, and factory address. The post-deployment checks have already run against the simulated deployment. Record the hook and factory addresses in the GO record.
 3. **Freeze the plan.** The deployer must send no other transaction until B4. Any other transaction changes the nonce, so both addresses change and B4 refuses to run.
-4. **Broadcast (SENDS 2 transactions; requires GO).**
+4. **Broadcast (SENDS 3 transactions: fee vault, hook, factory; requires GO).**
    ```powershell
    $env:MOPSY_DEPLOY_APPROVED="99901"
    $env:EXPECTED_DEPLOYER="0x<deployer>"; $env:EXPECTED_HOOK="0x<from plan>"; $env:EXPECTED_FACTORY="0x<from plan>"; $env:EXPECTED_FEE_VAULT="0x<from plan>"
@@ -81,7 +81,7 @@ WHYPE is the only quote asset of a V1 deployment. It is upgradeable, and its upg
 
 1. Check bytecode, wiring and ownership, then write the record:
    ```powershell
-   $env:FACTORY="0x<factory>"; $env:OWNER="0x<multisig>"; $env:WRITE_RECORD="1"
+   $env:FACTORY="0x<factory>"; $env:OWNER="0x<owner Safe>"; $env:TREASURY="0x<treasury Safe>"; $env:WRITE_RECORD="1"
    forge script script/Verify.s.sol --tc Verify --rpc-url $env:ELYSIUM_RPC_URL
    ```
    It must print `bytecode, wiring and ownership: OK` and `quote assets: as reviewed`. Then commit `deployments/99901.json`.
@@ -94,7 +94,8 @@ WHYPE is the only quote asset of a V1 deployment. It is upgradeable, and its upg
    - **Quote assets:** WHYPE is enabled, and on a fresh deployment nothing else is (kHYPE, vkHYPE and kmHYPE are checked to be off).
 2. **Publish the sources on the explorer** (Blockscout-compatible API at `https://elysium.kinetiq.xyz/api`; Uniswap's contracts there are verified). This step hasn't been run yet, so confirm the verifier flags on the first try.
    ```powershell
-   forge verify-contract 0x<hook> src/FairLaunchHook.sol:FairLaunchHook --verifier blockscout --verifier-url https://elysium.kinetiq.xyz/api/ --constructor-args $(cast abi-encode "f(address,address)" 0xE2e105d3F7209A9DA11f83cCf3E7398a753823F1 0x<factory>)
+   forge verify-contract 0x<fee vault> src/ProtocolFeeVault.sol:ProtocolFeeVault --verifier blockscout --verifier-url https://elysium.kinetiq.xyz/api/ --constructor-args $(cast abi-encode "f(address,address)" 0xbA876237B0F021A6c6D852d6c26E107997cC5E81 0x<treasury Safe>)
+   forge verify-contract 0x<hook> src/FairLaunchHook.sol:FairLaunchHook --verifier blockscout --verifier-url https://elysium.kinetiq.xyz/api/ --constructor-args $(cast abi-encode "f(address,address,address,address)" 0xE2e105d3F7209A9DA11f83cCf3E7398a753823F1 0x<factory> 0xbA876237B0F021A6c6D852d6c26E107997cC5E81 0x<fee vault>)
    forge verify-contract 0x<factory> src/FairLaunchFactory.sol:FairLaunchFactory --verifier blockscout --verifier-url https://elysium.kinetiq.xyz/api/ --constructor-args $(cast abi-encode "f(address,address,address,address,address,address[])" 0x<owner> 0xE2e105d3F7209A9DA11f83cCf3E7398a753823F1 0x1d1C51b9d07fD27d36412A2b66CC23D19Eb3E518 0x000000000022D473030F116dDEE9F6B43aC78BA3 0x<hook> "[0xbA876237B0F021A6c6D852d6c26E107997cC5E81]")
    forge verify-contract 0x<locker> src/PermanentLPLocker.sol:PermanentLPLocker --verifier blockscout --verifier-url https://elysium.kinetiq.xyz/api/ --constructor-args $(cast abi-encode "f(address)" 0x1d1C51b9d07fD27d36412A2b66CC23D19Eb3E518)
    forge verify-contract 0x<vault> src/VestingVault.sol:VestingVault --verifier blockscout --verifier-url https://elysium.kinetiq.xyz/api/

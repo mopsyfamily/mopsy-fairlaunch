@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { createWalletClient, getAddress, zeroAddress, type Address } from "viem";
 import { fairLaunchFactoryAbi } from "../src/lib/abi";
-import { TRADER, forkTransport, rpc } from "./chain";
+import { TRADER, anvil, forkTransport, rpc } from "./chain";
 import { injectWallet } from "./wallet";
 
 /**
@@ -12,7 +12,8 @@ import { injectWallet } from "./wallet";
 const FACTORY = getAddress(process.env.E2E_FACTORY ?? "0x0000000000000000000000000000000000000000");
 const WHYPE: Address = "0xbA876237B0F021A6c6D852d6c26E107997cC5E81";
 const KHYPE: Address = "0x248888D396A546A69A188f3Deb476964e581E9d0";
-const OWNER: Address = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"; // DeployLocal's owner (anvil #1, unlocked)
+// DeployLocal's owner (anvil #1, unlocked), or E2E_OWNER for a rehearsal deployment owned by a Safe (impersonated).
+const OWNER = getAddress(process.env.E2E_OWNER ?? "0x70997970C51812dc3A010C7d01b50e0d17dc79C8");
 const market = (p: Page) => p.getByRole("group", { name: "Paired with" });
 
 async function toPool(p: Page) {
@@ -25,9 +26,15 @@ async function toPool(p: Page) {
 }
 
 async function setHypeAllowed(allowed: boolean) {
+  const isContract = ((await rpc.getCode({ address: OWNER })) ?? "0x") !== "0x";
+  if (isContract) {
+    await anvil.impersonateAccount({ address: OWNER });
+    await anvil.setBalance({ address: OWNER, value: 10n ** 18n });
+  }
   const owner = createWalletClient({ account: OWNER, transport: forkTransport() });
   const hash = await owner.writeContract({ chain: null, address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "setQuoteAsset", args: [WHYPE, allowed] });
   await rpc.waitForTransactionReceipt({ hash });
+  if (isContract) await anvil.stopImpersonatingAccount({ address: OWNER });
 }
 
 test.describe.serial("market (paired with)", () => {
