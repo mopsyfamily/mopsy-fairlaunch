@@ -245,7 +245,7 @@ contract LaunchE2ETest is ForkBase {
         assertLe(IERC20(WHYPE).balanceOf(address(t)) - t.claimable(eve), 3, "only Eve's unclaimed share and dust left");
 
         // Distribute with nothing pending is a no-op.
-        (uint256 r, uint256 h) = hook.distribute(pid);
+        (uint256 r, uint256 h,) = hook.distribute(pid);
         assertEq(r + h, 0);
     }
 
@@ -255,7 +255,7 @@ contract LaunchE2ETest is ForkBase {
         (uint256 id, LaunchToken t) = _launch(p);
         _fundWhype(alice, 1 ether);
         _swap(alice, id, true, -1 ether);
-        (uint256 toRecipient, uint256 toHolders) = hook.distribute(factory.getLaunch(id).poolId);
+        (uint256 toRecipient, uint256 toHolders,) = hook.distribute(factory.getLaunch(id).poolId);
         assertEq(toHolders, 0);
         assertEq(IERC20(WHYPE).balanceOf(feeRecipient), toRecipient);
         assertEq(address(t.rewardToken()), address(0));
@@ -363,7 +363,7 @@ contract LaunchE2ETest is ForkBase {
 
         p = _params(WHYPE);
         p.rewardBps = 10_001;
-        vm.expectRevert(FairLaunchHook.InvalidConfig.selector);
+        vm.expectRevert(FairLaunchFactory.BadShares.selector);
         factory.launch(p);
 
         vm.prank(eve);

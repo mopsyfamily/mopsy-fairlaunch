@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import gsap from "gsap";
 import { useGSAP } from "@gsap/react";
-import { isAddress, parseEventLogs, type Address } from "viem";
+import { isAddress, parseEventLogs, zeroAddress, type Address } from "viem";
 import { usePublicClient } from "wagmi";
 import { Field, NotDeployed, PageHead, Segmented, TxButton } from "@/components/ui";
 import { LinksFields, linkEntries } from "@/components/TokenLinks";
@@ -188,6 +188,8 @@ export default function CreateWizard() {
     sellFeeBps: bps(sellFee),
     rewardBps: bps(holderShare),
     feeRecipient: feeTo as Address,
+    shareRecipient: zeroAddress,
+    shareBps: 0,
     allocations: flexible
       ? allocs.map((a) => ({
           beneficiary: a.beneficiary as Address,

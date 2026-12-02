@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { createWalletClient, getAddress, type Address } from "viem";
+import { createWalletClient, getAddress, zeroAddress, type Address } from "viem";
 import { fairLaunchFactoryAbi } from "../src/lib/abi";
 import { TRADER, forkTransport, rpc } from "./chain";
 import { injectWallet } from "./wallet";
@@ -95,7 +95,7 @@ test.describe.serial("market (paired with)", () => {
     const allowed = async (a: Address) => rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "isQuoteAsset", args: [a] });
     expect(await allowed(WHYPE)).toBe(true);
     expect(await allowed(KHYPE)).toBe(false);
-    const base = { name: "Direct", symbol: "DIR", totalSupply: 10n ** 27n, startTick: -184200, buyFeeBps: 100, sellFeeBps: 100, rewardBps: 0, feeRecipient: TRADER, allocations: [] };
+    const base = { name: "Direct", symbol: "DIR", totalSupply: 10n ** 27n, startTick: -184200, buyFeeBps: 100, sellFeeBps: 100, rewardBps: 0, feeRecipient: TRADER, shareRecipient: zeroAddress, shareBps: 0, allocations: [] };
     await expect(rpc.simulateContract({ account: TRADER, address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "launch", args: [{ ...base, quote: KHYPE }] })).rejects.toThrow(/QuoteNotAllowed/);
     await rpc.simulateContract({ account: TRADER, address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "launch", args: [{ ...base, quote: WHYPE }] }); // same terms in HYPE: fine
   });

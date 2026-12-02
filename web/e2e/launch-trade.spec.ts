@@ -1,6 +1,6 @@
 import { expect, test, type BrowserContext, type Page, type Request } from "@playwright/test";
 import { createWalletClient, getAddress, parseEther, parseAbi, type Address } from "viem";
-import { fairLaunchFactoryAbi, fairLaunchHookAbi, launchTokenAbi, vestingVaultAbi } from "../src/lib/abi";
+import { fairLaunchFactoryAbi, fairLaunchHookAbi, launchTokenAbi, protocolFeeVaultAbi, vestingVaultAbi } from "../src/lib/abi";
 import { HOLDER, TRADER, erc20, forkTransport, rpc, txDiagnostics, warp } from "./chain";
 import { injectWallet, rejectNextTx, sendLog, sentCount } from "./wallet";
 
@@ -286,15 +286,19 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     await A.getByRole("button", { name: "Collect LP fees" }).click();
     await expect.poll(() => bal(WHYPE, TRADER)).toBeGreaterThan(w0); // 1% LP fee on the quote side, to the recipient
     expect(await rpc.readContract({ address: POSM, abi: posmAbi, functionName: "getPositionLiquidity", args: [l.positionId] })).toBe(liq0);
-    // The protocol's 0.4% waited apart from the creator's fees; anyone can send it, only to the treasury, in WHYPE.
-    const treasury = await rpc.readContract({ address: hook, abi: fairLaunchHookAbi, functionName: "treasury" });
+    // The protocol's 0.4% waited apart from the creator's fees. Anyone can sweep it to the fee vault, and anyone can
+    // forward the vault's balance, which only ever goes to the treasury Safe, in WHYPE.
+    const vault = await rpc.readContract({ address: hook, abi: fairLaunchHookAbi, functionName: "protocolVault" });
+    const treasury = await rpc.readContract({ address: vault, abi: protocolFeeVaultAbi, functionName: "treasury" });
     const owed = await rpc.readContract({ address: hook, abi: fairLaunchHookAbi, functionName: "pendingProtocol" });
     expect(owed).toBeGreaterThan(0n);
     const t0 = await bal(WHYPE, treasury);
     const stranger = createWalletClient({ account: HOLDER, transport: forkTransport() });
     await rpc.waitForTransactionReceipt({ hash: await stranger.writeContract({ chain: null, address: hook, abi: fairLaunchHookAbi, functionName: "sweepProtocol" }) });
-    expect(await bal(WHYPE, treasury)).toBe(t0 + owed - 1n); // 1 wei stays in the hook, keeping the slot warm
-    expect(await rpc.readContract({ address: hook, abi: fairLaunchHookAbi, functionName: "pendingProtocol" })).toBe(1n);
+    expect(await rpc.readContract({ address: hook, abi: fairLaunchHookAbi, functionName: "pendingProtocol" })).toBe(1n); // 1 wei stays, keeping the slot warm
+    await rpc.waitForTransactionReceipt({ hash: await stranger.writeContract({ chain: null, address: vault, abi: protocolFeeVaultAbi, functionName: "forward" }) });
+    expect(await bal(WHYPE, treasury)).toBe(t0 + owed - 1n);
+    expect(await rpc.readContract({ address: vault, abi: protocolFeeVaultAbi, functionName: "totalForwarded", args: [WHYPE] })).toBeGreaterThanOrEqual(owed - 1n);
     // Nobody, creator included, can move the position out of the locker.
     const locker = await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "locker" });
     await expect(

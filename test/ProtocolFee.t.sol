@@ -130,7 +130,7 @@ contract ProtocolFeeForkTest is ForkBase {
         assertEq(hook.pendingFees(pid), creatorSide, "the creator side is untouched");
         assertEq(hook.sweepProtocol(), 0, "nothing owed: a no-op");
 
-        (uint256 toRecipient, uint256 toHolders) = hook.distribute(pid);
+        (uint256 toRecipient, uint256 toHolders,) = hook.distribute(pid);
         assertEq(toRecipient + toHolders, creatorSide - 1);
         assertEq(IERC20(WHYPE).balanceOf(address(feeVault)), owed - 1, "distribute pays the treasury nothing");
         assertEq(pm.balanceOf(address(hook), uint256(uint160(WHYPE))), 2, "only the two kept wei, both backed");
