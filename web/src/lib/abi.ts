@@ -1826,7 +1826,7 @@ export const fairLaunchHookAbi = [
     "name": "pendingFees",
     "inputs": [
       {
-        "name": "",
+        "name": "id",
         "type": "bytes32",
         "internalType": "PoolId"
       }
@@ -1845,7 +1845,7 @@ export const fairLaunchHookAbi = [
     "name": "pendingHolderFees",
     "inputs": [
       {
-        "name": "",
+        "name": "id",
         "type": "bytes32",
         "internalType": "PoolId"
       }

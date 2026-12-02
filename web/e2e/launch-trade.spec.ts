@@ -265,7 +265,8 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     await A.getByRole("link", { name: "Portfolio" }).first().click();
     await expect(A.getByText("Fork Fair").first()).toBeVisible();
     await A.getByRole("button", { name: "Claim", exact: true }).first().click();
-    await expect.poll(() => bal(WHYPE, TRADER)).toBe(w0 + owed + (pulls ? pending - toHolders : 0n));
+    // distribute keeps 1 wei of the recipient's part in the hook.
+    await expect.poll(() => bal(WHYPE, TRADER)).toBe(w0 + owed + (pulls ? pending - toHolders - (pending > toHolders ? 1n : 0n) : 0n));
     expect(await rpc.readContract({ address: fair, abi: launchTokenAbi, functionName: "claimedRewards", args: [TRADER] })).toBe(owed);
     expect(await rpc.readContract({ address: fair, abi: launchTokenAbi, functionName: "claimable", args: [TRADER] })).toBe(0n);
   });
@@ -276,9 +277,10 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     const liq0 = await rpc.readContract({ address: POSM, abi: posmAbi, functionName: "getPositionLiquidity", args: [l.positionId] });
     await A.goto(`/token/${fair}`);
     const pending = await rpc.readContract({ address: hook, abi: fairLaunchHookAbi, functionName: "pendingFees", args: [l.poolId] });
-    if (pending > 0n) {
+    if (pending > 1n) {
+      // (1 wei stays after every distribute, so a pool already distributed shows 1 and nothing to send.)
       await A.getByRole("button", { name: "Send trading fees" }).click();
-      await expect.poll(() => rpc.readContract({ address: hook, abi: fairLaunchHookAbi, functionName: "pendingFees", args: [l.poolId] })).toBe(0n);
+      await expect.poll(() => rpc.readContract({ address: hook, abi: fairLaunchHookAbi, functionName: "pendingFees", args: [l.poolId] })).toBeLessThanOrEqual(1n);
     }
     const w0 = await bal(WHYPE, TRADER);
     await A.getByRole("button", { name: "Collect LP fees" }).click();
@@ -291,8 +293,8 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     const t0 = await bal(WHYPE, treasury);
     const stranger = createWalletClient({ account: HOLDER, transport: forkTransport() });
     await rpc.waitForTransactionReceipt({ hash: await stranger.writeContract({ chain: null, address: hook, abi: fairLaunchHookAbi, functionName: "sweepProtocol" }) });
-    expect(await bal(WHYPE, treasury)).toBe(t0 + owed);
-    expect(await rpc.readContract({ address: hook, abi: fairLaunchHookAbi, functionName: "pendingProtocol" })).toBe(0n);
+    expect(await bal(WHYPE, treasury)).toBe(t0 + owed - 1n); // 1 wei stays in the hook, keeping the slot warm
+    expect(await rpc.readContract({ address: hook, abi: fairLaunchHookAbi, functionName: "pendingProtocol" })).toBe(1n);
     // Nobody, creator included, can move the position out of the locker.
     const locker = await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "locker" });
     await expect(

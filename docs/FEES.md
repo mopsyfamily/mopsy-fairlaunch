@@ -41,6 +41,12 @@ recipient = creator − holders
 All of it is held as WHYPE ERC-6909 claims in the PoolManager: the hook's claim balance always equals
 `Σ pendingFees + pendingProtocol` (tested by fuzzing in `test/ProtocolFee.t.sol`).
 
+Payouts leave **1 wei** behind: `sweepProtocol` pays all but 1 wei, and `distribute` pays holders in full and the
+recipient all but 1 wei. That wei is backed by a real claim and simply stays. It keeps each storage slot non-zero, so
+the next swap after a payout costs the same gas as before it. Otherwise anyone could sweep or distribute just before
+other people's swaps and make each cost 17,000 to 68,000 gas more than its wallet estimated (review finding A).
+Each pool's two balances share one storage slot for the same reason.
+
 ## What nobody can change
 
 - `PROTOCOL_FEE_BPS = 40` and the tier set are constants; `treasury` and `whype` are immutables set when the hook is
@@ -90,5 +96,7 @@ fee recipient; the protocol part does not change.
 ## Gas
 
 Measured with `test_gas_swapOverheadVersusPlainPool` (Universal Router 2.2.0, fork), against PR #7 without the
-protocol fee: about **+5,900 gas per swap** (one more storage write and the split), about +23,000 on the very first
-fee-paying swap ever (zero to non-zero). `sweepProtocol` is paid by whoever calls it.
+protocol fee: about **+6,300 gas per swap without holder rewards and +1,400 with them** (the pool's two balances
+now share a slot, which pays back most of the cost when rewards are on), plus about +23,000 on the very first fee-paying swap ever (zero to non-zero). A swap
+costs the same before and after a sweep or a distribute (`test_gas_payoutsDoNotMakeTheNextSwapDearer`).
+`sweepProtocol` is paid by whoever calls it.

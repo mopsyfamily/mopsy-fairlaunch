@@ -102,7 +102,7 @@ contract ProtocolFeeForkTest is ForkBase {
         assertEq(hook.pendingProtocol(), 0.004 ether);
         assertEq(hook.pendingFees(pid), 0.016 ether);
         hook.distribute(pid);
-        assertEq(IERC20(WHYPE).balanceOf(feeRecipient), 0.016 ether);
+        assertEq(IERC20(WHYPE).balanceOf(feeRecipient), 0.016 ether - 1); // 1 wei stays in the hook
         assertEq(IERC20(WHYPE).balanceOf(treasury), 0, "distribute never pays the treasury");
     }
 
@@ -119,20 +119,20 @@ contract ProtocolFeeForkTest is ForkBase {
         assertGt(owed, 0.04 ether);
 
         vm.expectEmit(address(hook));
-        emit FairLaunchHook.ProtocolFeesSwept(owed);
+        emit FairLaunchHook.ProtocolFeesSwept(owed - 1);
         vm.prank(eve); // a stranger
-        assertEq(hook.sweepProtocol(), owed);
-        assertEq(IERC20(WHYPE).balanceOf(treasury), owed);
+        assertEq(hook.sweepProtocol(), owed - 1, "all but the 1 wei that keeps the slot warm");
+        assertEq(IERC20(WHYPE).balanceOf(treasury), owed - 1);
         assertEq(IERC20(WHYPE).balanceOf(eve), 0, "the caller gets nothing");
         assertEq(IERC20(WHYPE).balanceOf(address(hook)), 0, "nothing stays in the hook");
-        assertEq(hook.pendingProtocol(), 0);
+        assertEq(hook.pendingProtocol(), 1, "1 wei kept: the next swap writes a warm slot");
         assertEq(hook.pendingFees(pid), creatorSide, "the creator side is untouched");
         assertEq(hook.sweepProtocol(), 0, "nothing owed: a no-op");
 
         (uint256 toRecipient, uint256 toHolders) = hook.distribute(pid);
-        assertEq(toRecipient + toHolders, creatorSide);
-        assertEq(IERC20(WHYPE).balanceOf(treasury), owed, "distribute pays the treasury nothing");
-        assertEq(pm.balanceOf(address(hook), uint256(uint160(WHYPE))), 0);
+        assertEq(toRecipient + toHolders, creatorSide - 1);
+        assertEq(IERC20(WHYPE).balanceOf(treasury), owed - 1, "distribute pays the treasury nothing");
+        assertEq(pm.balanceOf(address(hook), uint256(uint160(WHYPE))), 2, "only the two kept wei, both backed");
     }
 
     /// Random trading, transfers, distributions, claims and sweeps over two pools: the hook's WHYPE claims always
@@ -165,7 +165,7 @@ contract ProtocolFeeForkTest is ForkBase {
                 tok[k].claimRewards();
             } else {
                 swept += hook.sweepProtocol();
-                p0 = 0;
+                p0 = hook.pendingProtocol(); // what a sweep leaves (the kept wei) is not a new charge
             }
             if (hook.pendingProtocol() > p0) protocolTotal += hook.pendingProtocol() - p0;
             assertEq(
@@ -175,8 +175,9 @@ contract ProtocolFeeForkTest is ForkBase {
             );
         }
         swept += hook.sweepProtocol();
-        assertEq(swept, protocolTotal);
-        assertEq(IERC20(WHYPE).balanceOf(treasury), protocolTotal);
+        assertEq(swept + hook.pendingProtocol(), protocolTotal, "every protocol wei swept or still owed");
+        assertLe(hook.pendingProtocol(), 1, "a sweep keeps at most the 1 wei that keeps the slot warm");
+        assertEq(IERC20(WHYPE).balanceOf(treasury), swept);
     }
 
     // ───────────────────────── configuration ─────────────────────────

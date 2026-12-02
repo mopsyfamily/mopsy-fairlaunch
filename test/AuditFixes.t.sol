@@ -180,7 +180,9 @@ contract AuditFixesForkTest is ForkBase {
         uint256 h0 = hook.pendingHolderFees(pid2);
         uint256 r0 = IERC20(WHYPE).balanceOf(feeRecipient);
         hook.distribute(pid2);
-        assertEq(IERC20(WHYPE).balanceOf(feeRecipient) - r0, f0 - h0, "recipient gets only its own part");
+        assertEq(
+            IERC20(WHYPE).balanceOf(feeRecipient) - r0, f0 - h0 - 1, "recipient gets only its own part (1 wei kept)"
+        );
     }
 
     /// A 100 WHYPE buy by a fresh contract, optionally borrowing `flash` tokens from the PoolManager around it; then

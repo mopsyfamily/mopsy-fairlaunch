@@ -224,12 +224,12 @@ contract LaunchE2ETest is ForkBase {
         vm.prank(alice);
         assertEq(t.claimRewards(), ca);
         assertEq(IERC20(WHYPE).balanceOf(alice), ca);
-        assertEq(hook.pendingFees(pid), 0, "claim triggered distribute");
-        assertEq(IERC20(WHYPE).balanceOf(feeRecipient), 0.064 ether, "recipient: 50% + the refused first share");
-        assertEq(pm.balanceOf(address(hook), uint256(uint160(WHYPE))), 0.02 ether, "only the protocol part is left");
-        assertEq(hook.sweepProtocol(), 0.02 ether);
-        assertEq(IERC20(WHYPE).balanceOf(treasury), 0.02 ether);
-        assertEq(pm.balanceOf(address(hook), uint256(uint160(WHYPE))), 0);
+        assertEq(hook.pendingFees(pid), 1, "claim triggered distribute (1 wei kept to keep the slot warm)");
+        assertEq(IERC20(WHYPE).balanceOf(feeRecipient), 0.064 ether - 1, "recipient: 50% + the refused first share");
+        assertEq(pm.balanceOf(address(hook), uint256(uint160(WHYPE))), 0.02 ether + 1, "the protocol part + 1 wei");
+        assertEq(hook.sweepProtocol(), 0.02 ether - 1);
+        assertEq(IERC20(WHYPE).balanceOf(treasury), 0.02 ether - 1);
+        assertEq(pm.balanceOf(address(hook), uint256(uint160(WHYPE))), 2, "only the two kept wei");
 
         // Earned rewards stay with the holder after transferring tokens away.
         uint256 cb = t.claimable(bob);

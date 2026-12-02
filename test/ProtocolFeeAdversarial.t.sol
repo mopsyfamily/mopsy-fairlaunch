@@ -63,8 +63,8 @@ contract ProtocolFeeAdversarialTest is ForkBase {
         thief.steal();
 
         assertEq(hook.pendingProtocol(), owed, "nothing moved");
-        hook.sweepProtocol();
-        assertEq(IERC20(WHYPE).balanceOf(treasury), owed);
+        assertEq(hook.sweepProtocol(), owed - 1);
+        assertEq(IERC20(WHYPE).balanceOf(treasury), owed - 1);
         assertEq(IERC20(WHYPE).balanceOf(eve), 0);
     }
 
@@ -81,10 +81,10 @@ contract ProtocolFeeAdversarialTest is ForkBase {
         vm.prank(eve);
         IERC20(WHYPE).transfer(address(hook), 1 ether);
 
-        assertEq(hook.sweepProtocol(), owedP, "sweep pays only what was owed");
+        assertEq(hook.sweepProtocol(), owedP - 1, "sweep pays only what was owed (less the kept wei)");
         (uint256 toR, uint256 toH) = hook.distribute(pid);
-        assertEq(toR + toH, owedC);
-        assertEq(IERC20(WHYPE).balanceOf(treasury), owedP);
+        assertEq(toR + toH, owedC - 1);
+        assertEq(IERC20(WHYPE).balanceOf(treasury), owedP - 1);
         assertEq(IERC20(WHYPE).balanceOf(address(hook)), 1 ether, "the donation stays stranded, no one gains");
     }
 
@@ -118,9 +118,10 @@ contract ProtocolFeeAdversarialTest is ForkBase {
         if (gross > 1e6) assertGe(protocol * 10_000 + 3 * 10_000, gross * 40, "never meaningfully below 0.4%");
     }
 
-    /// FINDING: a sweep resets pendingProtocol to zero, so the next fee-paying swap in any pool pays a fresh storage
-    /// write (~17k more gas) than its estimate made before the sweep. Same for distribute and that pool's next swap.
-    function test_gas_sweepResetsMakeTheNextSwapDearer() public {
+    /// Review finding A (fixed): a payout used to reset its slot to zero, so the next fee-paying swap paid a fresh
+    /// storage write: +17k gas after a sweep, +68k after a sweep and a distribute, over an estimate made before them.
+    /// Payouts now keep 1 wei, so a swap costs the same before and after them.
+    function test_gas_payoutsDoNotMakeTheNextSwapDearer() public {
         (uint256 id, LaunchToken t) = _launch(_params(WHYPE));
         PoolId pid = factory.getLaunch(id).poolId;
         _trade(id, t);
@@ -157,9 +158,8 @@ contract ProtocolFeeAdversarialTest is ForkBase {
         emit log_named_uint("swap gas, pending balances non-zero", warm);
         emit log_named_uint("swap gas, after sweepProtocol", afterSweep);
         emit log_named_uint("swap gas, after sweep + distribute", afterBoth);
-        assertGt(afterSweep, warm + 15_000, "sweep makes the next swap dearer");
-        // The app sends estimate + 25% + 25,000, which absorbs both resets; a bare estimate would not.
-        assertLt(afterBoth, warm + warm / 4 + 25_000, "app headroom covers it");
+        assertLe(afterSweep, warm + 2_000, "a sweep no longer makes the next swap dearer");
+        assertLe(afterBoth, warm + 2_000, "nor does a distribute");
     }
 }
 

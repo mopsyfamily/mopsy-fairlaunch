@@ -60,13 +60,19 @@ contract FairLaunchHook is IHooks, IUnlockCallback {
         address feeRecipient;
     }
 
+    /// A pool's undistributed creator-side fees and the part of them credited to holders, in one storage slot.
+    struct Pending {
+        uint128 fees;
+        uint128 holders;
+    }
+
     mapping(PoolId => PoolConfig) private _configs;
-    /// Quote-asset fees collected per pool and not yet distributed (held as ERC-6909 claims).
-    mapping(PoolId => uint256) public pendingFees;
-    /// Part of pendingFees already credited to holders; owed to the launch token contract.
-    mapping(PoolId => uint256) public pendingHolderFees;
+    mapping(PoolId => Pending) private _pending;
     mapping(address => PoolId) public poolOf; // launch token => its pool
     /// Protocol fees from every pool, not yet swept to the treasury (WHYPE ERC-6909 claims).
+    /// Payouts leave 1 wei in this slot and in each pool's Pending (backed by a real claim, never paid out), so the
+    /// next fee-paying swap updates a non-zero slot: its gas does not jump by ~17k per reset after a wallet estimated
+    /// it, which anyone could otherwise trigger with a sweep or a distribute just before other people's swaps.
     uint256 public pendingProtocol;
 
     event PoolRegistered(
@@ -115,6 +121,16 @@ contract FairLaunchHook is IHooks, IUnlockCallback {
 
     function getConfig(PoolId id) external view returns (PoolConfig memory) {
         return _configs[id];
+    }
+
+    /// Quote-asset fees collected for a pool's creator side and not yet distributed (held as ERC-6909 claims).
+    function pendingFees(PoolId id) external view returns (uint256) {
+        return _pending[id].fees;
+    }
+
+    /// Part of pendingFees already credited to holders; owed to the launch token contract.
+    function pendingHolderFees(PoolId id) external view returns (uint256) {
+        return _pending[id].holders;
     }
 
     // ───────────────────────── factory ─────────────────────────
@@ -233,12 +249,14 @@ contract FairLaunchHook is IHooks, IUnlockCallback {
         uint256 protocol = fee * PROTOCOL_FEE_BPS / _bps(c, zeroForOne);
         pendingProtocol += protocol;
         uint256 creatorSide = fee - protocol;
-        pendingFees[id] += creatorSide;
+        Pending memory pend = _pending[id];
+        pend.fees += creatorSide.toUint128();
         uint256 toHolders = creatorSide * c.rewardBps / BPS;
         // Refused (too little eligible supply) -> fee recipient, never the treasury.
         if (toHolders != 0 && LaunchToken(c.launchToken).notifyReward(toHolders)) {
-            pendingHolderFees[id] += toHolders;
+            pend.holders += toHolders.toUint128();
         }
+        _pending[id] = pend;
         emit FeeTaken(id, zeroForOne == c.quoteIs0, fee, protocol);
     }
 
@@ -266,12 +284,15 @@ contract FairLaunchHook is IHooks, IUnlockCallback {
     function distribute(PoolId id) public returns (uint256 toRecipient, uint256 toHolders) {
         PoolConfig memory c = _configs[id];
         if (c.launchToken == address(0)) revert NotRegistered();
-        uint256 amount = pendingFees[id];
+        Pending memory pend = _pending[id];
+        // Holders are paid in full (the token may owe every credited wei); 1 wei of the recipient's part stays, so
+        // the slot never returns to zero (see pendingProtocol).
+        uint256 keep = pend.fees > pend.holders ? 1 : 0;
+        toHolders = pend.holders;
+        toRecipient = pend.fees - pend.holders - keep;
+        uint256 amount = toRecipient + toHolders;
         if (amount == 0) return (0, 0);
-        toHolders = pendingHolderFees[id];
-        toRecipient = amount - toHolders;
-        pendingFees[id] = 0;
-        pendingHolderFees[id] = 0;
+        _pending[id] = Pending(uint128(keep), 0);
         poolManager.unlock(abi.encode(c.quote, amount, address(this)));
 
         IERC20 q = IERC20(Currency.unwrap(c.quote));
@@ -280,11 +301,13 @@ contract FairLaunchHook is IHooks, IUnlockCallback {
         emit FeesDistributed(id, toRecipient, toHolders);
     }
 
-    /// @notice Permissionless: pay all collected protocol fees, in WHYPE, to the treasury.
+    /// @notice Permissionless: pay the collected protocol fees, in WHYPE, to the treasury (all but the 1 wei that keeps
+    /// the slot warm).
     function sweepProtocol() external returns (uint256 amount) {
-        amount = pendingProtocol;
-        if (amount == 0) return 0;
-        pendingProtocol = 0;
+        uint256 pending = pendingProtocol;
+        if (pending <= 1) return 0;
+        amount = pending - 1;
+        pendingProtocol = 1;
         poolManager.unlock(abi.encode(Currency.wrap(whype), amount, treasury));
         emit ProtocolFeesSwept(amount);
     }

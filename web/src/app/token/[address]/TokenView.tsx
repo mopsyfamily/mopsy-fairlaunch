@@ -196,7 +196,8 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
             <div className="mt-6 flex flex-wrap gap-4">
               <TxButton
                 label="Send trading fees"
-                disabled={!pending}
+                // distribute keeps 1 wei of the recipient's part (a warm slot for the next swap); nothing else to send
+                disabled={!pending || (pending <= 1n && !pendingHolders)}
                 send={() => writeContractAsync({ chainId: chain.id, address: hook, abi: fairLaunchHookAbi, functionName: "distribute", args: [l.poolId] })}
                 onDone={all}
               />
