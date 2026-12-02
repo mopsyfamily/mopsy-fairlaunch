@@ -155,3 +155,13 @@ test("creator launch buy: fees off first, then the curve; inverse of buyCost; 10
   assert.equal(initialBuyEstimate(max * 1.01, 200, T, T, P0).overCap, true);
   assert.equal(initialBuyEstimate(0, 200, T, T, P0), undefined, "no buy");
 });
+
+test("opening values whose position would overflow uint128 liquidity are refused before the wallet", async () => {
+  const { startTickFor } = await import("../src/lib/mopsy.ts");
+  // 1B tokens at ~1e35 HYPE FDV (tick ~600,000): the factory reverts SafeCastOverflow (test_priceRangeEdges).
+  assert.equal(startTickFor(1.14e35, 1e9, 18), undefined);
+  // Still extreme but representable (tick ~300,000, ~1e13 HYPE per token): allowed, as on chain.
+  assert.ok(startTickFor(1.0001 ** 300_000 * 1e9, 1e9, 18) !== undefined);
+  // Ordinary values are untouched.
+  assert.equal(startTickFor(10, 1e9, 18), -184_200);
+});

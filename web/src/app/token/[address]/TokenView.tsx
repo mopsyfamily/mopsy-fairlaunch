@@ -231,6 +231,10 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
                 Bought in the launch transaction with <span className="num text-text">{fmt(l.initialBuyQuote, 18, 4)}</span> HYPE, at the pool&apos;s price and fees:{" "}
                 <span className="num text-text">{fmt(l.initialBuyTokens, 18, 2)}</span> {row.symbol}. No tokens were given away free.
               </p>
+              <p className="mt-2 text-[13px] text-text-3">
+                The buy paid the full trading and pool fees, but apart from the 0.4% protocol share, most of them went to this launch&apos;s fee
+                recipient (and any revenue share): nobody else held tokens yet to earn the holder part.
+              </p>
               {l.lockedTokens > 0n && (
                 <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-center">
                   <p className="text-[13.5px] text-text-2">

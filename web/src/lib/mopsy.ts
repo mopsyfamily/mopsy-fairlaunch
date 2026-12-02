@@ -57,6 +57,10 @@ export function startTickFor(fdvQuote: number, supply: number, quoteDecimals: nu
   const raw = (fdvQuote / supply) * 10 ** (quoteDecimals - 18);
   const tick = Math.round(Math.log(raw) / Math.log(1.0001) / TICK_SPACING) * TICK_SPACING;
   if (!Number.isFinite(tick) || tick <= -MAX_USABLE_TICK || tick >= MAX_USABLE_TICK) return undefined;
+  // The single-sided position's liquidity is about supply (wei) x sqrt(price) in either token order, and must fit a
+  // uint128 (FairLaunchFactory._seedLiquidity reverts SafeCastOverflow otherwise, e.g. 1B tokens at ~1e35 HYPE FDV).
+  // Refuse well before that (2^127), so an absurd valuation is caught here, not at the wallet.
+  if (supply * 1e18 * Math.sqrt(1.0001 ** tick) >= 2 ** 127) return undefined;
   return tick;
 }
 
