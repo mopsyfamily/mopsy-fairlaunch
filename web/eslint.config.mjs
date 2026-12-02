@@ -14,6 +14,7 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // E2E build output and Playwright artifacts (e2e/README.md)
     ".next-e2e*/**",
+    ".next-upload/**",
     "test-results/**",
     "playwright-report/**",
   ]),

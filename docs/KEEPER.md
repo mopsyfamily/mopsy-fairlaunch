@@ -67,5 +67,19 @@ FACTORY=0x... KEEPER_PRIVATE_KEY=0x... KEEPER_MAINNET=enabled node scripts/keepe
   time. Watch the alerts.
 - **Host:** any always-on process with a persistent disk (a small VM, or a container with a volume). Don't run it in
   the public web app. Run one instance.
-- **Scale:** 10,000 holders cost about 600M gas the first time, then about 250M per round. Holder discovery is
-  incremental (only new blocks are scanned), so only the first pass on an old launch reads its full history.
+- **Scale:** measured on the fork (`e2e/stress-payouts.spec.ts`), with a crash after the third payout batch and a
+  recovery pass. Every holder was paid exactly once, with one `RewardsClaimed` event per holder:
+
+  | Holders | Payout gas, total (per holder) | HYPE at 0.5 gwei | Payout txs (largest) | RPC requests (crash + recovery + idle) |
+  |---|---|---|---|---|
+  | 1,000 | 59.5M (59,474) | 0.030 | 6 (11.8M gas) | 400 + 66 + 50 |
+  | 10,000 | 573M (57,313) | 0.287 | 51 (11.8M gas) | 530 + 239 + 85 |
+
+  - Later rounds cost about 25,000 gas per holder (`test_gas_batchOf200`).
+  - A recovery pass sent 48 batches in 16 s on the fork.
+  - Holder discovery is incremental: only new blocks are scanned.
+  - Code checks for new holders run in parallel batches of 100. They were sequential before the stress test, which
+    took 157 s and 1,445 requests at 1,000 holders.
+  - On a fork, the first pass over fresh addresses is slow (23 minutes at 10,000) because anvil fetches each address
+    from the public RPC at about 7–8 requests per second. A real node doesn't have that cost, so the request counts
+    above are the meaningful load figure.

@@ -1,0 +1,58 @@
+# Real-wallet QA: V1 additions
+
+Extends [WALLET-QA.md](WALLET-QA.md) (connect, network, launch, trade, claim, release) with everything PR #12–#14 add.
+Run it twice:
+1. **Local fork:** real MetaMask or Rabby pointed at `http://127.0.0.1:8545`, using anvil accounts imported by their
+   public test keys. No real funds.
+2. **Mainnet**, after deployment and approval: real wallets, small amounts.
+
+On mainnet, rows marked **Safe** need the treasury Safe signers, and rows marked **Keeper** need the keeper activated.
+
+For each row, record: wallet and version, browser, pass or fail, the transaction hash, and a screenshot of any
+confirm screen.
+
+## A. Launch wizard
+
+| # | Do | Expect |
+|---|---|---|
+| A1 | Create: name, ticker, a 3-line description, a 500 KB PNG | The upload shows "On IPFS: …"; Continue works |
+| A2 | Upload a 2 MB GIF, then a `.svg`, then a text file renamed `.png` | Each is refused with a clear message; nothing is pinned (check Pinata **Files**) |
+| A3 | Pool step: **Starter**, **Standard**, **Premium**, **Custom** | Presets show the confirmed HYPE price ("Hyperliquid and CoinGecko agree"). The FDV in HYPE equals the USD amount ÷ price. The graduation panel shows the milestone FDV and, separately, the much smaller HYPE in the pool. Custom takes HYPE |
+| A4 | Fees: buy 2%, sell 3%, holders 50%, revenue share 30% to a second wallet you control | The breakdown shows 0.4% protocol, then holders, share and recipient, the 1% pool fee, and "Trader pays in total ≈ 2.98% / ≈ 3.97%" |
+| A5 | Revenue share 60% with holders 50% | Refused: "at most 100% together" |
+| A6 | Review, then **Launch on Elysium**; read the wallet's confirm screen | One transaction to the factory; the gas limit is the app's estimate + 25% + 25,000 |
+| A7 | Token page | Image shown with the tooltip "Verified against the hash recorded at launch"; description; graduation progress; revenue share in the record |
+| A8 | Reload the wizard mid-way | The draft restores (including image, preset, share) |
+| A9 | Phone (375 px) through every step | No sideways scrolling; buttons at least 44 px tall |
+
+## B. Fees, vault and treasury
+
+| # | Do | Expect |
+|---|---|---|
+| B1 | From another wallet, buy 1 HYPE, then sell half | Trade box shows the MOPSY fee "incl. 0.4% protocol", the pool fee, and the total |
+| B2 | Token page → **Send trading fees** (any wallet) | Fee recipient and share recipient receive WHYPE; the button greys out afterwards (only the kept 1 wei is left) |
+| B3 | Call `sweepProtocol()` on the hook from any wallet (explorer **Write**) | `ProtocolFeesSwept`; the vault's WHYPE balance rises by it |
+| B4 | Call `forward()` on the ProtocolFeeVault from any wallet | WHYPE arrives at the treasury Safe; `totalForwarded(WHYPE)` rises by the same amount |
+| B5 | **Safe:** in the treasury Safe, the incoming WHYPE is visible; send a tiny amount out with the Safe threshold | Only the Safe signers can move it; the vault has no other path |
+| B6 | Check fee conservation for B1 from the explorer | For each `FeeTaken`, `protocolFee = amount × 40 / tier` |
+
+## C. Automatic holder payouts
+
+| # | Do | Expect |
+|---|---|---|
+| C1 | Three wallets buy; one sends tokens to a fresh address that never signs | All four hold |
+| C2 | Wait over an hour (the stream), then run the keeper: `node scripts/keeper.mjs` (dry run) | The plan lists the four holders with amounts |
+| C3 | **Keeper:** `--send` on the fork (mainnet only after activation) | All four, including the fresh address, receive WHYPE without signing; Portfolio shows nothing left to claim |
+| C4 | Run the keeper again at once | No payout transactions |
+| C5 | Claim manually in Portfolio after a payout | Nothing to claim, no double payment |
+| C6 | Buy just before a keeper pass | The new buyer gets nothing from earlier fees (time-weighted) |
+| C7 | **Keeper:** stop it mid-pass (`keeperctl.sh stop`), start it again | The remaining holders are paid once; `status.json` shows `lastSuccess` |
+| C8 | Drain the gas wallet below `KEEPER_MIN_BALANCE` | Critical alert on the webhook; nothing sent until topped up |
+
+## D. Unchanged guarantees (spot checks)
+
+| # | Do | Expect |
+|---|---|---|
+| D1 | Token page → **Collect LP fees** | LP fees go to the fee recipient; liquidity unchanged ("intact") |
+| D2 | Try to transfer the LP NFT out of the locker (explorer) | Reverts |
+| D3 | A Flexible launch with a vesting allocation | Nothing releases before the cliff; linear after |

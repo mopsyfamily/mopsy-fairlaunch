@@ -1,0 +1,46 @@
+# MOPSY keeper (docs/KEEPER.md, ops/keeper/README.md). Installed by ops/keeper/install.sh; NOT enabled or started by it.
+# One instance: systemd runs one process, and the keeper's own lock file refuses a second one.
+[Unit]
+Description=MOPSY keeper (automatic holder, fee and protocol payouts)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=1h
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=mopsy-keeper
+Group=mopsy-keeper
+WorkingDirectory=/opt/mopsy/web
+EnvironmentFile=/etc/mopsy-keeper/keeper.env
+# The gas wallet key never sits in the environment file: systemd hands it over as a credential readable only by
+# this service (/run/credentials/mopsy-keeper.service/keeper_key).
+LoadCredential=keeper_key:/etc/mopsy-keeper/keeper.key
+Environment=KEEPER_PRIVATE_KEY_FILE=%d/keeper_key
+Environment=KEEPER_DIR=/var/lib/mopsy-keeper
+ExecStart=/usr/bin/node scripts/keeper.mjs --send --loop
+# SIGTERM lets the current pass finish (sends are short); state is saved after every transaction anyway.
+KillSignal=SIGTERM
+TimeoutStopSec=300
+Restart=on-failure
+RestartSec=60
+
+# Hardening: writes only to its state directory.
+StateDirectory=mopsy-keeper
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+MemoryMax=1G
+
+[Install]
+WantedBy=multi-user.target
