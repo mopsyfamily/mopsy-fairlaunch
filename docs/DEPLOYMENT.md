@@ -248,9 +248,12 @@ The code can't produce any of these; each is an input or a decision from the tea
 | RPC provider | A dedicated Elysium (chain 99901) HTTPS endpoint sized for the site's traffic, API key restricted to `https://mopsy.family`. A second provider is optional; the public RPC is always the last fallback | `NEXT_PUBLIC_RPC_URL`; the CSP follows it automatically | missing |
 | Owner multisig | A deployed multisig on Elysium, signers and threshold confirmed. It can only enable or disable quote assets and set the fee recipient | `MOPSY_OWNER`; B1 refuses an EOA owner | missing |
 | Treasury | Safe receiving the 0.4% protocol fee via the ProtocolFeeVault, immutably; different from owner and deployer | `TREASURY` | missing |
-| Image pinning | Pinata JWT for `/api/upload` (server-only Vercel env; uploads stay off without it and on the pre-launch site) | `PINATA_JWT` | missing |
-| IPFS gateway | Origin that serves token images (optional; default `https://ipfs.io`) | `NEXT_PUBLIC_IPFS_GATEWAY` | default |
+| Image pinning | Pinata **scoped** API key (JWT) with only the `pinFileToIPFS` permission, stored as a Vercel **Production** secret, never `NEXT_PUBLIC_` (see "Image uploads" below) | `PINATA_JWT` | missing |
+| IPFS gateway | Origin that serves token images (optional; default `https://ipfs.io`, or your Pinata dedicated gateway). Images are hash-checked in the browser either way | `NEXT_PUBLIC_IPFS_GATEWAY` | default |
+| Upload limits | Per-IP and per-instance uploads per hour (optional; defaults 10 and 300) | `UPLOAD_LIMIT_PER_HOUR`, `UPLOAD_LIMIT_TOTAL_PER_HOUR` | default |
 | Keeper wallet | Low-value EOA paying gas for automatic payouts ([KEEPER.md](KEEPER.md)); never holds revenue | `KEEPER_PRIVATE_KEY` (keeper host only) | missing |
+| Keeper alerts | Slack or Discord webhook for low balance, gas holds and failures | `ALERT_WEBHOOK_URL` (keeper host only) | missing |
+| Keeper activation | Must be `enabled` for the keeper to send on mainnet; set only after deployment and approval | `KEEPER_MAINNET` | unset (off) |
 | Deployer | A fresh key in a hardware wallet or encrypted keystore, funded with HYPE for about 8.0M gas, no pending transactions, no role afterwards | B2–B4 (`--account` / `--ledger`) | missing |
 | External audit | Independent review of `src/` at the commit to be deployed; findings fixed or accepted in writing | GO line 1 | not started |
 | Transaction approvals | Written GO with names and date at B4 (deploy) and again at D3 (first real launch); a second person reviews the dry-run plan; the three `EXPECTED_*` addresses are copied from the reviewed plan | E. GO / NO-GO; `MOPSY_DEPLOY_APPROVED=99901` | pending |
@@ -273,3 +276,28 @@ To use the official logo, request written permission from Hyper Foundation (noti
 - **Dependencies:** `npm audit --omit=dev` reports 0 advisories since Privy was removed; CI fails on any moderate or higher.
 - **Content-Security-Policy:** built from the configured RPCs plus the public fallback RPC (`web/next.config.ts`). No third-party script, frame or connect origin. Tested in the browser suite with no violations.
 - **More markets (after V1):** see [QUOTE-ASSETS.md](QUOTE-ASSETS.md) for the current evidence. The V1 hook registers WHYPE pools only (protocol fees are WHYPE), so a new market also needs a new hook and factory. The factory side accepts any ERC-20 quote asset the owner enables. To add one (Kinetiq's kHYPE `0x2488…E9d0`, vkHYPE `0x119e…485E`, kmHYPE `0xa60a…aC96`, or xStocks once deployed on Elysium): review its code, upgrade path and transfer behaviour as WHYPE was (see REWARDS.md, "Upgradeable quote assets"), have the owner Safe call `setQuoteAsset(asset, true)`, then add it to `QUOTE_CANDIDATES` in `web/src/lib/chain.ts` and turn the Create step's market row into a selector. The Kinetiq tokens are beacon proxies on beacon `0x659f…625E` (implementation `0xbD08…EfD6` when last reviewed), upgraded by the same `0xce4C…42b9`.
+
+## Image uploads
+
+`/api/upload` pins token images to IPFS through Pinata. It is off until `PINATA_JWT` is set, and it's always off on
+the pre-launch site.
+
+**What you provide:** in Pinata, create an API key with **only** the `pinFileToIPFS` permission (Pinata calls this a
+scoped key) and copy its JWT. Add it in Vercel as `PINATA_JWT` for Production, marked sensitive. Optionally, set
+`NEXT_PUBLIC_IPFS_GATEWAY` to your Pinata dedicated gateway.
+
+**What each upload goes through:**
+- Same-origin requests only.
+- A rate limit: 10 per IP per hour, 300 per server instance per hour.
+- At most 1 MB.
+- PNG, JPEG, GIF or WebP, where the file's own bytes must match the declared type. SVG is refused, since it can
+  contain scripts.
+- The browser's SHA-256 must equal the server's.
+
+The launch records the CID and SHA-256. Every page fetches the bytes and shows the image only if they hash to the
+recorded value.
+
+**Rate limits across instances:** the limit lives in each serverless instance's memory, so also add a Vercel
+Firewall rate-limit rule on `/api/upload`, for example 20 requests per minute per IP. If abuse continues, rotate the
+Pinata key.
+

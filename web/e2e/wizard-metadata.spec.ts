@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { createHash } from "node:crypto";
 import { getAddress } from "viem";
 import { fairLaunchFactoryAbi } from "../src/lib/abi";
 import { graduation } from "../src/lib/economics";
@@ -16,6 +17,9 @@ import { injectWallet } from "./wallet";
 const FACTORY = getAddress(process.env.E2E_FACTORY ?? "0x0000000000000000000000000000000000000000");
 const PARTNER = "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65"; // anvil #4
 const CID = "bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy";
+const PNG = Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010806000000", "hex");
+const SHA = createHash("sha256").update(PNG).digest("hex");
+const pinned = { cid: CID, mime: "image/png", sha256: SHA };
 
 async function prices(ctx: BrowserContext, hyperliquid: number, coingecko: number) {
   // The app reads both sources through its own /api/hype-usd route (server-side); stub that answer.
@@ -73,7 +77,7 @@ test.describe.serial("wizard metadata, presets and revenue share", () => {
     const png = Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010806000000", "hex");
     await p.getByLabel(/Image or GIF/).setInputFiles({ name: "a.png", mimeType: "image/png", buffer: png });
     await expect(p.getByText("Image upload isn't set up on this site yet.")).toBeVisible(); // the real route, no key
-    await p.route("**/api/upload", (r) => r.fulfill({ json: { cid: CID, mime: "image/png" } }));
+    await p.route("**/api/upload", (r) => r.fulfill({ json: pinned }));
     await p.getByLabel(/Image or GIF/).setInputFiles({ name: "a.png", mimeType: "image/png", buffer: png });
     await expect(p.getByText(/On IPFS: bafkreigh2…4s52zy/)).toBeVisible();
     // A file that isn't what it claims never leaves the browser.
@@ -87,7 +91,7 @@ test.describe.serial("wizard metadata, presets and revenue share", () => {
     await prices(ctx, 50, 50);
     await injectWallet(ctx, TRADER);
     const p = await ctx.newPage();
-    await p.route("**/api/upload", (r) => r.fulfill({ json: { cid: CID, mime: "image/png" } }));
+    await p.route("**/api/upload", (r) => r.fulfill({ json: pinned }));
     await p.goto("/create");
     await p.getByRole("button", { name: "Connect wallet" }).first().click();
     await p.getByLabel("Name").fill("Meta Launch");
@@ -126,11 +130,22 @@ test.describe.serial("wizard metadata, presets and revenue share", () => {
     const tx = await rpc.getTransaction({ hash: ev.transactionHash });
     const meta = decodeLinks(tx.input)!;
     expect(meta.description).toBe("A test of the launch metadata.\nSecond line.");
-    expect(meta.image).toEqual({ cid: CID, mime: "image/png" });
+    expect(meta.image).toEqual(pinned);
     expect(meta.graduation).toEqual({ openUsd: 5000, targetUsd: 80000, hypeUsd: 50 });
 
     await expect(p.getByText("A test of the launch metadata.")).toBeVisible();
-    await expect(p.getByRole("img", { name: "META image" })).toHaveAttribute("src", new RegExp(`/ipfs/${CID}$`));
+    // The page shows the image only after its bytes hash to what the launch recorded.
+    await ctx.route(`https://ipfs.io/ipfs/${CID}`, (r) => r.fulfill({ body: PNG, contentType: "image/png" }));
+    await p.reload();
+    await expect(p.getByRole("img", { name: "META image" })).toHaveAttribute("src", /^blob:/);
+    await expect(p.getByRole("img", { name: "META image" })).toHaveAttribute("title", "Verified against the hash recorded at launch");
+    // A gateway serving anything else is caught.
+    await ctx.unroute(`https://ipfs.io/ipfs/${CID}`);
+    await ctx.route(`https://ipfs.io/ipfs/${CID}`, (r) => r.fulfill({ body: Buffer.concat([PNG, Buffer.from([0])]), contentType: "image/png" }));
+    const q = await ctx.newPage();
+    await q.goto(p.url());
+    await expect(q.getByText("Image failed verification")).toBeVisible();
+    await expect(q.getByRole("img", { name: "META image" })).toHaveCount(0);
     await expect(p.getByText(/of the \$80,000 FDV milestone/)).toBeVisible();
     await expect(p.getByText(/30% of the creator side to/)).toBeVisible();
     await ctx.close();

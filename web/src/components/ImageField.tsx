@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useState } from "react";
 import { IMAGE_TYPES, type TokenImage } from "@/lib/links";
-import { MAX_IMAGE_BYTES, ipfsUrl } from "@/lib/image";
+import { MAX_IMAGE_BYTES, sha256Hex } from "@/lib/image";
 
 /**
  * Token image or GIF: pinned to IPFS through /api/upload; the launch records only its CID (content-addressed).
@@ -20,19 +20,22 @@ export function ImageField({ value, onChange }: { value?: TokenImage; onChange: 
     const preview = URL.createObjectURL(file);
     setState({ busy: true, preview });
     try {
+      // Hash here; the server hashes what it received and must agree, and the launch records it.
+      const sha256 = await sha256Hex(new Uint8Array(await file.arrayBuffer()));
       const body = new FormData();
       body.append("file", file);
-      const r = await fetch("/api/upload", { method: "POST", body });
-      const j = (await r.json().catch(() => ({}))) as { cid?: string; mime?: string; error?: string };
+      const r = await fetch("/api/upload", { method: "POST", body, headers: { "x-content-sha256": sha256 } });
+      const j = (await r.json().catch(() => ({}))) as { cid?: string; mime?: string; sha256?: string; error?: string };
       if (!r.ok || !j.cid || !j.mime) return setState({ error: j.error ?? "Upload failed. Try again.", preview });
-      onChange({ cid: j.cid, mime: j.mime });
+      if (j.sha256 !== sha256 || j.mime !== file.type) return setState({ error: "The pinned file doesn't match yours. Try again.", preview });
+      onChange({ cid: j.cid, mime: j.mime, sha256 });
       setState({ preview });
     } catch {
       setState({ error: "Upload failed. Check your connection and try again.", preview });
     }
   }
 
-  const src = state.preview ?? (value ? ipfsUrl(value.cid) : undefined);
+  const src = state.preview;
   return (
     <div>
       <label htmlFor={id} className="label">
@@ -58,8 +61,8 @@ export function ImageField({ value, onChange }: { value?: TokenImage; onChange: 
               : state.error
                 ? state.error
                 : value
-                  ? `On IPFS: ${value.cid.slice(0, 10)}…${value.cid.slice(-6)}. Its CID is recorded in the launch.`
-                  : "PNG, JPEG, GIF or WebP, up to 1 MB. Pinned to IPFS; the launch records its CID."}
+                  ? `On IPFS: ${value.cid.slice(0, 10)}…${value.cid.slice(-6)}. Its CID and SHA-256 are recorded in the launch.`
+                  : "PNG, JPEG, GIF or WebP, up to 1 MB. Pinned to IPFS; the launch records its CID and hash."}
           </p>
           {value && !state.busy && (
             <button type="button" className="mt-1 text-[12.5px] text-text-2 underline" onClick={() => (onChange(undefined), setState({}))}>

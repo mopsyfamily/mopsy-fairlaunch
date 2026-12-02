@@ -49,3 +49,6 @@ next-env.d.ts
 
 # vercel
 .vercel
+
+# keeper state, status and lock (docs/KEEPER.md)
+.keeper/

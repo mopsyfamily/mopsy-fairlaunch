@@ -13,7 +13,7 @@ import { fairLaunchHookAbi, launchTokenAbi, permanentLPLockerAbi, vestingVaultAb
 import { FACTORY, V4, chain, explorer } from "@/lib/chain";
 import { positionManagerAbi } from "@/lib/external";
 import { usePriceHistory, useTokenLinks } from "@/lib/history";
-import { ipfsUrl } from "@/lib/image";
+import { VerifiedImage } from "@/components/VerifiedImage";
 import { useHypeUsd } from "@/lib/price";
 import { TokenLinksView } from "@/components/TokenLinks";
 import { strictReads, useLaunchIdOf, useLaunchRows, useChainNow, useProtocol, type LaunchRow, useWrite } from "@/lib/hooks";
@@ -152,10 +152,7 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
             <Words text={row.name ?? "…"} />
           </h1>
           <p className="num mt-4 flex items-center gap-3 text-[14px] text-text-2">
-            {info?.image && (
-              // eslint-disable-next-line @next/next/no-img-element -- IPFS gateway; the CID was recorded in the launch
-              <img src={ipfsUrl(info.image.cid)} alt={`${row.symbol ?? "Token"} image`} className="h-10 w-10 rounded-xl border border-line object-cover" />
-            )}
+            {info?.image && <VerifiedImage image={info.image} alt={`${row.symbol ?? "Token"} image`} className="h-10 w-10 rounded-xl border border-line object-cover" />}
             <span>
               {row.symbol} · <Addr a={l.token} href={explorer("token", l.token)} />
             </span>

@@ -10,8 +10,8 @@
  */
 
 export type ExtraLink = { label: string; url: string };
-/** An image pinned on IPFS: the CID is content-addressed, so it is its own integrity proof. */
-export type TokenImage = { cid: string; mime: string };
+/** An image pinned on IPFS, with the SHA-256 of its bytes: pages show it only if the fetched bytes hash to this. */
+export type TokenImage = { cid: string; mime: string; sha256: string };
 /** The USD valuation preset chosen at launch: opening and graduation FDV, and the HYPE/USD price used. */
 export type Graduation = { openUsd: number; targetUsd: number; hypeUsd: number };
 export type TokenLinks = {
@@ -118,10 +118,11 @@ export function normalizeDescription(raw: string): { description?: string; error
 
 export function normalizeImage(v: unknown): TokenImage | undefined {
   if (!v || typeof v !== "object") return undefined;
-  const { cid, mime } = v as { cid?: unknown; mime?: unknown };
+  const { cid, mime, sha256 } = v as { cid?: unknown; mime?: unknown; sha256?: unknown };
   if (typeof cid !== "string" || !CID.test(cid)) return undefined;
   if (typeof mime !== "string" || !(IMAGE_TYPES as readonly string[]).includes(mime)) return undefined;
-  return { cid, mime };
+  if (typeof sha256 !== "string" || !/^[0-9a-f]{64}$/.test(sha256)) return undefined;
+  return { cid, mime, sha256 };
 }
 
 export function normalizeGraduation(v: unknown): Graduation | undefined {
@@ -181,7 +182,7 @@ function toJson(l: TokenLinks): string {
   if (l.telegram) o.t = l.telegram;
   if (l.extra.length) o.l = l.extra.map((e) => [e.label, e.url]);
   if (l.description) o.d = l.description;
-  if (l.image) o.i = [l.image.cid, l.image.mime];
+  if (l.image) o.i = [l.image.cid, l.image.mime, l.image.sha256];
   if (l.graduation) o.g = [l.graduation.openUsd, l.graduation.targetUsd, l.graduation.hypeUsd];
   return JSON.stringify(o);
 }
@@ -233,7 +234,7 @@ export function decodeLinks(input: string): TokenLinks | undefined {
   };
   // Optional v1 additions: present only when valid (older launches carry none of them).
   const description = normalizeDescription(str(r.d)).description;
-  const image = Array.isArray(r.i) ? normalizeImage({ cid: r.i[0], mime: r.i[1] }) : undefined;
+  const image = Array.isArray(r.i) ? normalizeImage({ cid: r.i[0], mime: r.i[1], sha256: r.i[2] }) : undefined;
   const graduation = Array.isArray(r.g) ? normalizeGraduation({ openUsd: r.g[0], targetUsd: r.g[1], hypeUsd: r.g[2] }) : undefined;
   if (description) links.description = description;
   if (image) links.image = image;
