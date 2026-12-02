@@ -87,6 +87,11 @@ Automated tests cover the wallet flows with a scripted wallet (35 browser tests 
 
 ## 6. GO / NO-GO (current status)
 
+> **Superseded for status (2026-12-02):** the audit commit is `89b3ab6` (PR #18). Its tests pass at 131/131 on the
+> pinned block and on current mainnet, and in the browser E2E (59 passed, 6 opt-in skips). A mainnet dry run passes at
+> block 15,464,351 with placeholder roles. Current owner steps: [LAUNCH-CHECKLIST.md](LAUNCH-CHECKLIST.md). The
+> table below is the 2026-12-01 snapshot.
+
 | # | Check | Status |
 |---|---|---|
 | 1 | External audit done; findings fixed or accepted in writing | ❌ not started |

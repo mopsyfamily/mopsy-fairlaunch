@@ -14,10 +14,11 @@ Neither may run without a recorded GO (section E).
 
 | # | Contract | How | Constructor |
 |---|---|---|---|
-| 1 | `FairLaunchHook` | CREATE2 through `0x4e59…956C`, with a salt mined so the address's low 14 bits equal the hook permissions (`beforeInitialize`, `beforeSwap`, `afterSwap`, and both return deltas). Deployer nonce `n`. | `(PoolManager, predicted factory address)` |
-| 2 | `FairLaunchFactory` | CREATE from the deployer at nonce `n+1` | `(OWNER, PoolManager, PositionManager, Permit2, hook, [WHYPE])`: V1 launches pair with HYPE only (`DeployChecks.v1QuoteAssets()`) |
-| 3 | `PermanentLPLocker` | Created by the factory constructor | `(PositionManager)` |
-| 4 | `VestingVault` | Created by the factory constructor | none |
+| 1 | `ProtocolFeeVault` | CREATE from the deployer at nonce `n` | `(WHYPE, TREASURY)` |
+| 2 | `FairLaunchHook` | CREATE2 through `0x4e59…956C` (deployer nonce `n+1`), with a salt mined so the address's low 14 bits equal the hook permissions (`beforeInitialize`, `beforeSwap`, `afterSwap`, and both return deltas) | `(PoolManager, predicted factory, WHYPE, fee vault)` |
+| 3 | `FairLaunchFactory` | CREATE from the deployer at nonce `n+2` | `(OWNER, PoolManager, PositionManager, Permit2, hook, [WHYPE])`: V1 launches pair with HYPE only (`DeployChecks.v1QuoteAssets()`) |
+| 4 | `PermanentLPLocker` | Created by the factory constructor | `(PositionManager)` |
+| 5 | `VestingVault` | Created by the factory constructor | none |
 
 **Roles.**
 - **OWNER** (`Ownable2Step`) can only call `setQuoteAsset`, which affects **future** launches. It can't touch launched tokens, pools, LP positions, fees, rewards or vesting. Use a multisig.
@@ -196,9 +197,11 @@ git log --all --name-only --format= | Sort-Object -Unique | Select-String -Patte
 
 **Wallets.** Browser wallets only: MetaMask, Rabby and any wallet that announces itself (EIP-6963); on phones, the wallet app's built-in browser. No accounts, no sign-up, no third-party wallet SDK. Privy was removed in Phase 6. It added a third-party auth iframe, 15 high-severity dependency advisories and wider CSP exceptions, for a wallet picker the app already has. The one thing given up is WalletConnect QR pairing (a phone wallet signing for a desktop browser). It can be added later with wagmi's `walletConnect` connector and a WalletConnect project ID, if users ask for it.
 
-**Current deployment (2026-12-01):**
-- **Production URL:** https://mopsy-fairlaunch.vercel.app (pre-launch build of `eaefc0d`; no custom domain).
-- **Project:** `mopsy-fairlaunch` in the Vercel team gLabs (`gonzlabs`). Root Directory `web`, files outside the root included, Node 24.x, framework Next.js.
+**Current deployment (checked 2026-12-02 from outside; the dashboard settings below still need a signed-in check):**
+- **Production URL:** https://modesenyapszn.vercel.app, serving the pre-launch build of `main` (both pre-launch
+  notices present, security headers sent, no upload API). The former https://mopsy-fairlaunch.vercel.app returns 404,
+  and no active configuration (CI, scripts, CSP, `vercel.json`, app, keeper, deploy) refers to it.
+- **Project:** in the Vercel team gLabs (`gonzlabs`). Root Directory `web`, files outside the root included, Node 24.x, framework Next.js.
 - **Environment:** `MOPSY_PRELAUNCH=1` for Production and Preview. `NEXT_PUBLIC_FACTORY` and `NEXT_PUBLIC_RPC_URL` are unset (public Elysium RPC).
 - **Deployment Protection:** Vercel Authentication on Preview deployments only, so production is public and previews redirect to a Vercel login.
 - **Deployed from the CLI,** from a `git archive` of the commit, so no local files are uploaded. The GitHub repository is **not connected**: Vercel answered "add a Login Connection to your GitHub account first". To deploy on push, the team owner adds a GitHub login connection in Vercel and installs the Vercel GitHub app on `mopsyfamily/mopsy-fairlaunch`. After that, every push to `main` deploys to production.
@@ -235,7 +238,7 @@ git log --all --name-only --format= | Sort-Object -Unique | Select-String -Patte
 
 **After each production deploy:**
 ```powershell
-curl.exe -sI https://mopsy.family/ | Select-String "content-security-policy|strict-transport|x-frame|cross-origin-opener"
+curl.exe -sI https://modesenyapszn.vercel.app/ | Select-String "content-security-policy|strict-transport|x-frame|cross-origin-opener"
 ```
 Then open the site with the console open: no `Content-Security-Policy` errors, the 3D scene renders, and "Connect wallet" works.
 
@@ -245,8 +248,8 @@ The code can't produce any of these; each is an input or a decision from the tea
 
 | Requirement | What is needed | Where it is used | Status |
 |---|---|---|---|
-| RPC provider | A dedicated Elysium (chain 99901) HTTPS endpoint sized for the site's traffic, API key restricted to `https://mopsy.family`. A second provider is optional; the public RPC is always the last fallback | `NEXT_PUBLIC_RPC_URL`; the CSP follows it automatically | missing |
-| Owner multisig | A deployed multisig on Elysium, signers and threshold confirmed. It can only enable or disable quote assets and set the fee recipient | `MOPSY_OWNER`; B1 refuses an EOA owner | missing |
+| RPC provider | A dedicated Elysium (chain 99901) HTTPS endpoint sized for the site's traffic, API key restricted to `https://modesenyapszn.vercel.app` (and any later domain). A second provider is optional; the public RPC is always the last fallback | `NEXT_PUBLIC_RPC_URL`; the CSP follows it automatically | missing |
+| Owner multisig | A deployed multisig on Elysium, signers and threshold confirmed. It can only enable or disable quote assets for future launches | `OWNER`; B1 refuses an EOA owner | missing |
 | Treasury | Safe receiving the 0.4% protocol fee via the ProtocolFeeVault, immutably; different from owner and deployer | `TREASURY` | missing |
 | Image pinning | Pinata **scoped** API key (JWT) with only the `pinFileToIPFS` permission, stored as a Vercel **Production** secret, never `NEXT_PUBLIC_` (see "Image uploads" below) | `PINATA_JWT` | missing |
 | IPFS gateway | Origin that serves token images (optional; default `https://ipfs.io`, or your Pinata dedicated gateway). Images are hash-checked in the browser either way | `NEXT_PUBLIC_IPFS_GATEWAY` | default |
