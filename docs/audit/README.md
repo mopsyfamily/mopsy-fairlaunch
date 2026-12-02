@@ -12,7 +12,8 @@ site). No contract in this scope is deployed on mainnet.
 | #12 | `feat/protocol-fee` | `14548da` | Fee tiers 1/2/3/5%; fixed 0.4% protocol share inside the tier; `sweepProtocol`; 1 wei kept per payout (gas-stable slots) |
 | #13 | `feat/v1-upgrades` | `e59688b` | `ProtocolFeeVault` → treasury Safe; per-launch revenue share; `LaunchToken.payout` (batch push); wizard and USD presets |
 | #14 | `feat/v1-integration` | `63d4837` | Off-chain only: production keeper, upload hardening, verified images |
-| this PR | `feat/v1-production` | — | Off-chain only: keeper scaling fix (parallel code checks), VPS kit, upload checks, this package |
+| #15 | `feat/v1-production` | `ca6d986` | Off-chain only: keeper scaling fix (parallel code checks), VPS kit, upload checks, this package |
+| this PR | `feat/creator-buy` | — | **Contracts:** no free allocations; payable `launch` with an atomic creator buy (≤ 10% of supply, slippage guard) and an optional vault lock ([CREATOR-BUY.md](../CREATOR-BUY.md)) |
 
 Each PR is stacked on the one above. A full diff for the contracts: `git diff 5e1e58e origin/feat/v1-upgrades -- src script`.
 

@@ -18,7 +18,7 @@ export function LaunchCard({ r }: { r: LaunchRow }) {
             {r.symbol} · No. {String(r.id + 1).padStart(3, "0")}
           </p>
         </div>
-        <span className="label shrink-0 pt-1">{r.launch.pureFair ? "Pure Fair" : "Flexible"}</span>
+        <span className="label shrink-0 pt-1">{r.launch.initialBuyTokens > 0n ? "Creator bought" : "No creator buy"}</span>
       </div>
       <dl className="mt-8 grid grid-cols-2 gap-x-6 gap-y-4 text-[13px]">
         <div>

@@ -62,6 +62,45 @@ export function totalCostBps(tierBps: number): number {
   return 10_000 - ((10_000 - tierBps) * (10_000 - LP_FEE_BPS)) / 10_000;
 }
 
+/** FairLaunchFactory limits on the creator's launch buy. */
+export const MAX_INITIAL_BUY_BPS = 1_000; // 10% of supply
+export const MIN_LOCK_DAYS = 1;
+export const MAX_LOCK_DAYS = 4 * 365;
+
+/**
+ * The creator's launch buy, on the pool as it opens (the whole supply single-sided from price P0): the hook's buy
+ * fee comes off the HYPE first (0.4% of it to the protocol), then the 1% LP fee, then the curve. Inverting buyCost,
+ * a net quote C buys the fraction f = C / (C + poolTokens * P0) of the pool. An estimate: the wizard replaces it with
+ * the exact amount from simulating the launch once a wallet is connected.
+ */
+export function initialBuyEstimate(hypeIn: number, buyFeeBps: number, poolTokens: number, supply: number, price: number) {
+  if (!(hypeIn > 0) || !(poolTokens > 0) || !(price > 0) || !(supply > 0)) return undefined;
+  const hookFee = (hypeIn * buyFeeBps) / 10_000;
+  const protocolFee = (hookFee * PROTOCOL_FEE_BPS) / buyFeeBps;
+  const lpFee = ((hypeIn - hookFee) * LP_FEE_BPS) / 10_000;
+  const net = hypeIn - hookFee - lpFee;
+  const f = net / (net + poolTokens * price);
+  const tokens = poolTokens * f;
+  return {
+    tokens,
+    shareOfSupplyBps: (tokens / supply) * 10_000,
+    hookFee,
+    protocolFee,
+    lpFee,
+    net,
+    avgPrice: hypeIn / tokens,
+    priceAfter: price / (1 - f) ** 2,
+    overCap: tokens > (supply * MAX_INITIAL_BUY_BPS) / 10_000,
+  };
+}
+
+/** The most HYPE a launch buy can spend before it would take more than MAX_INITIAL_BUY_BPS of supply. */
+export function maxInitialBuy(buyFeeBps: number, poolTokens: number, supply: number, price: number): number | undefined {
+  const cap = (supply * MAX_INITIAL_BUY_BPS) / 10_000;
+  const cost = buyCost(poolTokens, price, cap);
+  return cost === undefined ? undefined : withBuyFees(cost, buyFeeBps);
+}
+
 /** Opening valuation presets, in USD of fully diluted value, with the FDV milestone that counts as "graduated". */
 export const VALUATION_PRESETS = [
   { key: "starter", label: "Starter", openUsd: 3_000, targetUsd: 50_000 },

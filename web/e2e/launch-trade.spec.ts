@@ -327,7 +327,7 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     expect(again.sent.filter((s) => s.fn === "payout")).toHaveLength(0);
   });
 
-  test("Flexible launch with a vesting allocation; release after the schedule", async () => {
+  test("launch with a creator buy, half of it locked: exact amount shown, locked until expiry, then released", async () => {
     await A.getByRole("link", { name: "Create" }).first().click();
     await A.getByLabel("Name").fill("Fork Flex");
     await A.getByLabel("Symbol").fill("FFLEX");
@@ -335,31 +335,39 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     await A.getByLabel(/Opening fully diluted value/).fill("20");
     await A.getByRole("button", { name: "Continue" }).click();
     await A.getByRole("button", { name: "Continue" }).click();
-    await A.getByRole("radio", { name: "Flexible" }).click();
-    await A.getByRole("button", { name: "Add allocation" }).click();
-    await A.getByLabel("% supply").fill("20");
-    await A.getByLabel("Cliff, days").fill("1");
-    await A.getByLabel("Vest, days").fill("2");
+    // Your launch buy: 0.5 HYPE, lock 50% for 2 days.
+    await A.getByLabel("HYPE to spend at launch").fill("0.5");
+    await A.locator("#lock-pct").fill("50");
+    await A.getByLabel("Or days").fill("2");
+    const buy = A.locator('section[aria-labelledby="buy-title"]');
+    await expect(buy).toContainText("simulated on chain just now");
+    await expect(buy).toContainText("0.5 HYPE");
+    await expect(buy).toContainText("(50%) until");
     await A.getByRole("button", { name: "Continue" }).click();
+    await expect(A.getByText(/0\.5 HYPE → ≈/).first()).toBeVisible();
     await A.getByRole("button", { name: "Launch on Elysium" }).click();
     await A.waitForURL(/\/token\/0x[0-9a-fA-F]{40}$/);
     flex = getAddress(A.url().split("/token/")[1]);
     const l = await getLaunch(1n);
-    expect(l.pureFair).toBe(false);
-    expect(l.liquidityBps).toBe(8_000);
+    expect(l.pureFair).toBe(true);
+    expect(l.liquidityBps).toBe(10_000);
+    expect(l.initialBuyQuote).toBe(parseEther("0.5"));
+    expect(l.initialBuyTokens).toBeGreaterThan(0n);
+    expect(l.lockedTokens).toBe((l.initialBuyTokens * 5_000n) / 10_000n);
     const vault = await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "vault" });
-    const total = (await rpc.readContract({ address: flex, abi: erc20, functionName: "totalSupply" })) / 5n;
-    expect(await bal(flex, vault)).toBe(total);
-    await expect(A.getByRole("heading", { name: "Allocations." })).toBeVisible();
+    expect(await bal(flex, vault)).toBe(l.lockedTokens);
+    expect(await bal(flex, TRADER)).toBe(l.initialBuyTokens - l.lockedTokens);
+    await expect(A.getByRole("heading", { name: "The creator's launch buy." })).toBeVisible();
+    const release = A.getByRole("button", { name: "Release locked tokens" });
+    await expect(release).toBeDisabled(); // not withdrawable before expiry
 
-    await warp(3 * 86_400 + 60); // past cliff and vesting end
-    await A.getByRole("link", { name: "Portfolio" }).first().click();
-    const release = A.getByRole("button", { name: "Release vested" });
+    await warp(2 * 86_400 + 60);
+    await A.reload();
     await expect(release).toBeEnabled();
     await release.click();
-    await expect.poll(() => bal(flex, TRADER)).toBe(total);
-    const s = await rpc.readContract({ address: vault, abi: vestingVaultAbi, functionName: "getSchedule", args: [0n] });
-    expect(s.released).toBe(total);
+    await expect.poll(() => bal(flex, TRADER)).toBe(l.initialBuyTokens);
+    const s = await rpc.readContract({ address: vault, abi: vestingVaultAbi, functionName: "getSchedule", args: [l.lockScheduleId] });
+    expect(s.released).toBe(l.lockedTokens);
   });
 
   test("discovery reads both launches: Explore search and My launches", async () => {

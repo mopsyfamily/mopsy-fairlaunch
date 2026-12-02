@@ -46,7 +46,7 @@ export default function ExploreList() {
         r.name?.toLowerCase().includes(needle) ||
         r.symbol?.toLowerCase().includes(needle) ||
         r.launch.token.toLowerCase() === needle;
-      return hit && (mode === "all" || (mode === "fair") === r.launch.pureFair) && (quote === "all" || r.quoteSymbol === quote);
+      return hit && (mode === "all" || (mode === "fair") === (r.launch.initialBuyTokens === 0n)) && (quote === "all" || r.quoteSymbol === quote);
     });
     const by: Record<Sort, (a: (typeof out)[number], b: (typeof out)[number]) => number> = {
       new: (a, b) => b.id - a.id,
@@ -141,13 +141,13 @@ export default function ExploreList() {
           <Select label="Sort" value={sort} onChange={setSort} options={SORTS} />
           <div className="flex flex-wrap items-end gap-3">
             <Segmented
-              label="Launch mode"
+              label="Creator buy"
               value={mode}
               onChange={setMode}
               options={[
                 { value: "all", label: "All" },
-                { value: "fair", label: "Pure Fair" },
-                { value: "flex", label: "Flexible" },
+                { value: "fair", label: "No creator buy" },
+                { value: "flex", label: "Creator bought" },
               ]}
             />
             <Segmented

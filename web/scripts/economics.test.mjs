@@ -132,3 +132,26 @@ test("HYPE/USD needs two agreeing sources", async () => {
   assert.equal(validateHypeUsd(67, Number.NaN, 1).ok, false);
   assert.equal(validateHypeUsd(0, 0, 1).ok, false);
 });
+
+test("creator launch buy: fees off first, then the curve; inverse of buyCost; 10% cap", async () => {
+  const { initialBuyEstimate, maxInitialBuy, buyCost, withBuyFees, MAX_INITIAL_BUY_BPS } = await import("../src/lib/economics.ts");
+  const T = 1e9; // whole supply in the pool
+  const P0 = 1e-8; // 10 HYPE FDV
+  const e = initialBuyEstimate(0.5, 200, T, T, P0);
+  // 2% hook fee (0.4% of the input to the protocol), 1% LP fee on the rest.
+  assert.ok(Math.abs(e.hookFee - 0.01) < 1e-15);
+  assert.ok(Math.abs(e.protocolFee - 0.002) < 1e-15);
+  assert.ok(Math.abs(e.lpFee - 0.0049) < 1e-15);
+  assert.ok(Math.abs(e.net - 0.4851) < 1e-12);
+  // The tokens it buys cost exactly the net amount on the curve.
+  assert.ok(Math.abs(buyCost(T, P0, e.tokens) / e.net - 1) < 1e-12);
+  assert.ok(Math.abs(e.shareOfSupplyBps - (e.tokens / T) * 10_000) < 1e-9);
+  assert.equal(e.overCap, false);
+  assert.ok(e.avgPrice > P0 && e.priceAfter > e.avgPrice, "average above the opening price, below the price after");
+  // The cap: spending maxInitialBuy buys exactly 10% of supply.
+  const max = maxInitialBuy(200, T, T, P0);
+  assert.ok(Math.abs(max - withBuyFees(buyCost(T, P0, T / 10), 200)) < 1e-12);
+  assert.ok(Math.abs(initialBuyEstimate(max, 200, T, T, P0).shareOfSupplyBps - MAX_INITIAL_BUY_BPS) < 1e-6);
+  assert.equal(initialBuyEstimate(max * 1.01, 200, T, T, P0).overCap, true);
+  assert.equal(initialBuyEstimate(0, 200, T, T, P0), undefined, "no buy");
+});

@@ -78,13 +78,26 @@ export const fairLaunchFactoryAbi = [
   },
   {
     "type": "function",
-    "name": "MAX_ALLOCATIONS",
+    "name": "MAX_INITIAL_BUY_BPS",
     "inputs": [],
     "outputs": [
       {
         "name": "",
-        "type": "uint256",
-        "internalType": "uint256"
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "MAX_LOCK",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint32",
+        "internalType": "uint32"
       }
     ],
     "stateMutability": "view"
@@ -104,13 +117,13 @@ export const fairLaunchFactoryAbi = [
   },
   {
     "type": "function",
-    "name": "MIN_LIQUIDITY_BPS",
+    "name": "MIN_LOCK",
     "inputs": [],
     "outputs": [
       {
         "name": "",
-        "type": "uint16",
-        "internalType": "uint16"
+        "type": "uint32",
+        "internalType": "uint32"
       }
     ],
     "stateMutability": "view"
@@ -248,6 +261,31 @@ export const fairLaunchFactoryAbi = [
             "name": "pureFair",
             "type": "bool",
             "internalType": "bool"
+          },
+          {
+            "name": "initialBuyQuote",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "initialBuyTokens",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "lockedTokens",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "lockScheduleId",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "lockUntil",
+            "type": "uint64",
+            "internalType": "uint64"
           }
         ]
       }
@@ -351,31 +389,19 @@ export const fairLaunchFactoryAbi = [
             "internalType": "uint16"
           },
           {
-            "name": "allocations",
-            "type": "tuple[]",
-            "internalType": "struct FairLaunchFactory.Allocation[]",
-            "components": [
-              {
-                "name": "beneficiary",
-                "type": "address",
-                "internalType": "address"
-              },
-              {
-                "name": "bps",
-                "type": "uint16",
-                "internalType": "uint16"
-              },
-              {
-                "name": "cliff",
-                "type": "uint32",
-                "internalType": "uint32"
-              },
-              {
-                "name": "vesting",
-                "type": "uint32",
-                "internalType": "uint32"
-              }
-            ]
+            "name": "lockBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "lockDuration",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "minTokensOut",
+            "type": "uint256",
+            "internalType": "uint256"
           }
         ]
       }
@@ -390,9 +416,14 @@ export const fairLaunchFactoryAbi = [
         "name": "token",
         "type": "address",
         "internalType": "address"
+      },
+      {
+        "name": "tokensBought",
+        "type": "uint256",
+        "internalType": "uint256"
       }
     ],
-    "stateMutability": "nonpayable"
+    "stateMutability": "payable"
   },
   {
     "type": "function",
@@ -544,6 +575,25 @@ export const fairLaunchFactoryAbi = [
   },
   {
     "type": "function",
+    "name": "unlockCallback",
+    "inputs": [
+      {
+        "name": "data",
+        "type": "bytes",
+        "internalType": "bytes"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bytes",
+        "internalType": "bytes"
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "vault",
     "inputs": [],
     "outputs": [
@@ -557,7 +607,7 @@ export const fairLaunchFactoryAbi = [
   },
   {
     "type": "event",
-    "name": "AllocationCreated",
+    "name": "InitialBuy",
     "inputs": [
       {
         "name": "launchId",
@@ -566,31 +616,37 @@ export const fairLaunchFactoryAbi = [
         "internalType": "uint256"
       },
       {
-        "name": "scheduleId",
-        "type": "uint256",
-        "indexed": true,
-        "internalType": "uint256"
-      },
-      {
-        "name": "beneficiary",
+        "name": "creator",
         "type": "address",
         "indexed": true,
         "internalType": "address"
       },
       {
-        "name": "amount",
+        "name": "quoteIn",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
       },
       {
-        "name": "cliff",
-        "type": "uint64",
+        "name": "tokensOut",
+        "type": "uint256",
         "indexed": false,
-        "internalType": "uint64"
+        "internalType": "uint256"
       },
       {
-        "name": "end",
+        "name": "locked",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "scheduleId",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "lockUntil",
         "type": "uint64",
         "indexed": false,
         "internalType": "uint64"
@@ -724,7 +780,7 @@ export const fairLaunchFactoryAbi = [
   },
   {
     "type": "error",
-    "name": "BadAllocations",
+    "name": "BadLock",
     "inputs": []
   },
   {
@@ -749,12 +805,22 @@ export const fairLaunchFactoryAbi = [
   },
   {
     "type": "error",
+    "name": "BuyTooLarge",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "HookMismatch",
     "inputs": []
   },
   {
     "type": "error",
     "name": "LockFailed",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "OnlyPoolManager",
     "inputs": []
   },
   {
@@ -787,6 +853,11 @@ export const fairLaunchFactoryAbi = [
   {
     "type": "error",
     "name": "ReentrancyGuardReentrantCall",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "Slippage",
     "inputs": []
   },
   {

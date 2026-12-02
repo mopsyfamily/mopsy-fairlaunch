@@ -26,6 +26,11 @@ export type Launch = {
   shareRecipient: Address;
   launchedAt: bigint;
   pureFair: boolean;
+  initialBuyQuote: bigint;
+  initialBuyTokens: bigint;
+  lockedTokens: bigint;
+  lockScheduleId: bigint;
+  lockUntil: bigint;
 };
 
 export function poolKey(l: Pick<Launch, "token" | "quote">, hook: Address) {

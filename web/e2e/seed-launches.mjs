@@ -13,14 +13,13 @@ if ((await pub.getChainId()) !== 99901 || (await pub.getBalance({ address: accou
 const wallet = createWalletClient({ chain, transport: http(RPC, { timeout: 180_000 }), account }); // anvil can stall while it fetches fork state
 
 const abi = [{
-  type: "function", name: "launch", stateMutability: "nonpayable", outputs: [{ type: "uint256" }, { type: "address" }],
+  type: "function", name: "launch", stateMutability: "nonpayable", outputs: [{ type: "uint256" }, { type: "address" }, { type: "uint256" }],
   inputs: [{ type: "tuple", components: [
     { name: "name", type: "string" }, { name: "symbol", type: "string" }, { name: "totalSupply", type: "uint256" },
     { name: "quote", type: "address" }, { name: "startTick", type: "int24" }, { name: "buyFeeBps", type: "uint16" },
     { name: "sellFeeBps", type: "uint16" }, { name: "rewardBps", type: "uint16" }, { name: "feeRecipient", type: "address" },
     { name: "shareRecipient", type: "address" }, { name: "shareBps", type: "uint16" },
-    { name: "allocations", type: "tuple[]", components: [
-      { name: "beneficiary", type: "address" }, { name: "bps", type: "uint16" }, { name: "cliff", type: "uint32" }, { name: "vesting", type: "uint32" }] },
+    { name: "lockBps", type: "uint16" }, { name: "lockDuration", type: "uint32" }, { name: "minTokensOut", type: "uint256" },
   ] }],
 }, { type: "function", name: "launchCount", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] }];
 
@@ -33,7 +32,7 @@ for (let i = 0; i < n; i++) {
   hashes.push(await wallet.writeContract({
     address: factory, abi, functionName: "launch", gas: 5_000_000n,
     args: [{ name: `Stress ${k}`, symbol: `S${k}`, totalSupply: parseEther("1000000000"), quote: WHYPE,
-      startTick: -184200, buyFeeBps: 100, sellFeeBps: 100, rewardBps: i % 2 ? 5000 : 0, feeRecipient: account, shareRecipient: "0x0000000000000000000000000000000000000000", shareBps: 0, allocations: [] }],
+      startTick: -184200, buyFeeBps: 100, sellFeeBps: 100, rewardBps: i % 2 ? 5000 : 0, feeRecipient: account, shareRecipient: "0x0000000000000000000000000000000000000000", shareBps: 0, lockBps: 0, lockDuration: 0, minTokensOut: 0n }],
   }));
   if (i % 50 === 49) console.log(`sent ${i + 1} in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
 }
