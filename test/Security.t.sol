@@ -73,7 +73,7 @@ contract SecurityForkTest is ForkBase {
         _fundWhype(bob, 1 ether);
         _swap(bob, id, true, -1 ether); // nobody eligible when this fee is taken
         assertEq(hook.pendingHolderFees(pid), holderBefore, "refused share not reserved for holders");
-        (uint256 toRecipient, uint256 toHolders) = hook.distribute(pid);
+        (uint256 toRecipient, uint256 toHolders,) = hook.distribute(pid);
         assertEq(toHolders, holderBefore);
         assertGt(toRecipient, 0.02 ether * 99 / 100);
         assertEq(t.claimable(bob), 0);

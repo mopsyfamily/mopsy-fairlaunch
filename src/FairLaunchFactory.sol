@@ -61,9 +61,12 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard {
         int24 startTick;
         uint16 buyFeeBps;
         uint16 sellFeeBps;
-        /// Share of trading fees paid to holders; 0 disables holder rewards.
+        /// Share of the creator side of each trading fee (after the 0.4% protocol part) streamed to holders; 0 = off.
         uint16 rewardBps;
         address feeRecipient;
+        /// Optional second recipient of the creator side; shareBps of it, side by side with rewardBps (sum <= 100%).
+        address shareRecipient;
+        uint16 shareBps;
         Allocation[] allocations; // empty = Pure Fair (100% liquidity)
     }
 
@@ -80,7 +83,9 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard {
         uint16 buyFeeBps;
         uint16 sellFeeBps;
         uint16 rewardBps;
+        uint16 shareBps;
         address feeRecipient;
+        address shareRecipient;
         uint64 launchedAt;
         bool pureFair;
     }
@@ -119,6 +124,7 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard {
     error HookMismatch();
     error LockFailed();
     error BadRecipient();
+    error BadShares();
 
     constructor(
         address owner_,
@@ -162,6 +168,9 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard {
         if (p.totalSupply < MIN_SUPPLY || p.totalSupply > MAX_SUPPLY) revert BadSupply();
         if (p.feeRecipient == address(0)) revert ZeroAddress();
         if (_isInfrastructure(p.feeRecipient)) revert BadRecipient();
+        if ((p.shareBps == 0) != (p.shareRecipient == address(0))) revert BadShares();
+        if (p.shareRecipient != address(0) && _isInfrastructure(p.shareRecipient)) revert BadRecipient();
+        if (uint256(p.rewardBps) + p.shareBps > BPS) revert BadShares();
         uint256 allocBps;
         uint256 n = p.allocations.length;
         if (n > MAX_ALLOCATIONS) revert BadAllocations();
@@ -195,7 +204,9 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard {
                 buyFeeBps: p.buyFeeBps,
                 sellFeeBps: p.sellFeeBps,
                 rewardBps: p.rewardBps,
-                feeRecipient: p.feeRecipient
+                shareBps: p.shareBps,
+                feeRecipient: p.feeRecipient,
+                shareRecipient: p.shareRecipient
             })
         );
 
@@ -217,6 +228,8 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard {
         l.sellFeeBps = p.sellFeeBps;
         l.rewardBps = p.rewardBps;
         l.feeRecipient = p.feeRecipient;
+        l.shareRecipient = p.shareRecipient;
+        l.shareBps = p.shareBps;
         l.launchedAt = uint64(block.timestamp);
         l.pureFair = n == 0;
         launchIdOf[token] = id + 1;

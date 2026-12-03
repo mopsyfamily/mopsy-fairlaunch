@@ -50,15 +50,38 @@ export const isFeeTier = (bps: number) => (FEE_TIERS as readonly number[]).inclu
  * How the hook splits one side's trading fee, in bps of the gross trade: 0.4% protocol, then the holder share of
  * what is left (rewardBps of it), the rest to the fee recipient. The 1% LP fee is separate (see totalCostBps).
  */
-export function feeSplit(tierBps: number, rewardBps: number) {
+export function feeSplit(tierBps: number, rewardBps: number, shareBps = 0) {
   const creator = tierBps - PROTOCOL_FEE_BPS;
   const holders = (creator * rewardBps) / 10_000;
-  return { protocol: PROTOCOL_FEE_BPS, creator, holders, recipient: creator - holders };
+  const share = (creator * shareBps) / 10_000;
+  return { protocol: PROTOCOL_FEE_BPS, creator, holders, share, recipient: creator - holders - share };
 }
 
 /** What a trader pays in fees before price impact, in bps: the trading fee, then the 1% LP fee on the rest. */
 export function totalCostBps(tierBps: number): number {
   return 10_000 - ((10_000 - tierBps) * (10_000 - LP_FEE_BPS)) / 10_000;
+}
+
+/** Opening valuation presets, in USD of fully diluted value, with the FDV milestone that counts as "graduated". */
+export const VALUATION_PRESETS = [
+  { key: "starter", label: "Starter", openUsd: 3_000, targetUsd: 50_000 },
+  { key: "standard", label: "Standard", openUsd: 5_000, targetUsd: 80_000 },
+  { key: "premium", label: "Premium", openUsd: 10_000, targetUsd: 150_000 },
+] as const;
+export type PresetKey = (typeof VALUATION_PRESETS)[number]["key"];
+
+/**
+ * What reaching a higher FDV takes on the single-sided curve. Price is FDV / supply, so the price multiple is
+ * targetFdv / openFdv = r. Buying moves sqrt(P) from sqrt(P0) to sqrt(P0 * r): the pool sells
+ * poolTokens * (1 - 1/sqrt(r)) tokens and takes in poolTokens * P0 * (sqrt(r) - 1) quote, before fees (buyCost with
+ * f = 1 - 1/sqrt(r)). That quote is what sits in the pool at the milestone; FDV is only a valuation of all tokens.
+ */
+export function graduation(openFdv: number, targetFdv: number, poolTokens: number, supply: number) {
+  if (!(openFdv > 0) || !(targetFdv > openFdv) || !(poolTokens > 0) || !(supply >= poolTokens)) return undefined;
+  const r = targetFdv / openFdv;
+  const s = Math.sqrt(r);
+  const p0 = openFdv / supply;
+  return { priceMultiple: r, quoteInPool: poolTokens * p0 * (s - 1), tokensSold: poolTokens * (1 - 1 / s) };
 }
 
 /** The quote a buyer actually sends for a pre-fee cost: the hook's buy fee comes off the input first, then 1% LP fee. */

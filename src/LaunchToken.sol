@@ -13,7 +13,9 @@ interface IRewardSource {
 /// @title LaunchToken (MOPSY, mopsy.family)
 /// @notice Fixed-supply ERC20: minted once in the constructor, no mint, burn, owner, pause or transfer tax.
 /// Optionally pays holder rewards in `rewardToken`, funded only by the launch hook from trading fees.
-/// Rewards use the magnified-dividend pattern: pro-rata to balance, claimed by each holder (pull).
+/// Rewards use the magnified-dividend pattern: pro-rata to balance. Each holder's rewards can be claimed by the holder
+/// or pushed to the holder by anyone in batches (`payout`, run by a keeper): both pay the same accrued amount, only to
+/// the holder, and record it in claimedRewards, so nothing is ever paid twice.
 /// Each fee's holder share is streamed over REWARD_DURATION (StakingRewards-style rate, extended by every new fee):
 /// a holder earns in proportion to balance x time held while the stream runs. Holding for zero time earns nothing,
 /// so tokens borrowed for one transaction or a few blocks (any flash loan, from any source) capture ~nothing; taking
@@ -51,6 +53,8 @@ contract LaunchToken is ERC20 {
 
     event RewardsAdded(uint256 amount, uint256 magPerShare);
     event RewardsClaimed(address indexed holder, uint256 amount);
+    /// A pushed payout whose transfer failed: nothing was recorded, the holder keeps the amount (claim or retry).
+    event PayoutFailed(address indexed holder, uint256 amount);
 
     error OnlyHook();
     error RewardsDisabled();
@@ -142,6 +146,40 @@ contract LaunchToken is ERC20 {
         if (rewardToken.balanceOf(address(this)) < amount) IRewardSource(hook).distributeToken(address(this));
         rewardToken.safeTransfer(msg.sender, amount);
         emit RewardsClaimed(msg.sender, amount);
+    }
+
+    /// @notice Anyone may call (MOPSY runs a keeper that does, paying its own gas): pay each listed holder its accrued
+    /// rewards, straight to the holder. Skips holders owed less than `minAmount` (dust not worth the gas), excluded
+    /// addresses and repeats. A failed transfer is skipped and reported (PayoutFailed); the holder keeps the amount.
+    /// The same accounting as claimRewards, so payouts and claims can never pay a holder twice.
+    function payout(address[] calldata holders, uint256 minAmount) external returns (uint256 paid) {
+        if (address(rewardToken) == address(0)) revert RewardsDisabled();
+        _accrue();
+        uint256 n = holders.length;
+        uint256[] memory amounts = new uint256[](n);
+        for (uint256 i; i < n; ++i) {
+            address h = holders[i];
+            uint256 a = claimable(h);
+            if (a == 0 || a < minAmount) continue;
+            amounts[i] = a;
+            claimedRewards[h] += a; // a repeated holder now reads 0 and is skipped
+            paid += a;
+        }
+        if (paid == 0) return 0;
+        // Credited rewards may still sit in the PoolManager as hook claims; pull them in first.
+        if (rewardToken.balanceOf(address(this)) < paid) IRewardSource(hook).distributeToken(address(this));
+        for (uint256 i; i < n; ++i) {
+            uint256 a = amounts[i];
+            if (a == 0) continue;
+            (bool ok, bytes memory ret) = address(rewardToken).call(abi.encodeCall(IERC20.transfer, (holders[i], a)));
+            if (ok && (ret.length == 0 ? address(rewardToken).code.length != 0 : abi.decode(ret, (bool)))) {
+                emit RewardsClaimed(holders[i], a);
+            } else {
+                claimedRewards[holders[i]] -= a;
+                paid -= a;
+                emit PayoutFailed(holders[i], a);
+            }
+        }
     }
 
     function _update(address from, address to, uint256 value) internal override {

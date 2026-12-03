@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { createWalletClient, encodeFunctionData, getAddress, parseEventLogs, parseUnits, type Address } from "viem";
+import { createWalletClient, encodeFunctionData, getAddress, parseEventLogs, parseUnits, zeroAddress, type Address } from "viem";
 import { fairLaunchFactoryAbi } from "../src/lib/abi";
 import { HOLDER, TRADER, forkTransport, rpc } from "./chain";
 import { injectWallet } from "./wallet";
@@ -199,6 +199,8 @@ test.describe.serial("token links", () => {
           sellFeeBps: 100,
           rewardBps: 0,
           feeRecipient: HOLDER,
+          shareRecipient: zeroAddress,
+          shareBps: 0,
           allocations: [],
         },
       ],

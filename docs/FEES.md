@@ -23,37 +23,46 @@ F         = bps of the gross quote          (unchanged: exact-out amounts are gr
 protocol  = F × 40 / bps                    (= 0.4% of the gross quote, whatever the tier; rounds down)
 creator   = F − protocol                    (0.6%, 1.6%, 2.6% or 4.6%)
 holders   = creator × rewardBps / 10,000    (streamed by LaunchToken over REWARD_DURATION; refused → fee recipient)
-recipient = creator − holders
+share     = creator × shareBps / 10,000     (optional revenue-share recipient, fixed at launch)
+recipient = creator − holders − share       (rewardBps + shareBps ≤ 100%)
 ```
 
-- `protocol + holders + recipient = F` exactly. Rounding dust goes to the creator side.
+- `protocol + holders + share + recipient = F` exactly. Rounding dust goes to the fee recipient.
 - The protocol part depends only on the trade size: never on `rewardBps`, the fee recipient or anything else a
   creator sets. It is never on top of the tier.
-- `rewardBps` is a share of the creator side (the fee after MOPSY's 0.4%), not of the whole fee.
+- `rewardBps` and `shareBps` are both shares of the creator side (the fee after MOPSY's 0.4%), side by side; a
+  refused holder share goes to the fee recipient, never to the share recipient or the protocol.
 
 ## Where the money sits and how it leaves
 
 | Bucket | Holds | Paid out by | To |
 |---|---|---|---|
-| `pendingFees[pool]` | the creator side of that pool's fees | `distribute(pool)`, anyone | `pendingHolderFees` to the token (holders claim it), the rest to the fee recipient |
-| `pendingProtocol` | the protocol part of every pool's fees | `sweepProtocol()`, anyone | `treasury`, in WHYPE |
+| `pendingFees[pool]` | the creator side of that pool's fees | `distribute(pool)`, anyone | `pendingHolderFees` to the token (pushed to holders by the keeper, or claimed), `pendingShareFees` to the share recipient, the rest to the fee recipient |
+| `pendingProtocol` | the protocol part of every pool's fees | `sweepProtocol()`, anyone | the `ProtocolFeeVault`, in WHYPE |
+| `ProtocolFeeVault` balance | swept protocol fees | `forward()`, anyone | the treasury Safe, only |
+
+**Public revenue accounting.** Every fee-paying swap emits `FeeTaken(pool, isBuy, fee, protocolFee)`. Every sweep
+emits `ProtocolFeesSwept(amount)`. The vault exposes `totalForwarded(WHYPE)` and `totalReceived(WHYPE)` (forwarded
+plus held), and each `forward` emits `Forwarded(token, amount, totalForwarded)`. So
+`Σ FeeTaken.protocolFee = Σ ProtocolFeesSwept + pendingProtocol`, and `Σ ProtocolFeesSwept = vault.totalReceived`
+(plus any stray transfers to the vault). Both identities are tested (`test/ProtocolFee*.t.sol`).
 
 All of it is held as WHYPE ERC-6909 claims in the PoolManager: the hook's claim balance always equals
 `Σ pendingFees + pendingProtocol` (tested by fuzzing in `test/ProtocolFee.t.sol`).
 
 Payouts leave **1 wei** behind: `sweepProtocol` pays all but 1 wei, and `distribute` pays holders in full and the
-recipient all but 1 wei. That wei is backed by a real claim and simply stays. It keeps each storage slot non-zero, so
+fee and share recipients all but 1 wei each. That wei is backed by a real claim and simply stays. It keeps each storage slot non-zero, so
 the next swap after a payout costs the same gas as before it. Otherwise anyone could sweep or distribute just before
 other people's swaps and make each cost 17,000 to 68,000 gas more than its wallet estimated (review finding A).
 Each pool's two balances share one storage slot for the same reason.
 
 ## What nobody can change
 
-- `PROTOCOL_FEE_BPS = 40` and the tier set are constants; `treasury` and `whype` are immutables set when the hook is
-  deployed. The hook has no owner and no setters. There is no buyback, burn or governance path.
+- `PROTOCOL_FEE_BPS = 40` and the tier set are constants; `protocolVault` and `whype` are immutables set when the hook
+  is deployed, and the vault's `treasury` is immutable too. The hook has no owner and no setters. There is no buyback, burn or governance path.
 - The hook accepts WHYPE pools only, so protocol revenue is always WHYPE. The factory owner can still allow other
   quote assets, but the hook refuses to register them: a new market needs a new hook and factory.
-- The treasury can never be replaced. The deployment checks require a canonical Safe with threshold ≥ 2 that does
+- The treasury can never be replaced. Signers are rotated inside the Safe itself. The deployment checks require a canonical Safe with threshold ≥ 2 that does
   not count the deployer as a signer (`DeployChecks._checkSafeTreasury`).
 
 ## Worked example: 2% tier, holder share 0%

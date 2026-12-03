@@ -7,6 +7,8 @@ import {IPositionManager} from "@uniswap/v4-periphery/src/interfaces/IPositionMa
 import {IAllowanceTransfer} from "permit2/src/interfaces/IAllowanceTransfer.sol";
 import {FairLaunchFactory} from "../src/FairLaunchFactory.sol";
 import {FairLaunchHook} from "../src/FairLaunchHook.sol";
+import {ProtocolFeeVault} from "../src/ProtocolFeeVault.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Elysium} from "../src/Elysium.sol";
 import {DeployChecks} from "./DeployChecks.sol";
 
@@ -24,16 +26,19 @@ contract DeployLocal is Script {
         require(msg.sender == ANVIL_0, "local fork only: sender must be anvil test account #0");
         require(msg.sender.balance >= 1_000 ether, "local fork only: anvil test balance missing");
 
-        address predicted = vm.computeCreateAddress(msg.sender, vm.getNonce(msg.sender) + 1);
+        uint64 nonce = vm.getNonce(msg.sender);
+        address feeVault = vm.computeCreateAddress(msg.sender, nonce);
+        address predicted = vm.computeCreateAddress(msg.sender, nonce + 2);
         bytes32 initHash = keccak256(
             abi.encodePacked(
-                type(FairLaunchHook).creationCode, abi.encode(Elysium.POOL_MANAGER, predicted, Elysium.WHYPE, ANVIL_9)
+                type(FairLaunchHook).creationCode, abi.encode(Elysium.POOL_MANAGER, predicted, Elysium.WHYPE, feeVault)
             )
         );
         (bytes32 salt, address hookAddr) = Elysium.mineSalt(Elysium.CREATE2_DEPLOYER, initHash);
 
         vm.startBroadcast();
-        hook = new FairLaunchHook{salt: salt}(IPoolManager(Elysium.POOL_MANAGER), predicted, Elysium.WHYPE, ANVIL_9);
+        new ProtocolFeeVault(IERC20(Elysium.WHYPE), ANVIL_9);
+        hook = new FairLaunchHook{salt: salt}(IPoolManager(Elysium.POOL_MANAGER), predicted, Elysium.WHYPE, feeVault);
         factory = new FairLaunchFactory(
             ANVIL_1,
             IPoolManager(Elysium.POOL_MANAGER),
@@ -47,5 +52,6 @@ contract DeployLocal is Script {
         require(address(hook) == hookAddr && address(factory) == predicted, "address prediction failed");
         console.log("FACTORY", address(factory));
         console.log("HOOK   ", address(hook));
+        console.log("FEE_VAULT", feeVault);
     }
 }

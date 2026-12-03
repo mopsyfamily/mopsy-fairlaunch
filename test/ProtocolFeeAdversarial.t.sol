@@ -64,7 +64,7 @@ contract ProtocolFeeAdversarialTest is ForkBase {
 
         assertEq(hook.pendingProtocol(), owed, "nothing moved");
         assertEq(hook.sweepProtocol(), owed - 1);
-        assertEq(IERC20(WHYPE).balanceOf(treasury), owed - 1);
+        assertEq(IERC20(WHYPE).balanceOf(address(feeVault)), owed - 1);
         assertEq(IERC20(WHYPE).balanceOf(eve), 0);
     }
 
@@ -82,9 +82,9 @@ contract ProtocolFeeAdversarialTest is ForkBase {
         IERC20(WHYPE).transfer(address(hook), 1 ether);
 
         assertEq(hook.sweepProtocol(), owedP - 1, "sweep pays only what was owed (less the kept wei)");
-        (uint256 toR, uint256 toH) = hook.distribute(pid);
+        (uint256 toR, uint256 toH,) = hook.distribute(pid);
         assertEq(toR + toH, owedC - 1);
-        assertEq(IERC20(WHYPE).balanceOf(treasury), owedP - 1);
+        assertEq(IERC20(WHYPE).balanceOf(address(feeVault)), owedP - 1);
         assertEq(IERC20(WHYPE).balanceOf(address(hook)), 1 ether, "the donation stays stranded, no one gains");
     }
 
@@ -258,7 +258,8 @@ contract ProtocolFeeInvariantTest is ForkBase {
         FairLaunchFactory.LaunchParams memory p = _params(Elysium.WHYPE);
         (p.buyFeeBps, p.sellFeeBps, p.rewardBps) = (100, 500, 5_000);
         (, LaunchToken a) = _launch(p);
-        (p.buyFeeBps, p.sellFeeBps, p.rewardBps) = (300, 200, 10_000);
+        (p.buyFeeBps, p.sellFeeBps, p.rewardBps, p.shareBps, p.shareRecipient) =
+        (300, 200, 6_000, 3_000, makeAddr("partner"));
         (, LaunchToken b) = _launch(p);
         address[3] memory u = [alice, bob, eve];
         h = new ProtocolFeeHandler(
@@ -291,7 +292,7 @@ contract ProtocolFeeInvariantTest is ForkBase {
     /// forge-config: default.invariant.fail-on-revert = true
     function invariant_treasuryGetsExactlyTheProtocolPart() public view {
         assertEq(h.ghostProtocol(), h.ghostSwept() + hook.pendingProtocol());
-        assertEq(IERC20(Elysium.WHYPE).balanceOf(treasury), h.ghostSwept());
+        assertEq(IERC20(Elysium.WHYPE).balanceOf(address(feeVault)), h.ghostSwept());
         assertEq(h.ghostTooHigh(), 0);
     }
 }

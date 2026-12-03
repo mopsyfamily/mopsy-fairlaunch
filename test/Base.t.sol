@@ -18,6 +18,7 @@ import {IPositionManager} from "@uniswap/v4-periphery/src/interfaces/IPositionMa
 import {IAllowanceTransfer} from "permit2/src/interfaces/IAllowanceTransfer.sol";
 import {FairLaunchFactory} from "../src/FairLaunchFactory.sol";
 import {FairLaunchHook} from "../src/FairLaunchHook.sol";
+import {ProtocolFeeVault} from "../src/ProtocolFeeVault.sol";
 import {LaunchToken} from "../src/LaunchToken.sol";
 import {Elysium} from "../src/Elysium.sol";
 
@@ -37,6 +38,7 @@ abstract contract ForkBase is Test {
     IPositionManager posm = IPositionManager(Elysium.POSITION_MANAGER);
     FairLaunchFactory factory;
     FairLaunchHook hook;
+    ProtocolFeeVault feeVault;
     PoolSwapTest router;
 
     address owner = makeAddr("owner");
@@ -52,15 +54,16 @@ abstract contract ForkBase is Test {
         if (vm.envOr("FORK_LATEST", false)) vm.createSelectFork("elysium");
         else vm.createSelectFork("elysium", FORK_BLOCK);
         assertEq(block.chainid, Elysium.CHAIN_ID);
+        feeVault = new ProtocolFeeVault(IERC20(Elysium.WHYPE), treasury);
         uint64 nonce = vm.getNonce(address(this));
         address predicted = vm.computeCreateAddress(address(this), nonce + 1); // hook CREATE2 bumps nonce once
         bytes32 initHash = keccak256(
             abi.encodePacked(
-                type(FairLaunchHook).creationCode, abi.encode(address(pm), predicted, Elysium.WHYPE, treasury)
+                type(FairLaunchHook).creationCode, abi.encode(address(pm), predicted, Elysium.WHYPE, address(feeVault))
             )
         );
         (bytes32 salt,) = Elysium.mineSalt(address(this), initHash);
-        hook = new FairLaunchHook{salt: salt}(pm, predicted, Elysium.WHYPE, treasury);
+        hook = new FairLaunchHook{salt: salt}(pm, predicted, Elysium.WHYPE, address(feeVault));
         factory =
             new FairLaunchFactory(owner, pm, posm, IAllowanceTransfer(Elysium.PERMIT2), hook, Elysium.quoteAssets());
         assertEq(address(factory), predicted);

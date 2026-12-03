@@ -18,12 +18,20 @@ const configured = (process.env.NEXT_PUBLIC_RPC_URL || PUBLIC_RPC)
   .filter(Boolean);
 // chain.ts falls back to the public RPCs when every configured endpoint is https, so the policy must allow them too.
 const rpcOrigins = configured.every((o) => o.startsWith("https:")) ? [...configured, ...PUBLIC_RPCS.map((u) => new URL(u).origin)] : configured;
+// Token images come from an IPFS gateway. (HYPE/USD is read server-side by /api/hype-usd: no browser origin.)
+const ipfsGateway = (() => {
+  try {
+    return new URL(process.env.NEXT_PUBLIC_IPFS_GATEWAY || "https://ipfs.io").origin;
+  } catch {
+    return "https://ipfs.io";
+  }
+})();
 const csp = [
   "default-src 'self'",
   // Next.js inlines its bootstrap scripts; no third-party script origin is allowed.
   `script-src 'self' 'unsafe-inline'${dev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:", // wallet icons arrive as data: URIs (EIP-6963)
+  `img-src 'self' data: blob: ${ipfsGateway}`, // wallet icons arrive as data: URIs (EIP-6963)
   "font-src 'self'",
   // Reads go only to the configured RPCs. Wallet extensions talk to the page through window.ethereum, not the network.
   `connect-src 'self' ${[...new Set(rpcOrigins)].join(" ")}${dev ? " ws:" : ""}`,

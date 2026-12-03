@@ -1,12 +1,14 @@
 import { expect, test, type BrowserContext, type Page, type Request } from "@playwright/test";
 import { createWalletClient, getAddress, parseEther, parseAbi, type Address } from "viem";
-import { fairLaunchFactoryAbi, fairLaunchHookAbi, launchTokenAbi, vestingVaultAbi } from "../src/lib/abi";
+import { fairLaunchFactoryAbi, fairLaunchHookAbi, launchTokenAbi, protocolFeeVaultAbi, vestingVaultAbi } from "../src/lib/abi";
 import { HOLDER, TRADER, erc20, forkTransport, rpc, txDiagnostics, warp } from "./chain";
 import { injectWallet, rejectNextTx, sendLog, sentCount } from "./wallet";
+import { runKeeper } from "../scripts/keeper.mjs";
 
 const FACTORY = getAddress(process.env.E2E_FACTORY ?? "0x0000000000000000000000000000000000000000");
 const WHYPE: Address = "0xbA876237B0F021A6c6D852d6c26E107997cC5E81";
 const POSM: Address = "0x1d1C51b9d07fD27d36412A2b66CC23D19Eb3E518";
+const KEEPER: Address = "0x976EA74026E726554dB657fA54763abd0C3a0aa9"; // anvil #6, unlocked
 const posmAbi = parseAbi([
   "function ownerOf(uint256) view returns (address)",
   "function getPositionLiquidity(uint256) view returns (uint128)",
@@ -286,21 +288,43 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     await A.getByRole("button", { name: "Collect LP fees" }).click();
     await expect.poll(() => bal(WHYPE, TRADER)).toBeGreaterThan(w0); // 1% LP fee on the quote side, to the recipient
     expect(await rpc.readContract({ address: POSM, abi: posmAbi, functionName: "getPositionLiquidity", args: [l.positionId] })).toBe(liq0);
-    // The protocol's 0.4% waited apart from the creator's fees; anyone can send it, only to the treasury, in WHYPE.
-    const treasury = await rpc.readContract({ address: hook, abi: fairLaunchHookAbi, functionName: "treasury" });
+    // The protocol's 0.4% waited apart from the creator's fees. Anyone can sweep it to the fee vault, and anyone can
+    // forward the vault's balance, which only ever goes to the treasury Safe, in WHYPE.
+    const vault = await rpc.readContract({ address: hook, abi: fairLaunchHookAbi, functionName: "protocolVault" });
+    const treasury = await rpc.readContract({ address: vault, abi: protocolFeeVaultAbi, functionName: "treasury" });
     const owed = await rpc.readContract({ address: hook, abi: fairLaunchHookAbi, functionName: "pendingProtocol" });
     expect(owed).toBeGreaterThan(0n);
     const t0 = await bal(WHYPE, treasury);
     const stranger = createWalletClient({ account: HOLDER, transport: forkTransport() });
     await rpc.waitForTransactionReceipt({ hash: await stranger.writeContract({ chain: null, address: hook, abi: fairLaunchHookAbi, functionName: "sweepProtocol" }) });
-    expect(await bal(WHYPE, treasury)).toBe(t0 + owed - 1n); // 1 wei stays in the hook, keeping the slot warm
-    expect(await rpc.readContract({ address: hook, abi: fairLaunchHookAbi, functionName: "pendingProtocol" })).toBe(1n);
+    expect(await rpc.readContract({ address: hook, abi: fairLaunchHookAbi, functionName: "pendingProtocol" })).toBe(1n); // 1 wei stays, keeping the slot warm
+    await rpc.waitForTransactionReceipt({ hash: await stranger.writeContract({ chain: null, address: vault, abi: protocolFeeVaultAbi, functionName: "forward" }) });
+    expect(await bal(WHYPE, treasury)).toBe(t0 + owed - 1n);
+    expect(await rpc.readContract({ address: vault, abi: protocolFeeVaultAbi, functionName: "totalForwarded", args: [WHYPE] })).toBeGreaterThanOrEqual(owed - 1n);
     // Nobody, creator included, can move the position out of the locker.
     const locker = await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "locker" });
     await expect(
       rpc.simulateContract({ account: TRADER, address: POSM, abi: posmAbi, functionName: "transferFrom", args: [locker, TRADER, l.positionId] }),
     ).rejects.toThrow();
     await expect(A.getByText("intact, read live from the PositionManager")).toBeVisible();
+  });
+
+  test("keeper: a holder is paid automatically, without claiming or signing anything", async () => {
+    // B bought earlier and never claimed: its streamed share of later fees is waiting.
+    const owed = await rpc.readContract({ address: fair, abi: launchTokenAbi, functionName: "claimable", args: [HOLDER] });
+    expect(owed).toBeGreaterThan(0n);
+    const w0 = await bal(WHYPE, HOLDER);
+    const keeper = KEEPER; // an unlocked anvil account; it only pays gas
+    const k0 = await bal(WHYPE, keeper);
+    const { plan, sent } = await runKeeper({ client: rpc, factory: FACTORY, account: keeper, transport: forkTransport(), minPayout: 1n, log: () => {} });
+    expect(sent.some((s) => s.fn === "payout")).toBe(true);
+    expect(plan.launches[0].payable).toBeGreaterThan(0);
+    expect(await bal(WHYPE, HOLDER)).toBeGreaterThanOrEqual(w0 + owed); // straight into B's wallet
+    expect(await rpc.readContract({ address: fair, abi: launchTokenAbi, functionName: "claimable", args: [HOLDER] })).toBe(0n);
+    expect(await bal(WHYPE, keeper)).toBe(k0); // the keeper receives nothing
+    // A second pass right away finds nothing left to push.
+    const again = await runKeeper({ client: rpc, factory: FACTORY, account: keeper, transport: forkTransport(), minPayout: 1n, log: () => {} });
+    expect(again.sent.filter((s) => s.fn === "payout")).toHaveLength(0);
   });
 
   test("Flexible launch with a vesting allocation; release after the schedule", async () => {

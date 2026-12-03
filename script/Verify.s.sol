@@ -20,6 +20,7 @@ contract Verify is Script {
         console.log("hook    ", address(hook));
         console.log("locker  ", address(factory.locker()));
         console.log("vault   ", address(factory.vault()));
+        console.log("feeVault", hook.protocolVault());
         console.log("launches", factory.launchCount());
         console.log("bytecode, wiring and ownership: OK");
         bool reviewed = true;

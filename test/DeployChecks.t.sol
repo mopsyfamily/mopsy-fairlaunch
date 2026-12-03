@@ -76,16 +76,32 @@ contract DeployChecksForkTest is ForkBase {
     address minedHook; // salt mining is slow: mined once in setUp, reused by every _plan()
 
     function _plan() internal view returns (DeployChecks.Plan memory p) {
-        address predicted = vm.computeCreateAddress(deployer, vm.getNonce(deployer) + 1);
-        p = DeployChecks.Plan(deployer, safe, treasuryOps, false, false, false, 0.05 ether, minedHook, predicted);
+        address predicted = vm.computeCreateAddress(deployer, vm.getNonce(deployer) + 2);
+        p = DeployChecks.Plan(
+            deployer,
+            safe,
+            treasuryOps,
+            false,
+            false,
+            false,
+            0.05 ether,
+            vm.computeCreateAddress(deployer, vm.getNonce(deployer)),
+            minedHook,
+            predicted
+        );
     }
 
     function _mineHook() internal view returns (address hookAddr) {
-        address predicted = vm.computeCreateAddress(deployer, vm.getNonce(deployer) + 1);
+        address predicted = vm.computeCreateAddress(deployer, vm.getNonce(deployer) + 2);
         bytes32 initHash = keccak256(
             abi.encodePacked(
                 type(FairLaunchHook).creationCode,
-                abi.encode(Elysium.POOL_MANAGER, predicted, Elysium.WHYPE, treasuryOps)
+                abi.encode(
+                    Elysium.POOL_MANAGER,
+                    predicted,
+                    Elysium.WHYPE,
+                    vm.computeCreateAddress(deployer, vm.getNonce(deployer))
+                )
             )
         );
         (, hookAddr) = Elysium.mineSalt(Elysium.CREATE2_DEPLOYER, initHash);
@@ -135,7 +151,7 @@ contract DeployChecksForkTest is ForkBase {
         _expectPre(p, "treasury: zero address"); // required: it receives every protocol fee, immutably
         p = _plan();
         p.treasury = p.hook;
-        _expectPre(p, "treasury: is the hook or the factory");
+        _expectPre(p, "treasury: is the hook, the factory or the fee vault");
         p = _plan();
         p.treasury = Elysium.WHYPE;
         _expectPre(p, "treasury: is a protocol or Uniswap contract");
@@ -233,7 +249,7 @@ contract DeployChecksForkTest is ForkBase {
     }
 
     function test_post_wrongTreasuryIsCaught() public {
-        vm.expectRevert(bytes("hook: treasury is not TREASURY"));
+        vm.expectRevert(bytes("fee vault: treasury is not TREASURY"));
         this.postWithTreasury(makeAddr("other-treasury"));
     }
 
