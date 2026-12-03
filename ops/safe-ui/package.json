@@ -1,0 +1,7 @@
+{
+  "name": "mopsy-safe-ui",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node server.mjs" },
+  "dependencies": { "ethers": "6.17.0" }
+}

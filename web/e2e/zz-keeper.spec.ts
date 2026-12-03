@@ -98,8 +98,11 @@ test.describe.serial("keeper on the fork", () => {
     let payouts = 0;
     const crashed = await run({
       batch: 8,
-      onSent: (tx: { fn: string }) => {
-        if (tx.fn === "payout" && ++payouts === 1) throw new Error("simulated crash after the first payout batch");
+      // Crash on this token's first payout batch: earlier specs' launches may also be owed, and the keeper isolates a
+      // failure per launch, so a crash on another launch would let this token be paid in full in the same pass.
+      onSent: async (tx: { fn: string; hash: `0x${string}` }) => {
+        if (tx.fn !== "payout" || getAddress((await rpc.getTransaction({ hash: tx.hash })).to!) !== getAddress(token)) return;
+        if (++payouts === 1) throw new Error("simulated crash after the first payout batch");
       },
     });
     expect(crashed.errors.length).toBeGreaterThan(0);
