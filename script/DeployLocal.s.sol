@@ -17,6 +17,7 @@ import {DeployChecks} from "./DeployChecks.sol";
 contract DeployLocal is Script {
     address constant ANVIL_0 = 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266;
     address constant ANVIL_1 = 0x70997970C51812dc3A010C7d01b50e0d17dc79C8; // owner
+    address constant ANVIL_9 = 0xa0Ee7A142d267C1f36714E4a8F75612F20a79720; // protocol treasury (local only)
 
     function run() external returns (FairLaunchHook hook, FairLaunchFactory factory) {
         require(block.chainid == Elysium.CHAIN_ID, "needs an Elysium fork (chain 99901)");
@@ -24,12 +25,15 @@ contract DeployLocal is Script {
         require(msg.sender.balance >= 1_000 ether, "local fork only: anvil test balance missing");
 
         address predicted = vm.computeCreateAddress(msg.sender, vm.getNonce(msg.sender) + 1);
-        bytes32 initHash =
-            keccak256(abi.encodePacked(type(FairLaunchHook).creationCode, abi.encode(Elysium.POOL_MANAGER, predicted)));
+        bytes32 initHash = keccak256(
+            abi.encodePacked(
+                type(FairLaunchHook).creationCode, abi.encode(Elysium.POOL_MANAGER, predicted, Elysium.WHYPE, ANVIL_9)
+            )
+        );
         (bytes32 salt, address hookAddr) = Elysium.mineSalt(Elysium.CREATE2_DEPLOYER, initHash);
 
         vm.startBroadcast();
-        hook = new FairLaunchHook{salt: salt}(IPoolManager(Elysium.POOL_MANAGER), predicted);
+        hook = new FairLaunchHook{salt: salt}(IPoolManager(Elysium.POOL_MANAGER), predicted, Elysium.WHYPE, ANVIL_9);
         factory = new FairLaunchFactory(
             ANVIL_1,
             IPoolManager(Elysium.POOL_MANAGER),

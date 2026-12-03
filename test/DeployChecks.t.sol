@@ -42,7 +42,7 @@ interface ISafeSetup {
 /// The deployment gates in script/DeployChecks.sol: each passes on a correct plan and stops a bad one with its message.
 contract DeployChecksForkTest is ForkBase {
     address deployer = makeAddr("deployer");
-    address treasuryOps = makeAddr("treasury-ops");
+    address treasuryOps; // the planned treasury Safe
     address safe;
 
     function setUp() public override {
@@ -54,7 +54,9 @@ contract DeployChecksForkTest is ForkBase {
         factory.setQuoteAsset(Elysium.KMHYPE, false);
         vm.stopPrank();
         safe = _newSafe(_signers(makeAddr("signer-1"), makeAddr("signer-2"), makeAddr("signer-3")), 2);
+        treasuryOps = _newSafe(_signers(makeAddr("t-signer-1"), makeAddr("t-signer-2"), makeAddr("t-signer-3")), 2);
         vm.deal(deployer, 1 ether);
+        minedHook = _mineHook();
     }
 
     /// A real Safe, created on the fork through the canonical Safe 1.4.1 proxy factory deployed on Elysium.
@@ -71,12 +73,22 @@ contract DeployChecksForkTest is ForkBase {
         (s[0], s[1], s[2]) = (a, b, c);
     }
 
+    address minedHook; // salt mining is slow: mined once in setUp, reused by every _plan()
+
     function _plan() internal view returns (DeployChecks.Plan memory p) {
         address predicted = vm.computeCreateAddress(deployer, vm.getNonce(deployer) + 1);
-        bytes32 initHash =
-            keccak256(abi.encodePacked(type(FairLaunchHook).creationCode, abi.encode(Elysium.POOL_MANAGER, predicted)));
-        (, address hookAddr) = Elysium.mineSalt(Elysium.CREATE2_DEPLOYER, initHash);
-        p = DeployChecks.Plan(deployer, safe, treasuryOps, false, false, 0.05 ether, hookAddr, predicted);
+        p = DeployChecks.Plan(deployer, safe, treasuryOps, false, false, false, 0.05 ether, minedHook, predicted);
+    }
+
+    function _mineHook() internal view returns (address hookAddr) {
+        address predicted = vm.computeCreateAddress(deployer, vm.getNonce(deployer) + 1);
+        bytes32 initHash = keccak256(
+            abi.encodePacked(
+                type(FairLaunchHook).creationCode,
+                abi.encode(Elysium.POOL_MANAGER, predicted, Elysium.WHYPE, treasuryOps)
+            )
+        );
+        (, hookAddr) = Elysium.mineSalt(Elysium.CREATE2_DEPLOYER, initHash);
     }
 
     function pre(DeployChecks.Plan memory p) external view {
@@ -84,7 +96,11 @@ contract DeployChecksForkTest is ForkBase {
     }
 
     function post(address owner_, bool fresh) external view {
-        DeployChecks.postDeploy(hook, factory, owner_, fresh);
+        DeployChecks.postDeploy(hook, factory, owner_, treasury, fresh);
+    }
+
+    function postWithTreasury(address treasury_) external view {
+        DeployChecks.postDeploy(hook, factory, owner, treasury_, true);
     }
 
     function _expectPre(DeployChecks.Plan memory p, string memory why) internal {
@@ -116,7 +132,31 @@ contract DeployChecksForkTest is ForkBase {
         _expectPre(p, "treasury: must differ from the deployer");
         p = _plan();
         p.treasury = address(0);
-        this.pre(p); // treasury is optional
+        _expectPre(p, "treasury: zero address"); // required: it receives every protocol fee, immutably
+        p = _plan();
+        p.treasury = p.hook;
+        _expectPre(p, "treasury: is the hook or the factory");
+        p = _plan();
+        p.treasury = Elysium.WHYPE;
+        _expectPre(p, "treasury: is a protocol or Uniswap contract");
+    }
+
+    /// The treasury is fixed forever in the hook, so it must be a proper Safe unless a rehearsal says otherwise.
+    function test_pre_treasuryMustBeAProperSafe() public {
+        DeployChecks.Plan memory p = _plan();
+        p.treasury = makeAddr("eoa-treasury");
+        _expectPre(p, "treasury: not a contract (use a Safe, or ALLOW_NON_SAFE_TREASURY)");
+        p.treasury = address(new Multisig());
+        _expectPre(p, "treasury: not a Safe (use a Safe, or ALLOW_NON_SAFE_TREASURY)");
+        p.treasury = address(new FakeSafe());
+        _expectPre(p, "treasury: Safe singleton is not a canonical Safe");
+        p.treasury = _newSafe(_signers(makeAddr("x"), makeAddr("y"), makeAddr("z")), 1);
+        _expectPre(p, "treasury: Safe threshold below 2");
+        p.treasury = _newSafe(_signers(makeAddr("x"), deployer, makeAddr("z")), 2);
+        _expectPre(p, "treasury: the deployer is a Safe signer");
+        p.treasury = makeAddr("eoa-treasury");
+        p.allowNonSafeTreasury = true;
+        this.pre(p); // rehearsal only, explicitly
     }
 
     function test_pre_ownerMustBeAProperSafe() public {
@@ -190,6 +230,11 @@ contract DeployChecksForkTest is ForkBase {
 
     function test_post_passesOnTheRealBuild() public view {
         this.post(owner, true);
+    }
+
+    function test_post_wrongTreasuryIsCaught() public {
+        vm.expectRevert(bytes("hook: treasury is not TREASURY"));
+        this.postWithTreasury(makeAddr("other-treasury"));
     }
 
     function test_post_catchesOwnershipStateAndBytecode() public {

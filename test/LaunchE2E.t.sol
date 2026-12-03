@@ -78,11 +78,11 @@ contract LaunchE2ETest is ForkBase {
         assertEq(s.end, block.timestamp + 210 days);
 
         assertEq(vault.release(0), 0, "nothing before cliff");
-        vm.warp(block.timestamp + 30 days + 90 days);
+        vm.warp(vm.getBlockTimestamp() + 30 days + 90 days);
         vault.release(0); // anyone can trigger, tokens go to beneficiary
         assertEq(t.balanceOf(creator), SUPPLY / 10, "half vested halfway");
         assertEq(vault.release(1), 0, "treasury still locked");
-        vm.warp(block.timestamp + 365 days);
+        vm.warp(vm.getBlockTimestamp() + 365 days);
         vault.release(0);
         vault.release(1);
         assertEq(t.balanceOf(creator), SUPPLY / 5);
@@ -114,57 +114,73 @@ contract LaunchE2ETest is ForkBase {
         // 1. exact-in buy (quote specified): pays exactly 1 WHYPE, 2% of it is the fee.
         BalanceDelta d = _swap(alice, id, true, -1 ether);
         assertEq(_q(d, quoteIs0), -1 ether);
-        assertEq(hook.pendingFees(pid), 0.02 ether);
+        assertEq(_fees(pid), 0.02 ether);
 
         // 2. exact-in sell (quote unspecified): 3% of the gross quote output.
-        uint256 before = hook.pendingFees(pid);
+        uint256 before = _fees(pid);
         d = _swap(alice, id, false, -int256(t.balanceOf(alice) / 2));
-        uint256 fee = hook.pendingFees(pid) - before;
+        uint256 fee = _fees(pid) - before;
         uint256 out = uint256(int256(_q(d, quoteIs0)));
         assertEq(fee, (out + fee) * 300 / 10_000);
 
         // 3. exact-out buy (quote unspecified): 2% of the quote the pool needed, on top.
-        before = hook.pendingFees(pid);
+        before = _fees(pid);
         d = _swap(bob, id, true, 1_000_000 ether);
-        fee = hook.pendingFees(pid) - before;
+        fee = _fees(pid) - before;
         uint256 paid = uint256(-int256(_q(d, quoteIs0)));
         assertEq(fee, (paid - fee) * 200 / 9_800); // 2% of the gross paid: net grossed up
         assertEq(t.balanceOf(bob), 1_000_000 ether, "exact output delivered");
 
         // 4. exact-out sell (quote specified): receives exactly 0.001 WHYPE, fee 3% of it.
-        before = hook.pendingFees(pid);
+        before = _fees(pid);
         d = _swap(bob, id, false, 0.001 ether);
         assertEq(_q(d, quoteIs0), 0.001 ether);
-        assertEq(hook.pendingFees(pid) - before, uint256(0.001 ether) * 300 / 9_700); // 3% of the gross pool output
+        assertEq(_fees(pid) - before, uint256(0.001 ether) * 300 / 9_700); // 3% of the gross pool output
 
         // Fees are held as PoolManager claims, 1:1 with what the hook reports.
-        assertEq(pm.balanceOf(address(hook), uint256(uint160(WHYPE))), hook.pendingFees(pid));
+        assertEq(pm.balanceOf(address(hook), uint256(uint160(WHYPE))), _fees(pid));
+        // Every fee: 0.4% of the gross quote to the protocol, the rest to the creator side. 2% buys keep 1/5 of
+        // their fee for the protocol, 3% sells 2/15.
     }
 
     /// forge-config: default.fuzz.runs = 32
-    function testFuzz_buyFeeNeverAboveCap(uint256 amount, uint16 buyBps) public {
+    function testFuzz_buyFeeNeverAboveCap(uint256 amount, uint8 tier) public {
         amount = bound(amount, 1e6, 5 ether);
-        buyBps = uint16(bound(buyBps, 0, 500));
+        uint16 buyBps = [uint16(100), 200, 300, 500][tier % 4];
         FairLaunchFactory.LaunchParams memory p = _params(WHYPE);
         p.buyFeeBps = buyBps;
         (uint256 id,) = _launch(p);
         _fundWhype(alice, amount);
+        uint256 before = hook.pendingProtocol();
         _swap(alice, id, true, -int256(amount));
-        uint256 fee = hook.pendingFees(factory.getLaunch(id).poolId);
+        uint256 fee = hook.pendingFees(factory.getLaunch(id).poolId) + hook.pendingProtocol() - before;
         assertEq(fee, amount * buyBps / 10_000);
         assertLe(fee, amount * 500 / 10_000);
     }
 
-    function test_feeCeilingIsImmutable() public {
-        FairLaunchFactory.LaunchParams memory p = _params(WHYPE);
-        p.buyFeeBps = 501;
-        vm.expectRevert(FairLaunchHook.FeeTooHigh.selector);
-        factory.launch(p);
-        p.buyFeeBps = 0;
-        p.sellFeeBps = 501;
-        vm.expectRevert(FairLaunchHook.FeeTooHigh.selector);
-        factory.launch(p);
+    /// Only the four tiers, on either side; the 5% cap and the tier set are constants.
+    function test_feeTiersAreFixed() public {
+        uint16[7] memory bad = [uint16(0), 1, 40, 150, 400, 501, 1_000];
+        for (uint256 i; i < bad.length; ++i) {
+            FairLaunchFactory.LaunchParams memory p = _params(WHYPE);
+            p.buyFeeBps = bad[i];
+            vm.expectRevert(FairLaunchHook.BadFeeTier.selector);
+            factory.launch(p);
+            p = _params(WHYPE);
+            p.sellFeeBps = bad[i];
+            vm.expectRevert(FairLaunchHook.BadFeeTier.selector);
+            factory.launch(p);
+        }
+        uint16[4] memory good = [uint16(100), 200, 300, 500];
+        for (uint256 i; i < 4; ++i) {
+            assertTrue(hook.isFeeTier(good[i]));
+            FairLaunchFactory.LaunchParams memory p = _params(WHYPE);
+            p.buyFeeBps = good[i];
+            p.sellFeeBps = good[3 - i];
+            _launch(p);
+        }
         assertEq(hook.MAX_FEE_BPS(), 500);
+        assertEq(hook.PROTOCOL_FEE_BPS(), 40);
     }
 
     // ───────────────────────── distribution & holder rewards ─────────────────────────
@@ -179,32 +195,41 @@ contract LaunchE2ETest is ForkBase {
         // First buy: no eligible holders yet, so its holder share is refused and goes to the recipient.
         _swap(alice, id, true, -3 ether);
         assertEq(hook.pendingHolderFees(pid), 0);
-        // Bob's buy fee is credited before Bob's tokens arrive: all to Alice.
+        // Bob's buy fee is streamed, not credited at once; over the stream it is shared by whoever holds while it
+        // runs, pro rata: Alice and Bob (who keeps what he bought).
         _swap(bob, id, true, -1 ether);
-        assertApproxEqAbs(t.claimable(alice), 0.01 ether, 1);
-        assertEq(t.claimable(bob), 0, "no reward from your own buy");
-        // Eve's buy: split Alice:Bob by balance.
+        assertEq(t.claimable(alice) + t.claimable(bob), 0, "streamed, nothing credited yet");
+        vm.warp(vm.getBlockTimestamp() + t.REWARD_DURATION());
         uint256 a0 = t.claimable(alice);
+        uint256 b0 = t.claimable(bob);
+        assertApproxEqRel(a0 * t.balanceOf(bob), b0 * t.balanceOf(alice), 1e12, "pro-rata to balance");
+        assertApproxEqAbs(a0 + b0, 0.008 ether, 2); // 50% of 1.6% (2% less 0.4% protocol)
+        // Eve's buy: shared by Alice, Bob and Eve by balance over its stream.
         _swap(eve, id, true, -1 ether);
+        vm.warp(vm.getBlockTimestamp() + t.REWARD_DURATION());
         uint256 da = t.claimable(alice) - a0;
-        uint256 db = t.claimable(bob);
-        assertApproxEqRel(da * t.balanceOf(bob), db * t.balanceOf(alice), 1e12, "pro-rata to balance");
-        assertApproxEqAbs(da + db, 0.01 ether, 2);
-        assertEq(t.claimable(eve), 0);
+        uint256 db = t.claimable(bob) - b0;
+        uint256 de = t.claimable(eve);
+        assertApproxEqRel(da * t.balanceOf(eve), de * t.balanceOf(alice), 1e12, "pro-rata to balance");
+        assertApproxEqAbs(da + db + de, 0.008 ether, 3);
         assertEq(t.claimable(address(pm)), 0, "pool reserves earn nothing");
 
         uint256 pending = hook.pendingFees(pid);
-        assertEq(pending, 0.1 ether);
-        assertEq(hook.pendingHolderFees(pid), 0.02 ether);
+        assertEq(pending, 0.08 ether, "creator side of 5 WHYPE of buys at 2%: 1.6%");
+        assertEq(hook.pendingHolderFees(pid), 0.016 ether);
+        assertEq(hook.pendingProtocol(), 0.02 ether, "0.4% of 5 WHYPE, whatever the holder share");
 
         // Claim before anyone distributed: the token pulls its share from the hook first.
         uint256 ca = t.claimable(alice);
         vm.prank(alice);
         assertEq(t.claimRewards(), ca);
         assertEq(IERC20(WHYPE).balanceOf(alice), ca);
-        assertEq(hook.pendingFees(pid), 0, "claim triggered distribute");
-        assertEq(IERC20(WHYPE).balanceOf(feeRecipient), 0.08 ether, "recipient: 50% + the refused first share");
-        assertEq(pm.balanceOf(address(hook), uint256(uint160(WHYPE))), 0);
+        assertEq(hook.pendingFees(pid), 1, "claim triggered distribute (1 wei kept to keep the slot warm)");
+        assertEq(IERC20(WHYPE).balanceOf(feeRecipient), 0.064 ether - 1, "recipient: 50% + the refused first share");
+        assertEq(pm.balanceOf(address(hook), uint256(uint160(WHYPE))), 0.02 ether + 1, "the protocol part + 1 wei");
+        assertEq(hook.sweepProtocol(), 0.02 ether - 1);
+        assertEq(IERC20(WHYPE).balanceOf(treasury), 0.02 ether - 1);
+        assertEq(pm.balanceOf(address(hook), uint256(uint160(WHYPE))), 2, "only the two kept wei");
 
         // Earned rewards stay with the holder after transferring tokens away.
         uint256 cb = t.claimable(bob);
@@ -217,7 +242,7 @@ contract LaunchE2ETest is ForkBase {
         t.claimRewards();
         assertEq(IERC20(WHYPE).balanceOf(bob), cb);
         assertLe(IERC20(WHYPE).balanceOf(alice) + IERC20(WHYPE).balanceOf(bob), 0.02 ether);
-        assertLe(IERC20(WHYPE).balanceOf(address(t)), 2, "only rounding dust left");
+        assertLe(IERC20(WHYPE).balanceOf(address(t)) - t.claimable(eve), 3, "only Eve's unclaimed share and dust left");
 
         // Distribute with nothing pending is a no-op.
         (uint256 r, uint256 h) = hook.distribute(pid);
@@ -298,7 +323,7 @@ contract LaunchE2ETest is ForkBase {
         factory.setQuoteAsset(WHYPE, false);
         factory.transferOwnership(eve);
         vm.stopPrank();
-        vm.warp(block.timestamp + 3650 days);
+        vm.warp(vm.getBlockTimestamp() + 3650 days);
         assertEq(IERC721(address(posm)).ownerOf(l.positionId), address(locker));
         assertEq(posm.getPositionLiquidity(l.positionId), l.liquidity);
         assertEq(locker.feeRecipient(l.positionId), feeRecipient);
@@ -383,18 +408,13 @@ contract LaunchE2ETest is ForkBase {
 
     // ───────────────────────── Kinetiq quote ─────────────────────────
 
-    function test_kinetiqQuote_kHYPE_launchTradeDistribute() public {
-        (uint256 id, LaunchToken t) = _launch(_params(Elysium.KHYPE));
-        deal(Elysium.KHYPE, alice, 10 ether);
-        _swap(alice, id, true, -2 ether);
-        assertGt(t.balanceOf(alice), 0);
-        _swap(alice, id, false, -int256(t.balanceOf(alice) / 2));
-        PoolId pid = factory.getLaunch(id).poolId;
-        assertGt(hook.pendingFees(pid), 0.04 ether);
-        (uint256 toRecipient,) = hook.distribute(pid);
-        assertEq(IERC20(Elysium.KHYPE).balanceOf(feeRecipient), toRecipient);
-        vm.prank(alice);
-        assertGt(t.claimRewards(), 0);
+    /// Protocol revenue is WHYPE only, so the hook refuses any other quote even if the factory owner allows it.
+    function test_kinetiqQuote_refusedByTheHook() public {
+        assertTrue(factory.isQuoteAsset(Elysium.KHYPE), "the factory allows it");
+        vm.prank(creator);
+        vm.expectRevert(FairLaunchHook.InvalidConfig.selector);
+        factory.launch(_params(Elysium.KHYPE));
+        assertEq(hook.whype(), Elysium.WHYPE);
     }
 
     /// Token addresses sort either side of the quote; both pool orientations must price and charge identically.
@@ -409,7 +429,7 @@ contract LaunchE2ETest is ForkBase {
             PoolId pid = factory.getLaunch(id).poolId;
             BalanceDelta d = _swap(alice, id, true, -1 ether);
             assertEq(_q(d, !tokenIs0), -1 ether);
-            assertEq(hook.pendingFees(pid), 0.02 ether);
+            assertEq(hook.pendingFees(pid), 0.016 ether); // 2% less the 0.4% protocol part
             // L = 1e27 * sqrt(1e-8) = 1e23; 0.9702 WHYPE (after 2% hook + 1% LP fee) moves sqrtP 1e-4 -> 1.097e-4: ~88.4M out.
             assertApproxEqRel(t.balanceOf(alice), 88_400_000 ether, 0.01e18);
             uint256 bal = t.balanceOf(alice);

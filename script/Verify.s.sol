@@ -15,7 +15,7 @@ contract Verify is Script {
     function run() external {
         FairLaunchFactory factory = FairLaunchFactory(vm.envAddress("FACTORY"));
         FairLaunchHook hook = factory.hook();
-        DeployChecks.postDeploy(hook, factory, vm.envAddress("OWNER"), false);
+        DeployChecks.postDeploy(hook, factory, vm.envAddress("OWNER"), vm.envAddress("TREASURY"), false);
         console.log("factory ", address(factory));
         console.log("hook    ", address(hook));
         console.log("locker  ", address(factory.locker()));

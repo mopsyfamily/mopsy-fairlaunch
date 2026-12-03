@@ -39,6 +39,28 @@ export function buyCost(poolTokens: number, price: number, tokens: number): numb
   return (poolTokens * price * f) / (1 - f);
 }
 
+/** FairLaunchHook.isFeeTier: the trading fee a launch picks per side. */
+export const FEE_TIERS = [100, 200, 300, 500] as const;
+/** FairLaunchHook.PROTOCOL_FEE_BPS: 0.4% of every trade's gross quote to the MOPSY treasury, inside the tier. */
+export const PROTOCOL_FEE_BPS = 40;
+
+export const isFeeTier = (bps: number) => (FEE_TIERS as readonly number[]).includes(bps);
+
+/**
+ * How the hook splits one side's trading fee, in bps of the gross trade: 0.4% protocol, then the holder share of
+ * what is left (rewardBps of it), the rest to the fee recipient. The 1% LP fee is separate (see totalCostBps).
+ */
+export function feeSplit(tierBps: number, rewardBps: number) {
+  const creator = tierBps - PROTOCOL_FEE_BPS;
+  const holders = (creator * rewardBps) / 10_000;
+  return { protocol: PROTOCOL_FEE_BPS, creator, holders, recipient: creator - holders };
+}
+
+/** What a trader pays in fees before price impact, in bps: the trading fee, then the 1% LP fee on the rest. */
+export function totalCostBps(tierBps: number): number {
+  return 10_000 - ((10_000 - tierBps) * (10_000 - LP_FEE_BPS)) / 10_000;
+}
+
 /** The quote a buyer actually sends for a pre-fee cost: the hook's buy fee comes off the input first, then 1% LP fee. */
 export function withBuyFees(cost: number, buyFeeBps: number): number {
   return cost / ((1 - buyFeeBps / 10_000) * (1 - LP_FEE_BPS / 10_000));

@@ -6,7 +6,6 @@ import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import {IUnlockCallback} from "@uniswap/v4-core/src/interfaces/callback/IUnlockCallback.sol";
 import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
 import {SafeCast} from "@uniswap/v4-core/src/libraries/SafeCast.sol";
-import {TransientStateLibrary} from "@uniswap/v4-core/src/libraries/TransientStateLibrary.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {PoolId, PoolIdLibrary} from "@uniswap/v4-core/src/types/PoolId.sol";
 import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
@@ -22,28 +21,34 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {LaunchToken} from "./LaunchToken.sol";
 
 /// @title FairLaunchHook (MOPSY, mopsy.family)
-/// @notice Uniswap v4 hook for launch pools. Charges a buy fee and a sell fee, always in the quote asset,
-/// each fixed per pool at launch and capped by the immutable MAX_FEE_BPS (5%). Fees are held as PoolManager
-/// ERC-6909 claims (no reserve dependency mid-swap). Fees are charged only on executed amounts: when the quote is
-/// the specified side (exact-in buy, exact-out sell) the swap must fill completely or it reverts; when the quote is
-/// the unspecified side the fee is computed from the executed delta, so partial fills pay pro rata.
-/// The holder share (`rewardBps`) is credited to holders inside the swap, before the trader's own balance changes,
-/// so nobody can join just before a lump-sum payout. It is credited only when the PoolManager has no open deltas
-/// (no flash-borrowed reserves); otherwise it goes to the fee recipient. Every mode charges bps of the gross quote. `distribute` (permissionless) only moves the already-allocated
-/// quote out of the PoolManager: holder share to the token contract, the rest to the launch's fee recipient.
+/// @notice Uniswap v4 hook for launch pools. Charges a buy fee and a sell fee, always in WHYPE (the only quote
+/// asset it accepts), each fixed per pool at launch to one of the tiers 1%, 2%, 3% or 5% of the trader's gross
+/// quote. Fees are held as PoolManager ERC-6909 claims (no reserve dependency mid-swap). Fees are charged only on
+/// executed amounts: when the quote is the specified side (exact-in buy, exact-out sell) the swap must fill
+/// completely or it reverts; when the quote is the unspecified side the fee is computed from the executed delta, so
+/// partial fills pay pro rata.
+/// Every fee is split three ways: PROTOCOL_FEE_BPS (0.4% of the gross quote, whatever the tier) to the immutable
+/// MOPSY treasury; of the rest, `rewardBps` streamed to holders (LaunchToken.notifyReward) and the remainder to the
+/// launch's fee recipient. The Uniswap LP fee (1%, FairLaunchFactory.LP_FEE) is separate and charged by the pool.
+/// `distribute` and `sweepProtocol` (both permissionless) only move already-allocated quote out of the PoolManager.
 /// Only the factory can register and initialize pools with this hook. No owner, no setters, no upgrade path.
 /// The hook never touches liquidity (no liquidity callbacks), so it cannot affect LP principal.
 contract FairLaunchHook is IHooks, IUnlockCallback {
     using PoolIdLibrary for PoolKey;
     using SafeCast for uint256;
-    using TransientStateLibrary for IPoolManager;
     using SafeERC20 for IERC20;
 
     uint16 public constant MAX_FEE_BPS = 500;
+    /// Protocol share of every fee, in bps of the gross quote: 0.4%, inside the creator's tier, never on top.
+    uint16 public constant PROTOCOL_FEE_BPS = 40;
     uint16 private constant BPS = 10_000;
 
     IPoolManager public immutable poolManager;
     address public immutable factory;
+    /// The only quote asset: protocol revenue is always WHYPE.
+    address public immutable whype;
+    /// Receives all protocol fees. Fixed at deployment (the MOPSY treasury Safe); nothing can change it.
+    address public immutable treasury;
 
     struct PoolConfig {
         address launchToken;
@@ -55,12 +60,20 @@ contract FairLaunchHook is IHooks, IUnlockCallback {
         address feeRecipient;
     }
 
+    /// A pool's undistributed creator-side fees and the part of them credited to holders, in one storage slot.
+    struct Pending {
+        uint128 fees;
+        uint128 holders;
+    }
+
     mapping(PoolId => PoolConfig) private _configs;
-    /// Quote-asset fees collected per pool and not yet distributed (held as ERC-6909 claims).
-    mapping(PoolId => uint256) public pendingFees;
-    /// Part of pendingFees already credited to holders; owed to the launch token contract.
-    mapping(PoolId => uint256) public pendingHolderFees;
+    mapping(PoolId => Pending) private _pending;
     mapping(address => PoolId) public poolOf; // launch token => its pool
+    /// Protocol fees from every pool, not yet swept to the treasury (WHYPE ERC-6909 claims).
+    /// Payouts leave 1 wei in this slot and in each pool's Pending (backed by a real claim, never paid out), so the
+    /// next fee-paying swap updates a non-zero slot: its gas does not jump by ~17k per reset after a wallet estimated
+    /// it, which anyone could otherwise trigger with a sweep or a distribute just before other people's swaps.
+    uint256 public pendingProtocol;
 
     event PoolRegistered(
         PoolId indexed id,
@@ -71,21 +84,30 @@ contract FairLaunchHook is IHooks, IUnlockCallback {
         uint16 rewardBps,
         address feeRecipient
     );
-    event FeeTaken(PoolId indexed id, bool isBuy, uint256 amount);
+    /// `amount` is the whole fee the trader paid; `protocolFee` is the treasury's part of it.
+    event FeeTaken(PoolId indexed id, bool isBuy, uint256 amount, uint256 protocolFee);
     event FeesDistributed(PoolId indexed id, uint256 toRecipient, uint256 toHolders);
+    event ProtocolFeesSwept(uint256 amount);
 
     error OnlyFactory();
     error OnlyPoolManager();
-    error FeeTooHigh();
+    error BadFeeTier();
     error InvalidConfig();
     error AlreadyRegistered();
     error NotRegistered();
     error HookNotImplemented();
     error PartialFill();
 
-    constructor(IPoolManager poolManager_, address factory_) {
+    constructor(IPoolManager poolManager_, address factory_, address whype_, address treasury_) {
+        if (whype_.code.length == 0) revert InvalidConfig();
+        if (
+            treasury_ == address(0) || treasury_ == address(poolManager_) || treasury_ == factory_
+                || treasury_ == address(this)
+        ) revert InvalidConfig();
         poolManager = poolManager_;
         factory = factory_;
+        whype = whype_;
+        treasury = treasury_;
         Hooks.validateHookPermissions(IHooks(address(this)), getHookPermissions());
     }
 
@@ -101,14 +123,25 @@ contract FairLaunchHook is IHooks, IUnlockCallback {
         return _configs[id];
     }
 
+    /// Quote-asset fees collected for a pool's creator side and not yet distributed (held as ERC-6909 claims).
+    function pendingFees(PoolId id) external view returns (uint256) {
+        return _pending[id].fees;
+    }
+
+    /// Part of pendingFees already credited to holders; owed to the launch token contract.
+    function pendingHolderFees(PoolId id) external view returns (uint256) {
+        return _pending[id].holders;
+    }
+
     // ───────────────────────── factory ─────────────────────────
 
     function register(PoolKey calldata key, PoolConfig calldata cfg) external {
         if (msg.sender != factory) revert OnlyFactory();
-        if (cfg.buyFeeBps > MAX_FEE_BPS || cfg.sellFeeBps > MAX_FEE_BPS) revert FeeTooHigh();
+        if (!isFeeTier(cfg.buyFeeBps) || !isFeeTier(cfg.sellFeeBps)) revert BadFeeTier();
         if (cfg.rewardBps > BPS || cfg.feeRecipient == address(0) || cfg.launchToken == address(0)) {
             revert InvalidConfig();
         }
+        if (Currency.unwrap(cfg.quote) != whype) revert InvalidConfig();
         if (address(key.hooks) != address(this)) revert InvalidConfig();
         Currency launch = Currency.wrap(cfg.launchToken);
         if (cfg.quoteIs0
@@ -129,6 +162,11 @@ contract FairLaunchHook is IHooks, IUnlockCallback {
             cfg.rewardBps,
             cfg.feeRecipient
         );
+    }
+
+    /// The fee tiers a launch may pick per side: 1%, 2%, 3% or 5%. Each holds the 0.4% protocol fee.
+    function isFeeTier(uint16 bps) public pure returns (bool) {
+        return bps == 100 || bps == 200 || bps == 300 || bps == MAX_FEE_BPS;
     }
 
     // ───────────────────────── hook callbacks ─────────────────────────
@@ -201,20 +239,25 @@ contract FairLaunchHook is IHooks, IUnlockCallback {
     ) private returns (uint256 fee) {
         fee = _fee(c, zeroForOne, amount, exactOut);
         if (fee == 0) return 0;
-        // Holder credit is pro rata to balances at this moment. Inside an unlock the PoolManager's reserves (excluded
-        // from rewards) can be borrowed for free, inflating the caller's share of their own fee. Any such borrow is
-        // an unsettled delta, so credit holders only when none is open; otherwise the share goes to the recipient.
-        // Read before the mint below, which opens the hook's own delta.
-        bool canCredit = poolManager.getNonzeroDeltaCount() == 0;
+        // The holder share is streamed by the token over time (LaunchToken.REWARD_DURATION), so balances borrowed
+        // for this transaction, from the PoolManager or anywhere else, earn nothing from it. Holders are credited
+        // on every route, including multi-hop and pay-first ones.
         Currency quote = c.quoteIs0 ? key.currency0 : key.currency1;
         poolManager.mint(address(this), quote.toId(), fee);
-        pendingFees[id] += fee;
-        uint256 toHolders = fee * c.rewardBps / BPS;
-        // Credited now, before the trader's tokens move. Refused (too little eligible supply) -> fee recipient.
-        if (toHolders != 0 && canCredit && LaunchToken(c.launchToken).notifyReward(toHolders)) {
-            pendingHolderFees[id] += toHolders;
+        // Protocol part: 0.4% of the gross quote whatever the tier, taken as the same fraction of the fee so it works
+        // for exact-out (grossed-up) fees too and can never exceed it. Rounds down; the wei goes to the creator side.
+        uint256 protocol = fee * PROTOCOL_FEE_BPS / _bps(c, zeroForOne);
+        pendingProtocol += protocol;
+        uint256 creatorSide = fee - protocol;
+        Pending memory pend = _pending[id];
+        pend.fees += creatorSide.toUint128();
+        uint256 toHolders = creatorSide * c.rewardBps / BPS;
+        // Refused (too little eligible supply) -> fee recipient, never the treasury.
+        if (toHolders != 0 && LaunchToken(c.launchToken).notifyReward(toHolders)) {
+            pend.holders += toHolders.toUint128();
         }
-        emit FeeTaken(id, zeroForOne == c.quoteIs0, fee);
+        _pending[id] = pend;
+        emit FeeTaken(id, zeroForOne == c.quoteIs0, fee, protocol);
     }
 
     /// The fee is always `bps` of the trader's gross quote amount. Exact-in amounts (and exact-in sell output) are
@@ -241,13 +284,16 @@ contract FairLaunchHook is IHooks, IUnlockCallback {
     function distribute(PoolId id) public returns (uint256 toRecipient, uint256 toHolders) {
         PoolConfig memory c = _configs[id];
         if (c.launchToken == address(0)) revert NotRegistered();
-        uint256 amount = pendingFees[id];
+        Pending memory pend = _pending[id];
+        // Holders are paid in full (the token may owe every credited wei); 1 wei of the recipient's part stays, so
+        // the slot never returns to zero (see pendingProtocol).
+        uint256 keep = pend.fees > pend.holders ? 1 : 0;
+        toHolders = pend.holders;
+        toRecipient = pend.fees - pend.holders - keep;
+        uint256 amount = toRecipient + toHolders;
         if (amount == 0) return (0, 0);
-        toHolders = pendingHolderFees[id];
-        toRecipient = amount - toHolders;
-        pendingFees[id] = 0;
-        pendingHolderFees[id] = 0;
-        poolManager.unlock(abi.encode(c.quote, amount));
+        _pending[id] = Pending(uint128(keep), 0);
+        poolManager.unlock(abi.encode(c.quote, amount, address(this)));
 
         IERC20 q = IERC20(Currency.unwrap(c.quote));
         if (toRecipient != 0) q.safeTransfer(c.feeRecipient, toRecipient);
@@ -255,10 +301,21 @@ contract FairLaunchHook is IHooks, IUnlockCallback {
         emit FeesDistributed(id, toRecipient, toHolders);
     }
 
+    /// @notice Permissionless: pay the collected protocol fees, in WHYPE, to the treasury (all but the 1 wei that keeps
+    /// the slot warm).
+    function sweepProtocol() external returns (uint256 amount) {
+        uint256 pending = pendingProtocol;
+        if (pending <= 1) return 0;
+        amount = pending - 1;
+        pendingProtocol = 1;
+        poolManager.unlock(abi.encode(Currency.wrap(whype), amount, treasury));
+        emit ProtocolFeesSwept(amount);
+    }
+
     function unlockCallback(bytes calldata data) external onlyPoolManager returns (bytes memory) {
-        (Currency quote, uint256 amount) = abi.decode(data, (Currency, uint256));
+        (Currency quote, uint256 amount, address to) = abi.decode(data, (Currency, uint256, address));
         poolManager.burn(address(this), quote.toId(), amount);
-        poolManager.take(quote, address(this), amount);
+        poolManager.take(quote, to, amount);
         return "";
     }
 

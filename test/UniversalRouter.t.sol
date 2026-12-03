@@ -102,14 +102,14 @@ contract UniversalRouterForkTest is ForkBase {
         _ur(ur, alice, id, true, true, 1 ether, uint128(q));
         assertEq(w.balanceOf(alice), 9 ether);
         assertEq(t.balanceOf(alice), q, "quoter matches router incl. hook fee");
-        assertEq(hook.pendingFees(pid), 0.02 ether);
+        assertEq(_fees(pid), 0.02 ether);
 
         // exact-in sell: quoted output, fee 3% of the gross executed quote.
         uint128 sellAmt = uint128(t.balanceOf(alice) / 2);
         q = _quote(id, false, true, sellAmt);
-        uint256 f0 = hook.pendingFees(pid);
+        uint256 f0 = _fees(pid);
         _ur(ur, alice, id, false, true, sellAmt, uint128(q));
-        uint256 fee = hook.pendingFees(pid) - f0;
+        uint256 fee = _fees(pid) - f0;
         assertEq(w.balanceOf(alice), 9 ether + q);
         assertEq(fee, (q + fee) * 300 / 10_000);
 
@@ -117,9 +117,9 @@ contract UniversalRouterForkTest is ForkBase {
         uint256 wb = w.balanceOf(alice);
         uint256 tb = t.balanceOf(alice);
         q = _quote(id, true, false, 1_000_000 ether);
-        f0 = hook.pendingFees(pid);
+        f0 = _fees(pid);
         _ur(ur, alice, id, true, false, 1_000_000 ether, uint128(q));
-        fee = hook.pendingFees(pid) - f0;
+        fee = _fees(pid) - f0;
         assertEq(t.balanceOf(alice) - tb, 1_000_000 ether);
         assertEq(wb - w.balanceOf(alice), q);
         assertEq(fee, (q - fee) * 200 / 9_800);
@@ -128,17 +128,17 @@ contract UniversalRouterForkTest is ForkBase {
         wb = w.balanceOf(alice);
         tb = t.balanceOf(alice);
         q = _quote(id, false, false, 0.01 ether);
-        f0 = hook.pendingFees(pid);
+        f0 = _fees(pid);
         _ur(ur, alice, id, false, false, 0.01 ether, uint128(q));
         assertEq(w.balanceOf(alice) - wb, 0.01 ether);
         assertEq(tb - t.balanceOf(alice), q);
-        assertEq(hook.pendingFees(pid) - f0, uint256(0.01 ether) * 300 / 9_700);
+        assertEq(_fees(pid) - f0, uint256(0.01 ether) * 300 / 9_700);
 
         // Router keeps nothing; hook claims back every pending fee.
         assertEq(w.balanceOf(ur), 0);
         assertEq(t.balanceOf(ur), 0);
         assertEq(t.claimable(ur), 0);
-        assertEq(pm.balanceOf(address(hook), uint256(uint160(Elysium.WHYPE))), hook.pendingFees(pid));
+        assertEq(pm.balanceOf(address(hook), uint256(uint160(Elysium.WHYPE))), _fees(pid));
     }
 
     function test_ur220_allFourModes() public {

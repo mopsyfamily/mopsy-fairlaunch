@@ -32,3 +32,26 @@ export async function warp(seconds: number) {
   await anvil.increaseTime({ seconds });
   await anvil.mine({ blocks: 1 });
 }
+
+/** On-chain facts about a set of sent transactions, for failure reports: receipt, revert reason, mempool, nonces. */
+export async function txDiagnostics(hashes: string[], account: string) {
+  const raw = (method: string, params: unknown[]) =>
+    fetch(FORK_RPC, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) })
+      .then((r) => r.json())
+      .then((j) => j.result ?? { error: j.error });
+  const head = await raw("eth_getBlockByNumber", ["latest", false]);
+  const txs = [];
+  for (const hash of hashes) {
+    const tx = await raw("eth_getTransactionByHash", [hash]);
+    const receipt = await raw("eth_getTransactionReceipt", [hash]);
+    let revert: unknown;
+    if (receipt && receipt.status === "0x0") revert = await raw("debug_traceTransaction", [hash, { tracer: "callTracer" }]);
+    txs.push({ hash, nonce: tx?.nonce, blockNumber: tx?.blockNumber, to: tx?.to, receipt: receipt && { status: receipt.status, blockNumber: receipt.blockNumber, gasUsed: receipt.gasUsed }, revert });
+  }
+  return {
+    head: { number: head?.number, timestamp: head?.timestamp, wall: Math.floor(Date.now() / 1000) },
+    nonce: { latest: await raw("eth_getTransactionCount", [account, "latest"]), pending: await raw("eth_getTransactionCount", [account, "pending"]) },
+    txpool: await raw("txpool_inspect", []),
+    txs,
+  };
+}

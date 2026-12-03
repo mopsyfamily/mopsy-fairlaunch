@@ -24,16 +24,21 @@ contract Deploy is Script {
 
         uint64 nonce = vm.getNonce(msg.sender);
         address predicted = vm.computeCreateAddress(msg.sender, nonce + 1);
-        bytes32 initHash =
-            keccak256(abi.encodePacked(type(FairLaunchHook).creationCode, abi.encode(Elysium.POOL_MANAGER, predicted)));
+        address treasury = vm.envAddress("TREASURY");
+        bytes32 initHash = keccak256(
+            abi.encodePacked(
+                type(FairLaunchHook).creationCode, abi.encode(Elysium.POOL_MANAGER, predicted, Elysium.WHYPE, treasury)
+            )
+        );
         (bytes32 salt, address hookAddr) = Elysium.mineSalt(Elysium.CREATE2_DEPLOYER, initHash);
 
         DeployChecks.Plan memory plan = DeployChecks.Plan({
             deployer: msg.sender,
             owner: vm.envAddress("OWNER"),
-            treasury: vm.envOr("TREASURY", address(0)),
+            treasury: treasury,
             allowEoaOwner: vm.envOr("ALLOW_EOA_OWNER", false),
             allowNonSafeOwner: vm.envOr("ALLOW_NON_SAFE_OWNER", false),
+            allowNonSafeTreasury: vm.envOr("ALLOW_NON_SAFE_TREASURY", false),
             minDeployerBalance: vm.envOr("MIN_DEPLOYER_BALANCE", uint256(0.05 ether)),
             hook: hookAddr,
             factory: predicted
@@ -65,7 +70,7 @@ contract Deploy is Script {
         }
 
         vm.startBroadcast();
-        hook = new FairLaunchHook{salt: salt}(IPoolManager(Elysium.POOL_MANAGER), predicted);
+        hook = new FairLaunchHook{salt: salt}(IPoolManager(Elysium.POOL_MANAGER), predicted, Elysium.WHYPE, treasury);
         factory = new FairLaunchFactory(
             plan.owner,
             IPoolManager(Elysium.POOL_MANAGER),
@@ -77,7 +82,7 @@ contract Deploy is Script {
         vm.stopBroadcast();
 
         require(address(hook) == hookAddr && address(factory) == predicted, "address prediction failed");
-        DeployChecks.postDeploy(hook, factory, plan.owner, true);
+        DeployChecks.postDeploy(hook, factory, plan.owner, treasury, true);
         console.log("locker         ", address(factory.locker()));
         console.log("vault          ", address(factory.vault()));
         console.log("post-deploy checks passed");

@@ -32,13 +32,48 @@ In the wallet, use a **separate browser profile** with no real accounts in it:
 | 11 | Claim rewards, release vesting (Portfolio) | Buttons enable only when there is something to claim or release |
 | 12 | Disconnect from the header menu, reload | Stays disconnected |
 | 13 | Console open throughout | No `Content-Security-Policy` errors |
+| 14 | Create a launch **with links** (website, X, one extra link), Pure Fair and then Flexible | The wallet's confirm screen shows the factory as the recipient and a longer data field. It is the `launch` call plus the links JSON at the end, and the wallet must not modify or reject it. The token page then shows the links |
+| 15 | On the confirm screen, check the gas limit | It is the app's estimate plus 25% + 25,000. Leave it as is; lowering it can make the launch or a later swap run out of gas |
+| 16 | Trade from account #2, then claim from account #1 on Portfolio right away, and again after an hour (or after `anvil` time travel) | Right away: little or nothing to claim. Holder shares stream over one hour. After the hour, the full share is claimable |
+| 17 | Create with **Custom** supply `123,456,789,012,345` (Pure Fair), then with the **100B** preset (Flexible, one 12.5% allocation) | The review shows the exact number; after confirming, the token page shows the same total supply. Nothing is rounded |
+| 18 | On a launch with a holder share: account #1 buys and holds; account #2 buys and then sells everything (its fees stream to #1). Account #1 then sells everything, so nobody holds. Run `cast rpc evm_increaseTime 7200 --rpc-url http://127.0.0.1:8545` then `cast rpc evm_mine --rpc-url http://127.0.0.1:8545`. Account #2 buys, then immediately opens Portfolio | Account #2 has **nothing** to claim right away (audit fix F-01). After another `evm_increaseTime 3600` + `evm_mine`, it can claim the paused remainder |
 
 Rabby on the fork: Rabby needs the custom network added the same way, and may warn that the chain ID belongs to Elysium mainnet. That warning is expected here.
+
+### Known real-wallet limitations
+
+These follow from how the features work. They need checking in real wallets because the automated suite uses a scripted wallet.
+
+- **Calldata display.** MetaMask and Rabby show the launch's data as hex, or as a decoded `launch(...)` call. The appended links are not decoded into readable text. That is expected; the links are previewed in the app's review step before signing.
+- **Hardware wallets.** Ledger and Trezor may decline to clear-sign the launch because of the trailing bytes, and fall back to blind signing (or ask for it to be enabled). Launches without links are unaffected. Check this once per device.
+- **Smart-contract wallets.** Safe, ERC-4337 accounts and EIP-7702 batches call the factory from a contract. The launch works, but the app does not show its links: links count only for a direct call from the recorded creator. Documented in `docs/TOKEN-LINKS.md`.
+- **Gas edits.** A user who lowers the suggested gas limit can make a swap run out of gas. Settling the reward stream costs about 12k more gas once time has passed since the last settlement. Third-party frontends and bots that send a raw estimate with no margin have the same risk.
+- **Not tested here:** WalletConnect and mobile wallets other than an injected in-app browser. The app offers browser wallets only.
 
 ## Part 2: production URL (after deployment)
 
 Use the production site, a real wallet, and no transactions (D3 covers the one real launch):
 - Steps 1–6, 12 and 13 above, on desktop MetaMask and Rabby.
-- On a phone: open `https://mopsy.family` in the MetaMask or Rabby app's built-in browser. Connect, check the network prompt, and browse Explore, a token page and Portfolio.
+- On a phone: open `https://mopsy-fairlaunch.vercel.app` in the MetaMask or Rabby app's built-in browser. Connect, check the network prompt, and browse Explore, a token page and Portfolio.
+- In a phone's normal browser (no wallet), "Connect wallet" should say to open the page in a wallet app's built-in browser.
+- If the wallet does not know Elysium yet, step 6 must add it with the public RPC `https://rpc.elysium.kinetiq.xyz`, never the site's dedicated endpoint.
+
+### What needs a person, and what is already automated
+
+The browser suite (`web/e2e`, 35 tests) drives the same flows with a scripted EIP-1193 wallet: connect, reject, network switch, account switch, launch (both modes, with links and custom supply), buy, sell, claim, release, RPC outage, double-click and reload recovery. It cannot check what only real wallet software shows or does:
+- the wallet's own prompts: unlock, connect, network add/switch, and the transaction confirm screens (rows 1, 2, 6, 14, 15);
+- that MetaMask and Rabby side by side both answer EIP-6963 and both connect (row 3);
+- session restore and disconnect persistence inside the real extension (rows 4, 12);
+- the gas limit the wallet actually submits, and that it does not rewrite the data field (rows 14, 15);
+- hardware-wallet signing of the launch with trailing link bytes (limitations above);
+- phone in-app browsers (Part 2).
+
+Record for each row: wallet name and version, browser, pass/fail, and a screenshot of any confirm screen.
+
+## Part 2: production URL (after deployment)
+
+Use the production site, a real wallet, and no transactions (D3 covers the one real launch):
+- Steps 1–6, 12 and 13 above, on desktop MetaMask and Rabby.
+- On a phone: open `https://mopsy-fairlaunch.vercel.app` in the MetaMask or Rabby app's built-in browser. Connect, check the network prompt, and browse Explore, a token page and Portfolio.
 - In a phone's normal browser (no wallet), "Connect wallet" should say to open the page in a wallet app's built-in browser.
 - If the wallet does not know Elysium yet, step 6 must add it with the public RPC `https://rpc.elysium.kinetiq.xyz`, never the site's dedicated endpoint.

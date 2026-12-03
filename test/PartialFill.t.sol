@@ -68,9 +68,9 @@ contract PartialFillForkTest is ForkBase {
 
     function test_exactInSell_partialChargesExecutedOnly() public {
         uint256 bal = t.balanceOf(alice);
-        uint256 f0 = hook.pendingFees(pid);
+        uint256 f0 = _fees(pid);
         BalanceDelta d = _swapAt(alice, id, false, -int256(bal), _limit(false, 10));
-        uint256 fee = hook.pendingFees(pid) - f0;
+        uint256 fee = _fees(pid) - f0;
         uint256 sold = uint256(-_t(d));
         uint256 out = uint256(_q(d));
         assertLt(sold, bal, "partial fill");
@@ -79,9 +79,9 @@ contract PartialFillForkTest is ForkBase {
     }
 
     function test_exactOutBuy_partialChargesExecutedOnly() public {
-        uint256 f0 = hook.pendingFees(pid);
+        uint256 f0 = _fees(pid);
         BalanceDelta d = _swapAt(alice, id, true, 500_000_000 ether, _limit(true, 10));
-        uint256 fee = hook.pendingFees(pid) - f0;
+        uint256 fee = _fees(pid) - f0;
         uint256 got = uint256(_t(d));
         uint256 paid = uint256(-_q(d));
         assertLt(got, 500_000_000 ether, "partial fill");
@@ -101,11 +101,11 @@ contract PartialFillForkTest is ForkBase {
         else amount = exactIn ? bound(amount, 1e18, t.balanceOf(alice)) : bound(amount, 1e9, 10 ether);
         int256 spec = exactIn ? -int256(amount) : int256(amount);
         uint256 bps = buy ? 200 : 300;
-        uint256 f0 = hook.pendingFees(pid);
+        uint256 f0 = _fees(pid);
 
         uint160 lim = _limit(buy, limitBps);
         try this.swapExt(alice, id, buy, spec, lim) returns (BalanceDelta d) {
-            uint256 fee = hook.pendingFees(pid) - f0;
+            uint256 fee = _fees(pid) - f0;
             uint256 q = _q(d) < 0 ? uint256(-_q(d)) : uint256(_q(d));
             if (quoteSpecified) {
                 assertEq(q, amount, "full fill of the specified quote");
@@ -117,7 +117,7 @@ contract PartialFillForkTest is ForkBase {
             }
             assertLe(fee, (q + fee) * 500 / 10_000, "never above the 5% cap");
         } catch (bytes memory err) {
-            assertEq(hook.pendingFees(pid), f0, "a rejected swap charges nothing");
+            assertEq(_fees(pid), f0, "a rejected swap charges nothing");
             // The trader could not pay (exact-output swaps can cost more than the wallet holds): not a fee question.
             if (bytes4(err) == IERC20Errors.ERC20InsufficientBalance.selector) return;
             assertTrue(quoteSpecified, "only quote-specified swaps may be rejected by the hook");

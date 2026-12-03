@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { formatUnits } from "viem";
-import { buyCost, type Split } from "@/lib/economics";
+import { buyCost, feeSplit, totalCostBps, type Split } from "@/lib/economics";
 import { fmtNum, pct, short } from "@/lib/mopsy";
 import { groupDigits } from "@/lib/supply";
 
@@ -53,9 +53,60 @@ export function PoolEconomics({ price, fdv, tick, split, poolBps }: { price?: nu
           wide
           label="Buying from the pool, before fees"
           value={c1 === undefined ? "—" : `1% ≈ ${hype(c1)} · 10% ≈ ${hype(c10)}`}
-          note="Share of total supply, along the pool's price curve. Your buy fee and the 1% LP fee come on top."
+          note="Share of total supply, along the pool's price curve. The buy fee and the 1% pool fee come on top."
         />
       </dl>
+    </section>
+  );
+}
+
+/**
+ * Where each side's fees go, as FairLaunchHook and the locked LP charge them. The trading fee holds MOPSY's 0.4%;
+ * the 1% Uniswap pool fee is separate, so the trader's total is shown too, never the tier alone.
+ */
+export function FeeBreakdown({ buyBps, sellBps, rewardBps }: { buyBps: number; sellBps: number; rewardBps: number }) {
+  const b = feeSplit(buyBps, rewardBps);
+  const s = feeSplit(sellBps, rewardBps);
+  const rows: [string, string, string, string?][] = [
+    ["Trading fee", pct(buyBps), pct(sellBps), "Charged by the MOPSY hook, in HYPE"],
+    ["MOPSY protocol", pct(b.protocol), pct(s.protocol), "Inside the trading fee, never on top"],
+    ...(rewardBps > 0 ? ([["To holders", pct(b.holders), pct(s.holders), "Streamed over an hour"]] as [string, string, string, string][]) : []),
+    ["To your fee recipient", pct(b.recipient), pct(s.recipient)],
+    ["Uniswap pool fee", "1%", "1%", "To your fee recipient; paid in tokens on sells"],
+    ["Trader pays in total", `≈ ${pct(totalCostBps(buyBps))}`, `≈ ${pct(totalCostBps(sellBps))}`, "Before price impact"],
+  ];
+  return (
+    <section aria-labelledby="fees-title" className="grid gap-2">
+      <h3 id="fees-title" className="label">
+        Where each trade&apos;s fees go
+      </h3>
+      <table className="w-full rounded-2xl border border-line text-[13px]">
+        <thead>
+          <tr className="text-text-3">
+            <th scope="col" className="px-4 py-2.5 text-left font-normal">
+              <span className="sr-only">Fee</span>
+            </th>
+            <th scope="col" className="px-3 py-2.5 text-right font-normal">
+              Buy
+            </th>
+            <th scope="col" className="px-4 py-2.5 text-right font-normal">
+              Sell
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(([k, buy, sell, note], i) => (
+            <tr key={k} className={`border-t border-line ${i === rows.length - 1 ? "font-semibold" : ""}`}>
+              <th scope="row" className="px-4 py-2.5 text-left font-normal">
+                <span className={i === rows.length - 1 ? "text-text" : "text-text-2"}>{k}</span>
+                {note && <span className="block text-[11.5px] leading-snug text-text-3">{note}</span>}
+              </th>
+              <td className="num whitespace-nowrap px-3 py-2.5 text-right text-text">{buy}</td>
+              <td className="num whitespace-nowrap px-4 py-2.5 text-right text-text">{sell}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </section>
   );
 }

@@ -784,6 +784,16 @@ export const fairLaunchHookAbi = [
         "name": "factory_",
         "type": "address",
         "internalType": "address"
+      },
+      {
+        "name": "whype_",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "treasury_",
+        "type": "address",
+        "internalType": "address"
       }
     ],
     "stateMutability": "nonpayable"
@@ -791,6 +801,19 @@ export const fairLaunchHookAbi = [
   {
     "type": "function",
     "name": "MAX_FEE_BPS",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "PROTOCOL_FEE_BPS",
     "inputs": [],
     "outputs": [
       {
@@ -1781,10 +1804,29 @@ export const fairLaunchHookAbi = [
   },
   {
     "type": "function",
+    "name": "isFeeTier",
+    "inputs": [
+      {
+        "name": "bps",
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bool",
+        "internalType": "bool"
+      }
+    ],
+    "stateMutability": "pure"
+  },
+  {
+    "type": "function",
     "name": "pendingFees",
     "inputs": [
       {
-        "name": "",
+        "name": "id",
         "type": "bytes32",
         "internalType": "PoolId"
       }
@@ -1803,11 +1845,24 @@ export const fairLaunchHookAbi = [
     "name": "pendingHolderFees",
     "inputs": [
       {
-        "name": "",
+        "name": "id",
         "type": "bytes32",
         "internalType": "PoolId"
       }
     ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "pendingProtocol",
+    "inputs": [],
     "outputs": [
       {
         "name": "",
@@ -1933,6 +1988,32 @@ export const fairLaunchHookAbi = [
   },
   {
     "type": "function",
+    "name": "sweepProtocol",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "amount",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "treasury",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "unlockCallback",
     "inputs": [
       {
@@ -1949,6 +2030,19 @@ export const fairLaunchHookAbi = [
       }
     ],
     "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "whype",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
   },
   {
     "type": "event",
@@ -1968,6 +2062,12 @@ export const fairLaunchHookAbi = [
       },
       {
         "name": "amount",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "protocolFee",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
@@ -2050,6 +2150,19 @@ export const fairLaunchHookAbi = [
     "anonymous": false
   },
   {
+    "type": "event",
+    "name": "ProtocolFeesSwept",
+    "inputs": [
+      {
+        "name": "amount",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
     "type": "error",
     "name": "AddressEmptyCode",
     "inputs": [
@@ -2078,12 +2191,12 @@ export const fairLaunchHookAbi = [
   },
   {
     "type": "error",
-    "name": "FailedInnerCall",
+    "name": "BadFeeTier",
     "inputs": []
   },
   {
     "type": "error",
-    "name": "FeeTooHigh",
+    "name": "FailedInnerCall",
     "inputs": []
   },
   {
@@ -2170,6 +2283,19 @@ export const launchTokenAbi = [
       }
     ],
     "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "REWARD_DURATION",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
   },
   {
     "type": "function",
@@ -2362,6 +2488,19 @@ export const launchTokenAbi = [
   },
   {
     "type": "function",
+    "name": "lastAccrual",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "magPerShare",
     "inputs": [],
     "outputs": [
@@ -2404,6 +2543,32 @@ export const launchTokenAbi = [
       }
     ],
     "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "periodFinish",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "rewardRateMag",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
   },
   {
     "type": "function",

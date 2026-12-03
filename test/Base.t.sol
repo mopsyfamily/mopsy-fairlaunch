@@ -8,6 +8,7 @@ import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import {CustomRevert} from "@uniswap/v4-core/src/libraries/CustomRevert.sol";
 import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
+import {PoolId} from "@uniswap/v4-core/src/types/PoolId.sol";
 import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
 import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
 import {BalanceDelta} from "@uniswap/v4-core/src/types/BalanceDelta.sol";
@@ -53,10 +54,13 @@ abstract contract ForkBase is Test {
         assertEq(block.chainid, Elysium.CHAIN_ID);
         uint64 nonce = vm.getNonce(address(this));
         address predicted = vm.computeCreateAddress(address(this), nonce + 1); // hook CREATE2 bumps nonce once
-        bytes32 initHash =
-            keccak256(abi.encodePacked(type(FairLaunchHook).creationCode, abi.encode(address(pm), predicted)));
+        bytes32 initHash = keccak256(
+            abi.encodePacked(
+                type(FairLaunchHook).creationCode, abi.encode(address(pm), predicted, Elysium.WHYPE, treasury)
+            )
+        );
         (bytes32 salt,) = Elysium.mineSalt(address(this), initHash);
-        hook = new FairLaunchHook{salt: salt}(pm, predicted);
+        hook = new FairLaunchHook{salt: salt}(pm, predicted, Elysium.WHYPE, treasury);
         factory =
             new FairLaunchFactory(owner, pm, posm, IAllowanceTransfer(Elysium.PERMIT2), hook, Elysium.quoteAssets());
         assertEq(address(factory), predicted);
@@ -80,6 +84,12 @@ abstract contract ForkBase is Test {
         address a;
         (id, a) = factory.launch(p);
         t = LaunchToken(a);
+    }
+
+    /// Hook fees traders paid that are not paid out yet: this pool's creator side plus every pool's protocol part.
+    /// Equals the whole hook fee only while a test trades a single pool between readings.
+    function _fees(PoolId pid) internal view returns (uint256) {
+        return hook.pendingFees(pid) + hook.pendingProtocol();
     }
 
     function _key(uint256 id) internal view returns (PoolKey memory key) {

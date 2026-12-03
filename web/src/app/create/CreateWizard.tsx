@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import gsap from "gsap";
 import { useGSAP } from "@gsap/react";
 import { isAddress, parseEventLogs, type Address } from "viem";
-import { usePublicClient, useWriteContract } from "wagmi";
+import { usePublicClient } from "wagmi";
 import { Field, NotDeployed, PageHead, Segmented, TxButton } from "@/components/ui";
 import { LinksFields, linkEntries } from "@/components/TokenLinks";
 import { SupplyField } from "@/components/SupplyField";
@@ -14,15 +14,16 @@ import { checkLinks, emptyLinksForm, encodeLinks, hasLinks, type LinksForm } fro
 import { useReady } from "@/components/Wallet";
 import { fairLaunchFactoryAbi } from "@/lib/abi";
 import { FACTORY, HYPE_MARKET, chain } from "@/lib/chain";
-import { useQuoteAssets } from "@/lib/hooks";
-import { MAX_ALLOCATIONS, MAX_FEE_BPS, fdvAtTick, fmtNum, pct, startTickFor } from "@/lib/mopsy";
+import { useQuoteAssets, useWrite } from "@/lib/hooks";
+import { MAX_ALLOCATIONS, fdvAtTick, fmtNum, pct, startTickFor } from "@/lib/mopsy";
 import { RewardRules } from "@/components/RewardRules";
 import { MarketField } from "@/components/MarketField";
-import { PoolEconomics, SupplyBreakdown } from "@/components/LaunchEconomics";
-import { priceAtTick, splitSupply, vestingText } from "@/lib/economics";
+import { FeeBreakdown, PoolEconomics, SupplyBreakdown } from "@/components/LaunchEconomics";
+import { FEE_TIERS, isFeeTier, priceAtTick, splitSupply, vestingText } from "@/lib/economics";
 
 type Alloc = { beneficiary: string; percent: string; cliffDays: string; vestDays: string };
 const DAY = 86_400;
+const TIER_OPTIONS = FEE_TIERS.map((b) => ({ value: String(b / 100), label: `${b / 100}%` }));
 // Unfinished launch terms survive a reload of this tab (sessionStorage), and are cleared once the launch confirms.
 const DRAFT = "mopsy:create-draft:v1";
 const bps = (v: string) => Math.round(Number(v) * 100);
@@ -30,7 +31,7 @@ const bps = (v: string) => Math.round(Number(v) * 100);
 const STEPS = [
   { key: "token", title: "The token", hint: "Fixed supply, 18 decimals, minted once. Nothing about it can change later." },
   { key: "pool", title: "The pool", hint: "Trading opens at this valuation on Uniswap v4. The price is rounded to the pool's tick spacing." },
-  { key: "fees", title: "Trading fees", hint: "Charged in HYPE (as WHYPE) on every trade, fixed at launch, never above 5%." },
+  { key: "fees", title: "Trading fees", hint: "Charged in HYPE (as WHYPE) on every trade: pick 1%, 2%, 3% or 5% per side, fixed at launch." },
   { key: "split", title: "Supply split", hint: "Pure Fair puts everything in the pool. Flexible keeps up to half, locked or vested." },
   { key: "review", title: "On the record", hint: "Exactly what the factory will store. None of it can be edited after launch." },
 ] as const;
@@ -38,7 +39,7 @@ const STEPS = [
 export default function CreateWizard() {
   const router = useRouter();
   const client = usePublicClient();
-  const { writeContractAsync } = useWriteContract();
+  const writeContractAsync = useWrite(); // estimate + headroom (lib/hooks.ts)
   const { address } = useReady();
   const { assets } = useQuoteAssets();
   const panel = useRef<HTMLDivElement>(null);
@@ -72,8 +73,10 @@ export default function CreateWizard() {
         setCustomSupply(sup.custom);
         // d.quote from older drafts is ignored: V1 launches always pair with HYPE.
         setFdv(str(d.fdv, ""));
-        setBuyFee(str(d.buyFee, "1"));
-        setSellFee(str(d.sellFee, "1"));
+        // Fees are one of the tiers now; a draft from before (any 0-5%) starts again at 1%.
+        const tier = (v: unknown) => (typeof v === "string" && isFeeTier(bps(v)) ? v : "1");
+        setBuyFee(tier(d.buyFee));
+        setSellFee(tier(d.sellFee));
         setHolderShare(str(d.holderShare, "0"));
         setRecipient(str(d.recipient, ""));
         setFlexible(d.flexible === true);
@@ -128,8 +131,8 @@ export default function CreateWizard() {
     supply: supplyCheck.ok ? undefined : supplyCheck.error,
     quote: quoteAllowed === false ? "HYPE isn't enabled on the factory yet, so launches can't open." : undefined,
     fdv: !fdv ? "Required." : tick === undefined ? "Outside the range a pool can open at." : undefined,
-    buyFee: !(bps(buyFee) >= 0 && bps(buyFee) <= MAX_FEE_BPS) ? "Between 0% and 5%." : undefined,
-    sellFee: !(bps(sellFee) >= 0 && bps(sellFee) <= MAX_FEE_BPS) ? "Between 0% and 5%." : undefined,
+    buyFee: !isFeeTier(bps(buyFee)) ? "Pick 1%, 2%, 3% or 5%." : undefined,
+    sellFee: !isFeeTier(bps(sellFee)) ? "Pick 1%, 2%, 3% or 5%." : undefined,
     holderShare: !(bps(holderShare) >= 0 && bps(holderShare) <= 10_000) ? "Between 0% and 100%." : undefined,
     links: linkCheck.ok ? undefined : "Fix the highlighted links, or clear them.",
     recipient: !isAddress(feeTo) ? "Connect a wallet or enter an address." : undefined,
@@ -211,8 +214,9 @@ export default function CreateWizard() {
     ["Supply", supplyCheck.ok ? groupDigits(supplyCheck.digits) : "—"],
     ["Paired with", `${HYPE_MARKET.symbol} (as WHYPE)`],
     ["Opening value", openFdv ? `${fmtNum(openFdv, 4)} ${HYPE_MARKET.symbol}` : "—"],
-    ["Buy / sell fee", `${pct(bps(buyFee) || 0)} / ${pct(bps(sellFee) || 0)}`],
-    ["To holders", `${pct(bps(holderShare) || 0)} of fees`],
+    ["Trading fee", `${pct(bps(buyFee) || 0)} buy / ${pct(bps(sellFee) || 0)} sell`],
+    ["To MOPSY", "0.4% of each trade, inside the fee"],
+    ["To holders", `${pct(bps(holderShare) || 0)} of your share`],
     ["Liquidity", `${pct(poolBps)}, locked forever`],
     ["Mode", flexible ? `Flexible · ${allocs.length} allocation${allocs.length === 1 ? "" : "s"}` : "Pure Fair"],
     ["Links", hasLinks(linkCheck.links) ? `${linkEntries(linkCheck.links).length} in the launch transaction` : "None"],
@@ -289,17 +293,29 @@ export default function CreateWizard() {
 
                 {step === 2 && (
                   <>
-                    <div className="grid gap-6 sm:grid-cols-3">
-                      <Field label="Buy fee, %" error={show("buyFee")} hint="0 to 5">
-                        <input className="field num" inputMode="decimal" value={buyFee} onChange={(e) => setBuyFee(e.target.value)} />
-                      </Field>
-                      <Field label="Sell fee, %" error={show("sellFee")} hint="0 to 5">
-                        <input className="field num" inputMode="decimal" value={sellFee} onChange={(e) => setSellFee(e.target.value)} />
-                      </Field>
-                      <Field label="To holders, % of fees" error={show("holderShare")} hint="0 turns rewards off">
-                        <input className="field num" inputMode="decimal" value={holderShare} onChange={(e) => setHolderShare(e.target.value)} />
-                      </Field>
+                    <div className="grid gap-6 sm:grid-cols-2">
+                      {(
+                        [
+                          ["Buy fee", buyFee, setBuyFee, "buyFee"],
+                          ["Sell fee", sellFee, setSellFee, "sellFee"],
+                        ] as const
+                      ).map(([label, value, set, key]) => (
+                        <div key={key}>
+                          <p className="label mb-2">{label}</p>
+                          <Segmented label={label} value={value} options={TIER_OPTIONS} onChange={set} touch />
+                          {show(key) && <p className="mt-1.5 text-[12.5px] text-down">{show(key)}</p>}
+                        </div>
+                      ))}
                     </div>
+                    <p className="-mt-2 text-[12.5px] text-text-3">
+                      Launching is free; you pay only network gas. MOPSY keeps 0.4% of each trade, inside the fee you pick.
+                    </p>
+                    <Field label="To holders, % of your share" error={show("holderShare")} hint="Of the fee after MOPSY's 0.4%. 0 turns rewards off.">
+                      <input className="field num" inputMode="decimal" value={holderShare} onChange={(e) => setHolderShare(e.target.value)} />
+                    </Field>
+                    {isFeeTier(bps(buyFee)) && isFeeTier(bps(sellFee)) && (
+                      <FeeBreakdown buyBps={bps(buyFee)} sellBps={bps(sellFee)} rewardBps={bps(holderShare) >= 0 && bps(holderShare) <= 10_000 ? bps(holderShare) : 0} />
+                    )}
                     {bps(holderShare) > 0 && <RewardRules quote="WHYPE" />}
                     <Field label="Fee recipient" error={show("recipient")} hint="Receives trading fees, the pool's 1% LP fee, and any holder share that can't be credited. Defaults to your wallet.">
                       <input className="field num" value={recipient} onChange={(e) => setRecipient(e.target.value.trim())} placeholder={address ?? "0x…"} />
@@ -449,7 +465,7 @@ export default function CreateWizard() {
                 </div>
               ))}
             </dl>
-            <p className="mt-5 text-[12.5px] text-text-3">Plus the pool&apos;s 1% LP fee, paid to the fee recipient by the locked position.</p>
+            <p className="mt-5 text-[12.5px] text-text-3">Plus the Uniswap pool&apos;s 1% fee on every trade, paid to the fee recipient by the locked position. Launching is free.</p>
           </div>
         </aside>
       </div>

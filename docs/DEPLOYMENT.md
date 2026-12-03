@@ -21,7 +21,7 @@ Neither may run without a recorded GO (section E).
 
 **Roles.**
 - **OWNER** (`Ownable2Step`) can only call `setQuoteAsset`, which affects **future** launches. It can't touch launched tokens, pools, LP positions, fees, rewards or vesting. Use a multisig.
-- **There is no protocol treasury.** The contracts take no protocol fee: each launch names its own fee recipient. `TREASURY` in the scripts is optional. It records the team's operations address, and the checks keep it apart from the owner and the deployer.
+- **TREASURY** receives MOPSY's 0.4% protocol fee from every trade, in WHYPE ([FEES.md](FEES.md)). It is written into the hook at deployment and can never change, so it is required and must be a canonical Safe with threshold ≥ 2, apart from the owner and the deployer, with the deployer not a signer. `ALLOW_NON_SAFE_TREASURY=true` relaxes that for rehearsals only.
 - **The deployer** is a fresh, single-use EOA. After deployment it has no rights at all.
 
 **Gas.** The dry run on a mainnet fork used about 8.0M gas. At the 2026-11-30 base fee of about 0.5 gwei that's roughly 0.004 HYPE. The scripts require at least 0.05 HYPE (`MIN_DEPLOYER_BALANCE`).
@@ -57,7 +57,7 @@ WHYPE is the only quote asset of a V1 deployment. It is upgradeable, and its upg
 
 1. **Dry run against mainnet** (sends nothing). The pre-deployment checks run here: chain id, dependency codehashes, quote assets and their implementations, owner/treasury/deployer separation, whether the owner is a contract, deployer balance, the predicted addresses being empty, and the hook address flags.
    ```powershell
-   $env:OWNER="0x<multisig>"; $env:TREASURY="0x<ops address, optional>"
+   $env:OWNER="0x<multisig>"; $env:TREASURY="0x<treasury Safe>"
    forge script script/Deploy.s.sol --rpc-url $env:ELYSIUM_RPC_URL --sender 0x<deployer>
    ```
    It writes `deployments/99901.plan.json`.
@@ -247,7 +247,7 @@ The code can't produce any of these; each is an input or a decision from the tea
 |---|---|---|---|
 | RPC provider | A dedicated Elysium (chain 99901) HTTPS endpoint sized for the site's traffic, API key restricted to `https://mopsy.family`. A second provider is optional; the public RPC is always the last fallback | `NEXT_PUBLIC_RPC_URL`; the CSP follows it automatically | missing |
 | Owner multisig | A deployed multisig on Elysium, signers and threshold confirmed. It can only enable or disable quote assets and set the fee recipient | `MOPSY_OWNER`; B1 refuses an EOA owner | missing |
-| Treasury | Address receiving protocol fees, different from owner and deployer | `MOPSY_TREASURY` | missing |
+| Treasury | Safe receiving the 0.4% protocol fee, immutably; different from owner and deployer | `TREASURY` | missing |
 | Deployer | A fresh key in a hardware wallet or encrypted keystore, funded with HYPE for about 8.0M gas, no pending transactions, no role afterwards | B2–B4 (`--account` / `--ledger`) | missing |
 | External audit | Independent review of `src/` at the commit to be deployed; findings fixed or accepted in writing | GO line 1 | not started |
 | Transaction approvals | Written GO with names and date at B4 (deploy) and again at D3 (first real launch); a second person reviews the dry-run plan; the three `EXPECTED_*` addresses are copied from the reviewed plan | E. GO / NO-GO; `MOPSY_DEPLOY_APPROVED=99901` | pending |

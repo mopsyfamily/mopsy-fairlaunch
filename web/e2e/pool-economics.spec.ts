@@ -35,13 +35,13 @@ async function tickOf(p: Page) {
   return Number(/start tick (-?\d+)/.exec(note)![1]);
 }
 
-/** On chain: what the pool really returns for the preview's "1% of supply" cost (buy fee 0, so only the 1% LP fee). */
+/** On chain: what the pool really returns for the preview's "1% of supply" cost, after the 1% buy fee and the 1% LP fee. */
 async function checkCurve(token: Address, supplyTokens: number, poolTokens: number, price: number) {
   const hook = await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "hook" });
   const tokenIs0 = token.toLowerCase() < WHYPE.toLowerCase();
   const key = { currency0: tokenIs0 ? token : WHYPE, currency1: tokenIs0 ? WHYPE : token, fee: 10_000, tickSpacing: 200, hooks: hook };
   const want = 0.01 * supplyTokens;
-  const gross = withBuyFees(buyCost(poolTokens, price, want)!, 0);
+  const gross = withBuyFees(buyCost(poolTokens, price, want)!, 100); // the lowest tier, the wizard's default
   const { result } = await rpc.simulateContract({
     address: V4.quoter,
     abi: quoterAbi,
@@ -106,7 +106,7 @@ test.describe.serial("launch economics", () => {
     await p.getByLabel(/Opening fully diluted value/).fill("10");
     const price = priceAtTick(await tickOf(p));
     await continueBtn(p).click();
-    await p.getByLabel("Buy fee, %").fill("0");
+    await expect(p.getByRole("radiogroup", { name: "Buy fee" }).getByRole("radio", { name: "1%" })).toHaveAttribute("aria-checked", "true");
     await continueBtn(p).click();
     // Pure Fair: one row, the whole supply, locked forever.
     await expect(dist(p)).toContainText("Liquidity pool");
@@ -141,7 +141,7 @@ test.describe.serial("launch economics", () => {
     await p.getByLabel(/Opening fully diluted value/).fill("10");
     const price = priceAtTick(await tickOf(p));
     await continueBtn(p).click();
-    await p.getByLabel("Buy fee, %").fill("0");
+    await expect(p.getByRole("radiogroup", { name: "Buy fee" }).getByRole("radio", { name: "1%" })).toHaveAttribute("aria-checked", "true");
     await continueBtn(p).click();
     await p.getByRole("radio", { name: "Flexible" }).click();
     await p.getByRole("button", { name: "Add allocation" }).click();
