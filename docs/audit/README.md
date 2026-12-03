@@ -14,7 +14,8 @@ site). No contract in this scope is deployed on mainnet.
 | #14 | `feat/v1-integration` | `63d4837` | Off-chain only: production keeper, upload hardening, verified images |
 | #15 | `feat/v1-production` | `ca6d986` | Off-chain only: keeper scaling fix (parallel code checks), VPS kit, upload checks, this package |
 | #16 | `feat/creator-buy` | `912dbf6` | **Contracts:** no free allocations; payable `launch` with an atomic creator buy (≤ 10% of supply, slippage guard) and an optional vault lock ([CREATOR-BUY.md](../CREATOR-BUY.md)) |
-| review | `review/final-security` | — | Final internal review ([FINAL-SECURITY-REVIEW.md](../FINAL-SECURITY-REVIEW.md)): `LaunchToken` excludes its own address from rewards (R-02); launch-buy fee disclosure; UI guard for overflowing opening prices |
+| #17 | `review/final-security` | `15a50b5` | Final internal review ([FINAL-SECURITY-REVIEW.md](../FINAL-SECURITY-REVIEW.md)): `LaunchToken` excludes its own address from rewards (R-02); launch-buy fee disclosure; UI guard for overflowing opening prices |
+| this PR | `feat/fee-destinations` | — | Final fee configuration ([FEE-CONFIG-REPORT.md](../FEE-CONFIG-REPORT.md)): the creator side to one destination or two (creator wallet, holder rewards, recipient wallet), never three; exact remainder to the recipient in holders + recipient; keeper pruning |
 
 Each PR is stacked on the one above. A full diff for the contracts: `git diff 5e1e58e origin/feat/v1-upgrades -- src script`.
 
@@ -72,7 +73,7 @@ Each PR is stacked on the one above. A full diff for the contracts: `git diff 5e
 | Anyone | drain hook claims or redirect payouts | `unlockCallback` is PoolManager-only, destinations fixed, nested sweep reverts | `test_treasuryAccess_noDirectOrNestedPath` |
 | Griefer | make others' swaps run out of gas via payouts | 1 wei kept per bucket; packed slots | `test_gas_payoutsDoNotMakeTheNextSwapDearer` |
 | Keeper or anyone | double-pay or redirect holder rewards | `payout` uses `claimedRewards`, pays the holder only, skips repeats | `AutoPayout.t.sol`, E2E `zz-keeper`, 10k stress |
-| Creator | take more than the creator side, or mis-set the share | `rewardBps + shareBps ≤ 100%`; share recipient never infrastructure | `RevenueShare.t.sol` |
+| Creator | take more than the creator side, a third destination, or mis-set the split | one destination at 100% or two summing to 100% (`BadShares`); recipient wallet ≠ creator wallet and never infrastructure; fixed at launch | `FeeDestinations.t.sol`, `RevenueShare.t.sol` |
 | Creator | pull liquidity | position held by `PermanentLPLocker` with no exit path | `Security.t.sol` (lock tests) |
 | Uploader | abuse the Pinata key, upload scripts | server-only JWT, scoped key, same origin, rate limit, byte-sniffed types (no SVG), hash agreement | `scripts/upload-check.mjs` (15/15) |
 | Gateway | serve a different image | SHA-256 recorded on chain is checked before display | E2E `wizard-metadata` (tampered bytes) |
@@ -96,7 +97,7 @@ Each PR is stacked on the one above. A full diff for the contracts: `git diff 5e
 - The treasury is immutable; signers are rotated inside the Safe.
 - WHYPE-only V1: kHYPE is liquid but would need a fee path in kHYPE; vkHYPE, kmHYPE and xStocks are not usable or not
   deployed ([QUOTE-ASSETS.md](../QUOTE-ASSETS.md)).
-- 1 wei stays in the hook per payout bucket (protocol, each fee recipient, each share recipient).
+- 1 wei stays in the hook per payout bucket (protocol, each creator wallet, each recipient wallet).
 - Keeper liveness depends on the operator. Holders can always claim themselves.
 - Holder discovery reads `Transfer` logs, incrementally after the first pass.
 - Upload rate limit is per server instance; Vercel Firewall covers it across instances.

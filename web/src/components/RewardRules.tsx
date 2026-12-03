@@ -20,7 +20,7 @@ export function RewardRules({ quote = "the quote asset" }: { quote?: string }) {
           the token contract; it is not passed on to other holders.
         </li>
         <li>
-          The holder share goes to the fee recipient instead when almost nothing is held outside the pool (under 0.0001%
+          The holder share goes to the creator wallet instead when almost nothing is held outside the pool (under 0.0001%
           of supply) at the time of the trade. If holders later drop below that, the payout pauses and resumes once
           someone holds again; nothing is lost.
         </li>

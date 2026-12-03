@@ -10,8 +10,9 @@ import {FairLaunchHook} from "../src/FairLaunchHook.sol";
 import {LaunchToken} from "../src/LaunchToken.sol";
 import {Elysium} from "../src/Elysium.sol";
 
-/// Optional revenue share: one immutable extra recipient per launch, shareBps of the creator side (after the 0.4%
-/// protocol part), side by side with the holder share; the fee recipient gets the exact remainder.
+/// The recipient wallet: one immutable address per launch, shareBps of the creator side (after the 0.4% protocol
+/// part). With the creator wallet it splits any way; with holder rewards the two make exactly 100% and the recipient
+/// takes the rounding remainder. Every route and boundary is in FeeDestinations.t.sol.
 contract RevenueShareForkTest is ForkBase {
     address constant WHYPE = Elysium.WHYPE;
     address partner = makeAddr("partner");
@@ -26,15 +27,15 @@ contract RevenueShareForkTest is ForkBase {
         return _launch(p);
     }
 
-    /// Every tier, mode, size, holder share and revenue share: protocol + holders + share + recipient == fee exactly,
-    /// and the share is exactly shareBps of the creator side.
+    /// Every tier, mode, size and recipient-wallet split, alone with the creator wallet (rewardBps 0) or with holders
+    /// (rewardBps = 100% - shareBps): protocol + holders + share + creator wallet == fee exactly.
     /// forge-config: default.fuzz.runs = 192
     function testFuzz_exactConservation(uint8 tier, uint8 mode, uint256 amount, uint16 rewardBps, uint16 shareBps)
         public
     {
         uint16 bps = [uint16(100), 200, 300, 500][tier % 4];
-        rewardBps = uint16(bound(rewardBps, 0, 9_999));
-        shareBps = uint16(bound(shareBps, 1, 10_000 - rewardBps));
+        shareBps = uint16(bound(shareBps, 1, 10_000));
+        rewardBps = rewardBps % 2 == 0 ? 0 : 10_000 - shareBps;
         (uint256 id, LaunchToken t) = _launchShare(bps, rewardBps, shareBps);
         PoolId pid = factory.getLaunch(id).poolId;
         _fundWhype(alice, 40 ether);
@@ -56,16 +57,22 @@ contract RevenueShareForkTest is ForkBase {
         uint256 holders = hook.pendingHolderFees(pid) - h0;
         uint256 share = hook.pendingShareFees(pid) - s0;
         uint256 recipient = creator - holders - share;
-        assertEq(share, creator * shareBps / 10_000, "share is exactly shareBps of the creator side");
-        assertEq(holders, creator * rewardBps / 10_000, "holder share unchanged by the revenue share");
+        if (rewardBps == 0) {
+            assertEq(share, creator * shareBps / 10_000, "share is exactly shareBps of the creator side");
+        } else {
+            assertEq(share, creator - creator * rewardBps / 10_000, "with holders: the exact remainder");
+        }
+        if (rewardBps != 0) assertEq(recipient, 0, "holders + recipient: nothing for the creator wallet");
+        assertEq(holders, creator * rewardBps / 10_000, "holder share unchanged by the recipient wallet");
         assertEq(protocol + holders + share + recipient, protocol + creator, "every wei accounted for");
         assertEq(protocol, (protocol + creator) * 40 / bps, "protocol independent of the share");
         assertEq(pm.balanceOf(address(hook), uint256(uint160(WHYPE))), _fees(pid));
     }
 
-    /// A stranger's distribute pays all three, each exactly its part (less the 1 wei kept per paid bucket).
+    /// A stranger's distribute pays every part exactly (less the 1 wei kept per paid bucket). Holders 60%, recipient
+    /// 40%; the creator wallet holds only bob's refused holder part (the first buy, before anyone held).
     function test_distributePaysEachPartWithoutTheCreator() public {
-        (uint256 id, LaunchToken t) = _launchShare(300, 2_500, 4_000);
+        (uint256 id, LaunchToken t) = _launchShare(300, 6_000, 4_000);
         PoolId pid = factory.getLaunch(id).poolId;
         _fundWhype(alice, 10 ether);
         _fundWhype(bob, 1 ether);
@@ -88,9 +95,9 @@ contract RevenueShareForkTest is ForkBase {
         assertEq(pm.balanceOf(address(hook), uint256(uint160(WHYPE))), _fees(pid), "still fully backed");
     }
 
-    /// The first buy has no eligible holder: its holder part goes to the fee recipient, never to the share recipient.
+    /// The first buy has no eligible holder: its holder part goes to the creator wallet, never to the recipient.
     function test_refusedHolderShareGoesToTheFeeRecipientOnly() public {
-        (uint256 id,) = _launchShare(200, 5_000, 2_000);
+        (uint256 id,) = _launchShare(200, 8_000, 2_000);
         PoolId pid = factory.getLaunch(id).poolId;
         _fundWhype(alice, 1 ether);
         _swap(alice, id, true, -1 ether); // fee 0.02, creator side 0.016
@@ -98,7 +105,7 @@ contract RevenueShareForkTest is ForkBase {
         assertEq(hook.pendingShareFees(pid), 0.0032 ether, "20% of 0.016, refusal or not");
         (uint256 toR,, uint256 toS) = hook.distribute(pid);
         assertEq(toS, 0.0032 ether - 1);
-        assertEq(toR, 0.0128 ether - 1, "recipient: its 30% + the refused 50%");
+        assertEq(toR, 0.0128 ether - 1, "creator wallet: the refused 80%");
     }
 
     function test_validation() public {
@@ -115,6 +122,13 @@ contract RevenueShareForkTest is ForkBase {
         p.shareBps = 4_001;
         p.shareRecipient = partner;
         vm.expectRevert(FairLaunchFactory.BadShares.selector);
+        factory.launch(p);
+        p.shareBps = 3_999; // three destinations: holders 60%, recipient 39.99%, creator 0.01%
+        vm.expectRevert(FairLaunchFactory.BadShares.selector);
+        factory.launch(p);
+        p.shareRecipient = feeRecipient; // the recipient wallet must differ from the creator wallet
+        p.shareBps = 4_000;
+        vm.expectRevert(FairLaunchFactory.BadRecipient.selector);
         factory.launch(p);
         address[5] memory infra =
             [address(pm), address(hook), address(factory.locker()), address(factory.vault()), factory.DEAD()];

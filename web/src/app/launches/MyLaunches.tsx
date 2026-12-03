@@ -76,7 +76,7 @@ export default function MyLaunches() {
         {created.length > 0 && (
           <p className="max-w-[62ch] text-[13.5px] text-text-3">
             Trading fees and LP fees are collected from each token&apos;s page. Both actions are open to anyone and always pay the
-            fee recipient recorded at launch.
+            wallets recorded at launch.
           </p>
         )}
       </div>

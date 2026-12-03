@@ -19,6 +19,7 @@ import { TokenLinksView } from "@/components/TokenLinks";
 import { strictReads, useLaunchIdOf, useLaunchRows, useChainNow, useProtocol, type LaunchRow, useWrite } from "@/lib/hooks";
 import { date, fmt, fmtNum, pct } from "@/lib/mopsy";
 import { RewardRules } from "@/components/RewardRules";
+import { DESTINATION_LABEL, routeOf } from "@/lib/economics";
 import Trade from "./Trade";
 
 type Schedule = { token: Address; beneficiary: Address; total: bigint; released: bigint; start: bigint; cliff: bigint; end: bigint };
@@ -163,7 +164,7 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
             fig
             label="Buy / sell fee"
             value={`${pct(l.buyFeeBps)} / ${pct(l.sellFeeBps)}`}
-            note={`+1% pool fee · 0.4% to MOPSY${l.rewardBps > 0 ? ` · ${pct(l.rewardBps)} of the rest to holders` : ""}`}
+            note={`+1% pool fee · 0.4% to MOPSY · the rest: ${routeOf(l.rewardBps, l.shareBps).map((x) => `${DESTINATION_LABEL[x.destination].toLowerCase()} ${pct(x.bps)}`).join(", ")}`}
           />
           <Figure fig label="Liquidity" value={pct(l.liquidityBps)} note="of supply, locked forever" />
           {grad && (
@@ -232,8 +233,8 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
                 <span className="num text-text">{fmt(l.initialBuyTokens, 18, 2)}</span> {row.symbol}. No tokens were given away free.
               </p>
               <p className="mt-2 text-[13px] text-text-3">
-                The buy paid the full trading and pool fees, but apart from the 0.4% protocol share, most of them went to this launch&apos;s fee
-                recipient (and any revenue share): nobody else held tokens yet to earn the holder part.
+                The buy paid the full trading and pool fees, but apart from the 0.4% protocol share, the rest went by this launch&apos;s fee split, with any
+                holder part going to the creator wallet (nobody else held tokens yet), as did the pool fee.
               </p>
               {l.lockedTokens > 0n && (
                 <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-center">
@@ -257,9 +258,10 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
               {(
                 [
                   ["Creator", <Addr key="c" a={l.creator} full />],
-                  ["Fee recipient", <Addr key="f" a={l.feeRecipient} full />],
+                  ["Fee split (after 0.4% to MOPSY)", routeOf(l.rewardBps, l.shareBps).map((x) => `${DESTINATION_LABEL[x.destination]} ${pct(x.bps)}`).join(" · ")],
+                  ["Creator wallet", <Addr key="f" a={l.feeRecipient} full />],
                   ...(l.shareBps > 0
-                    ? ([["Revenue share", <span key="s">{pct(l.shareBps)} of the creator side to <Addr a={l.shareRecipient} full /></span>]] as const)
+                    ? ([["Recipient wallet", <Addr key="s" a={l.shareRecipient} full />]] as const)
                     : []),
                   ["Quote asset", <Addr key="q" a={l.quote} href={explorer("token", l.quote)} full />],
                   ["Pool id", <span key="p" className="num break-all text-text-2">{l.poolId}</span>],

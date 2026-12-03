@@ -70,10 +70,10 @@ export function FeeBreakdown({ buyBps, sellBps, rewardBps, shareBps = 0 }: { buy
   const rows: [string, string, string, string?][] = [
     ["Trading fee", pct(buyBps), pct(sellBps), "Charged by the MOPSY hook, in HYPE"],
     ["MOPSY protocol", pct(b.protocol), pct(s.protocol), "Inside the trading fee, never on top"],
-    ...(rewardBps > 0 ? ([["To holders", pct(b.holders), pct(s.holders), "Streamed over an hour"]] as [string, string, string, string][]) : []),
-    ...(shareBps > 0 ? ([["To the share recipient", pct(b.share), pct(s.share), "Paid automatically, like your fees"]] as [string, string, string, string][]) : []),
-    ["To your fee recipient", pct(b.recipient), pct(s.recipient)],
-    ["Uniswap pool fee", "1%", "1%", "To your fee recipient; paid in tokens on sells"],
+    ...(rewardBps + shareBps < 10_000 ? ([["To the creator wallet", pct(b.recipient), pct(s.recipient), "Paid automatically"]] as [string, string, string, string][]) : []),
+    ...(rewardBps > 0 ? ([["To holder rewards", pct(b.holders), pct(s.holders), "Streamed over an hour"]] as [string, string, string, string][]) : []),
+    ...(shareBps > 0 ? ([["To the recipient wallet", pct(b.share), pct(s.share), "Paid automatically"]] as [string, string, string, string][]) : []),
+    ["Uniswap pool fee", "1%", "1%", "To the creator wallet; paid in tokens on sells"],
     ["Trader pays in total", `≈ ${pct(totalCostBps(buyBps))}`, `≈ ${pct(totalCostBps(sellBps))}`, "Before price impact"],
   ];
   return (
@@ -152,7 +152,7 @@ export function InitialBuyPanel({
         <Item
           label="Fees on this buy"
           value={estimate ? `${fmtNum(estimate.hookFee + estimate.lpFee, 4)} ${H}` : "—"}
-          note={`${pct(buyFeeBps)} trading fee (0.4% of it to MOPSY) + 1% pool fee, as on any buy.`}
+          note={`${pct(buyFeeBps)} trading fee (0.4% of it to MOPSY) + 1% pool fee, as on any buy. Nobody holds tokens yet, so any holder part goes to your creator wallet, as does the pool fee: most of these fees come back to you.`}
         />
         <Item
           label="Slippage guard"

@@ -165,3 +165,41 @@ test("opening values whose position would overflow uint128 liquidity are refused
   // Ordinary values are untouched.
   assert.equal(startTickFor(10, 1e9, 18), -184_200);
 });
+
+test("fee destinations: one at 100% or two with any split, matching the factory's rule", async () => {
+  const { routeBps, isValidRoute, routeOf, feeSplit, FEE_TIERS } = await import("../src/lib/economics.ts");
+  assert.deepEqual(routeBps(["creator"], 30), { rewardBps: 0, shareBps: 0, creatorBps: 10_000 }, "one: 100%, split ignored");
+  assert.deepEqual(routeBps(["holders"], 0), { rewardBps: 10_000, shareBps: 0, creatorBps: 0 });
+  assert.deepEqual(routeBps(["recipient"], 0), { rewardBps: 0, shareBps: 10_000, creatorBps: 0 });
+  // The split goes to the first in creator, holders, recipient order, whatever order they were picked in.
+  assert.deepEqual(routeBps(["holders", "creator"], 25), { rewardBps: 7_500, shareBps: 0, creatorBps: 2_500 });
+  assert.deepEqual(routeBps(["recipient", "creator"], 50), { rewardBps: 0, shareBps: 5_000, creatorBps: 5_000 });
+  assert.deepEqual(routeBps(["recipient", "holders"], 33.33), { rewardBps: 3_333, shareBps: 6_667, creatorBps: 0 });
+  // Boundaries collapse to one destination.
+  assert.deepEqual(routeBps(["holders", "recipient"], 100), { rewardBps: 10_000, shareBps: 0, creatorBps: 0 });
+  assert.deepEqual(routeBps(["holders", "recipient"], 0), { rewardBps: 0, shareBps: 10_000, creatorBps: 0 });
+  assert.equal(routeBps([], 50), undefined, "none");
+  assert.equal(routeBps(["creator", "holders", "recipient"], 50), undefined, "never three");
+  assert.equal(routeBps(["creator", "holders"], 100.01), undefined);
+  assert.equal(routeBps(["creator", "holders"], -1), undefined);
+  assert.equal(routeBps(["creator", "holders"], Number.NaN), undefined);
+  // Every route the wizard can produce is one the factory accepts; three-way splits are not.
+  for (const pick of [["creator"], ["holders"], ["recipient"], ["creator", "holders"], ["creator", "recipient"], ["holders", "recipient"]]) {
+    for (const pct of [0, 0.01, 1, 33.33, 50, 99.99, 100]) {
+      const r = routeBps(pick, pct);
+      assert.ok(r && isValidRoute(r.rewardBps, r.shareBps), `${pick} ${pct}`);
+      assert.equal(r.rewardBps + r.shareBps + r.creatorBps, 10_000, "nothing unallocated");
+      // Effective percentages: protocol + the destinations = the tier, for every tier.
+      for (const tier of FEE_TIERS) {
+        const s = feeSplit(tier, r.rewardBps, r.shareBps);
+        assert.ok(Math.abs(s.protocol + s.holders + s.share + s.recipient - tier) < 1e-9);
+      }
+    }
+  }
+  assert.equal(isValidRoute(5_000, 3_000), false);
+  assert.equal(isValidRoute(1, 1), false);
+  assert.equal(isValidRoute(6_000, 4_001), false);
+  assert.deepEqual(routeOf(0, 0), [{ destination: "creator", bps: 10_000 }]);
+  assert.deepEqual(routeOf(7_000, 3_000), [{ destination: "holders", bps: 7_000 }, { destination: "recipient", bps: 3_000 }]);
+  assert.deepEqual(routeOf(0, 2_500), [{ destination: "creator", bps: 7_500 }, { destination: "recipient", bps: 2_500 }]);
+});

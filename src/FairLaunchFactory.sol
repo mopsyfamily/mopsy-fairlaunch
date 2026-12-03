@@ -65,10 +65,12 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard, IUnlockCallback {
         int24 startTick;
         uint16 buyFeeBps;
         uint16 sellFeeBps;
-        /// Share of the creator side of each trading fee (after the 0.4% protocol part) streamed to holders; 0 = off.
+        /// The creator side of each trading fee (after the 0.4% protocol part) goes to one or two of: holder rewards
+        /// (rewardBps), the recipient wallet (shareRecipient, shareBps) and the creator wallet (feeRecipient, the
+        /// remainder). Allowed: one at 100%, or two with any split. rewardBps and shareBps both non-zero must sum to
+        /// 100%. feeRecipient is always set: it also receives the 1% LP fee and refused holder parts.
         uint16 rewardBps;
         address feeRecipient;
-        /// Optional second recipient of the creator side; shareBps of it, side by side with rewardBps (sum <= 100%).
         address shareRecipient;
         uint16 shareBps;
         /// Creator's launch buy (msg.value of HYPE, 0 = none): share of the tokens bought to lock, for how long, and the
@@ -192,7 +194,10 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard, IUnlockCallback {
         if (_isInfrastructure(p.feeRecipient)) revert BadRecipient();
         if ((p.shareBps == 0) != (p.shareRecipient == address(0))) revert BadShares();
         if (p.shareRecipient != address(0) && _isInfrastructure(p.shareRecipient)) revert BadRecipient();
-        if (uint256(p.rewardBps) + p.shareBps > BPS) revert BadShares();
+        // The creator side goes to one destination (100%) or two (any split): never three, never unallocated.
+        uint256 split = uint256(p.rewardBps) + p.shareBps;
+        if (split > BPS || (p.rewardBps != 0 && p.shareBps != 0 && split != BPS)) revert BadShares();
+        if (p.shareRecipient == p.feeRecipient) revert BadRecipient();
         if (
             p.lockBps > BPS
                 || (p.lockBps != 0 && (msg.value == 0 || p.lockDuration < MIN_LOCK || p.lockDuration > MAX_LOCK))

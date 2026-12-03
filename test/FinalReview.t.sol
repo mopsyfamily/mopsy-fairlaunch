@@ -16,11 +16,11 @@ contract FinalReviewForkTest is ForkBase {
     address constant WHYPE = Elysium.WHYPE;
     address partner = makeAddr("partner");
 
-    /// The launch buy's fee is split like any buy's: 0.4% protocol, then holders (refused: nobody holds yet, so it
-    /// goes to the fee recipient), the revenue share, and the fee recipient. Every wei accounted for.
+    /// The launch buy's fee is split like any buy's: 0.4% protocol, then holders 70% (refused: nobody holds yet, so it
+    /// goes to the creator wallet) and the recipient wallet 30%. Every wei accounted for.
     function test_launchBuyFee_routedLikeAnyBuy_withShareAndRewards() public {
         FairLaunchFactory.LaunchParams memory p = _params(WHYPE);
-        (p.buyFeeBps, p.rewardBps, p.shareBps, p.shareRecipient) = (200, 5_000, 3_000, partner);
+        (p.buyFeeBps, p.rewardBps, p.shareBps, p.shareRecipient) = (200, 7_000, 3_000, partner);
         (uint256 id,,) = _launchBuy(p, 1 ether);
         PoolId pid = factory.getLaunch(id).poolId;
         assertEq(hook.pendingProtocol(), 0.004 ether, "0.4% of 1 HYPE");
@@ -30,7 +30,7 @@ contract FinalReviewForkTest is ForkBase {
         (uint256 toR, uint256 toH, uint256 toS) = hook.distribute(pid);
         assertEq(toS, 0.0048 ether - 1);
         assertEq(toH, 0);
-        assertEq(toR, 0.0112 ether - 1, "recipient: its 20% + the refused 50%");
+        assertEq(toR, 0.0112 ether - 1, "creator wallet: the refused 70%");
         assertEq(IERC20(WHYPE).balanceOf(partner), 0.0048 ether - 1);
         assertEq(pm.balanceOf(address(hook), uint256(uint160(WHYPE))), _fees(pid), "fully backed");
     }
