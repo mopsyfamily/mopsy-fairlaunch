@@ -22,6 +22,21 @@ for (const kind of ["owner", "treasury"]) {
   });
 }
 
+// The ownership proof (owner Safe, nonce 1) must equal docs/MAINNET-DEPLOY-99901.md too.
+{
+  const deploy = readFileSync(here("../../docs/MAINNET-DEPLOY-99901.md"), "utf8").replace(/\r/g, "");
+  const section = deploy.split(/^## Ownership proof/m)[1] ?? "";
+  const docBlocks = [...section.matchAll(/^```\n(0x[0-9a-f]+)\n```/gm)].map((m) => m[1]); // call, approveHash, execTransaction
+  const appProof = app.split("\nconst PROOF = {")[1] ?? "";
+  ["call", "approveData", "execData"].forEach((field, i) => {
+    const appValue = appProof.match(new RegExp(`${field}:\\s*"(0x[0-9a-f]+)"`))?.[1];
+    if (docBlocks.length !== 3 || !appValue || docBlocks[i] !== appValue) {
+      console.error(`REFUSING TO START: app.js PROOF ${field} differs from docs/MAINNET-DEPLOY-99901.md.`);
+      process.exit(1);
+    }
+  });
+}
+
 const files = {
   "/": ["index.html", "text/html; charset=utf-8"],
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
@@ -39,5 +54,5 @@ createServer((req, res) => {
   if (!f || req.method !== "GET") return res.writeHead(404, headers).end("not found");
   res.writeHead(200, { ...headers, "Content-Type": f[1] }).end(readFileSync(here(f[0])));
 }).listen(PORT, "127.0.0.1", () => {
-  console.log(`Safe creation page (all 6 payloads match the runbook): http://127.0.0.1:${PORT}/?safe=owner&step=approve1`);
+  console.log(`Safe creation page (all 9 payloads match the runbooks): http://127.0.0.1:${PORT}/?safe=owner&step=approve1`);
 });

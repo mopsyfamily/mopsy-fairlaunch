@@ -51,6 +51,23 @@ const q = new URLSearchParams(location.search);
 const KIND = q.get("safe") === "treasury" ? "treasury" : "owner";
 const STEP = ["approve1", "approve2", "execute"].includes(q.get("step")) ? q.get("step") : "create";
 const C = SAFES[KIND];
+// Ownership proof (owner Safe only, ?tx=proof): setQuoteAsset(WHYPE, true) on the MOPSY factory while WHYPE is already
+// enabled. Only the factory owner may call it; it stores the value already stored and emits QuoteAssetSet, so success
+// proves the Safe controls the factory and changes no setting. Safe nonce 1 (after the test at nonce 0).
+const MOPSY_FACTORY = "0xbBc63EC1fd469FFa18551B68Ce5B876297013C8B";
+const MOPSY_FACTORY_CODEHASH = "0xaebcc3e5f7973e4a3c130f46375d4a4a7f94e3bf7362ccab9a672affbae9388e"; // deployments/99901.json
+const WHYPE = "0xbA876237B0F021A6c6D852d6c26E107997cC5E81";
+const PROOF = {
+  call: "0x26347c04000000000000000000000000ba876237b0f021a6c6d852d6c26e107997cc5e810000000000000000000000000000000000000000000000000000000000000001",
+  safeTxHash: "0xcd76d30eba92e2b2bd9282bfba9a0b18ebdeef0ec81b534fdaafc47c7bc7bafe",
+  approveData: "0xd4d9bdcdcd76d30eba92e2b2bd9282bfba9a0b18ebdeef0ec81b534fdaafc47c7bc7bafe",
+  execData:
+    "0x6a761202000000000000000000000000bbc63ec1fd469ffa18551b68ce5b876297013c8b0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000014000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001c0000000000000000000000000000000000000000000000000000000000000004426347c04000000000000000000000000ba876237b0f021a6c6d852d6c26e107997cc5e8100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000820000000000000000000000001923cc2d10457e08584ae7ab3fb528304cdb6268000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000900c4dd49334548e63f5c7ddfb7f57d1fd97558b000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000",
+};
+const TXKIND = KIND === "owner" && q.get("tx") === "proof" ? "proof" : "test";
+const X = TXKIND === "proof"
+  ? { name: "ownership proof", to: MOPSY_FACTORY, data: PROOF.call, nonce: 1n, safeTxHash: PROOF.safeTxHash, approveData: PROOF.approveData, execData: PROOF.execData }
+  : { name: "test", to: C.safe, data: "0x", nonce: 0n, safeTxHash: C.safeTxHash, approveData: C.approveData, execData: C.execData };
 const { label: LABEL, owners: OWNERS, safe: SAFE } = C;
 const kindName = KIND === "owner" ? "owner" : "treasury";
 
@@ -71,11 +88,19 @@ const safeIface = new ethers.Interface([
   "event ExecutionSuccess(bytes32 indexed txHash, uint256 payment)",
   "event ExecutionFailure(bytes32 indexed txHash, uint256 payment)",
 ]);
+const mopsyIface = new ethers.Interface([
+  "function setQuoteAsset(address asset, bool allowed)",
+  "function owner() view returns (address)",
+  "function pendingOwner() view returns (address)",
+  "function isQuoteAsset(address) view returns (bool)",
+  "function launchCount() view returns (uint256)",
+  "event QuoteAssetSet(address indexed asset, bool allowed)",
+]);
 const GUARD_SLOT = "0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8";
 const FALLBACK_SLOT = "0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5";
 const SINGLETON_SLOT = "0x0000000000000000000000000000000000000000000000000000000000000000";
 // The test transaction: a call from the Safe to itself with no value and no data, at Safe nonce 0.
-const TEST_TX = { to: SAFE, value: 0n, data: "0x", operation: 0, safeTxGas: 0n, baseGas: 0n, gasPrice: 0n, gasToken: ZERO, refundReceiver: ZERO, nonce: 0n };
+const TEST_TX = { to: X.to, value: 0n, data: X.data, operation: 0, safeTxGas: 0n, baseGas: 0n, gasPrice: 0n, gasToken: ZERO, refundReceiver: ZERO, nonce: X.nonce };
 const SAFE_TX_TYPES = { SafeTx: [
   { name: "to", type: "address" }, { name: "value", type: "uint256" }, { name: "data", type: "bytes" },
   { name: "operation", type: "uint8" }, { name: "safeTxGas", type: "uint256" }, { name: "baseGas", type: "uint256" },
@@ -91,9 +116,9 @@ const EXPECTED_SIGS = ethers.concat([...SIGNERS2].sort((a, b) => (BigInt(a) < Bi
 
 const STEPS = {
   create: { title: "Create the " + LABEL, signer: OWNERS[0], signerLabel: kindName + " signer 1", to: FACTORY, data: C.payload },
-  approve1: { title: LABEL + " test, step 1 of 3: signer 1 approves", signer: OWNERS[0], signerLabel: kindName + " signer 1", to: SAFE, data: C.approveData },
-  approve2: { title: LABEL + " test, step 2 of 3: signer 2 approves", signer: OWNERS[1], signerLabel: kindName + " signer 2", to: SAFE, data: C.approveData },
-  execute: { title: LABEL + " test, step 3 of 3: signer 1 executes", signer: OWNERS[0], signerLabel: kindName + " signer 1", to: SAFE, data: C.execData },
+  approve1: { title: LABEL + " " + X.name + ", step 1 of 3: signer 1 approves", signer: OWNERS[0], signerLabel: kindName + " signer 1", to: SAFE, data: X.approveData },
+  approve2: { title: LABEL + " " + X.name + ", step 2 of 3: signer 2 approves", signer: OWNERS[1], signerLabel: kindName + " signer 2", to: SAFE, data: X.approveData },
+  execute: { title: LABEL + " " + X.name + ", step 3 of 3: signer 1 executes", signer: OWNERS[0], signerLabel: kindName + " signer 1", to: SAFE, data: X.execData },
 };
 const S = STEPS[STEP];
 const SIGNER = S.signer;
@@ -136,29 +161,36 @@ function checkCreate() {
 function checkTestTx() {
   const h = localSafeTxHash();
   const out = [
-    ["Safe transaction", "call " + TEST_TX.to + " (the Safe itself), value 0, data 0x (empty), operation 0 = CALL (not delegatecall)"],
+    TXKIND === "proof"
+      ? ["Safe transaction", "call " + TEST_TX.to + " (the MOPSY factory), value 0, operation 0 = CALL (not delegatecall)"]
+      : ["Safe transaction", "call " + TEST_TX.to + " (the Safe itself), value 0, data 0x (empty), operation 0 = CALL (not delegatecall)"],
     ["Gas / refund fields", "safeTxGas 0, baseGas 0, gasPrice 0, gasToken none, refundReceiver none (no refund)"],
-    ["Safe nonce of the test", "0"],
-    ["Safe transaction hash (EIP-712, computed here)", h, h === C.safeTxHash],
+    ["Safe nonce of this transaction", X.nonce.toString()],
+    ["Safe transaction hash (EIP-712, computed here)", h, h === X.safeTxHash],
   ];
+  if (TXKIND === "proof") {
+    const inner = mopsyIface.decodeFunctionData("setQuoteAsset", X.data);
+    const reInner = mopsyIface.encodeFunctionData("setQuoteAsset", [WHYPE, true]);
+    out.push(["Call inside the Safe transaction", "setQuoteAsset(" + inner.asset + ", " + inner.allowed + ") = keep WHYPE enabled (no change)", same(inner.asset, WHYPE) && inner.allowed === true && reInner === X.data]);
+  }
   if (STEP === "execute") {
-    const d = safeIface.decodeFunctionData("execTransaction", C.execData);
-    const reenc = safeIface.encodeFunctionData("execTransaction", [TEST_TX.to, 0n, "0x", 0, 0n, 0n, 0n, ZERO, ZERO, EXPECTED_SIGS]);
+    const d = safeIface.decodeFunctionData("execTransaction", X.execData);
+    const reenc = safeIface.encodeFunctionData("execTransaction", [TEST_TX.to, 0n, X.data, 0, 0n, 0n, 0n, ZERO, ZERO, EXPECTED_SIGS]);
     out.push(
-      ["Function", "execTransaction (0x6a761202)", C.execData.startsWith("0x6a761202")],
-      ["to / value / data", d.to + " / " + d.value + " / " + d.data, same(d.to, SAFE) && d.value === 0n && d.data === "0x"],
+      ["Function", "execTransaction (0x6a761202)", X.execData.startsWith("0x6a761202")],
+      ["to / value / data", d.to + " / " + d.value + " / " + d.data, same(d.to, X.to) && d.value === 0n && d.data === X.data],
       ["operation", d.operation + " (CALL)", d.operation === 0n],
       ["safeTxGas / baseGas / gasPrice", d.safeTxGas + " / " + d.baseGas + " / " + d.gasPrice, d.safeTxGas === 0n && d.baseGas === 0n && d.gasPrice === 0n],
       ["gasToken / refundReceiver", d.gasToken + " / " + d.refundReceiver, d.gasToken === ZERO && d.refundReceiver === ZERO],
       ["Signatures (2, approved-hash type v = 1, sorted)", d.signatures.slice(2).match(/.{1,130}/g).map((x) => "0x" + x).join("\n"), d.signatures === EXPECTED_SIGS],
-      ["Re-encoded from the expected values", "byte-identical: " + (reenc === C.execData), reenc === C.execData]);
+      ["Re-encoded from the expected values", "byte-identical: " + (reenc === X.execData), reenc === X.execData]);
   } else {
-    const d = safeIface.decodeFunctionData("approveHash", C.approveData);
-    const reenc = safeIface.encodeFunctionData("approveHash", [C.safeTxHash]);
+    const d = safeIface.decodeFunctionData("approveHash", X.approveData);
+    const reenc = safeIface.encodeFunctionData("approveHash", [X.safeTxHash]);
     out.push(
-      ["Function", "approveHash (0xd4d9bdcd)", C.approveData.startsWith("0xd4d9bdcd")],
-      ["Hash being approved", d.hashToApprove, d.hashToApprove === C.safeTxHash],
-      ["Re-encoded from the expected values", "byte-identical: " + (reenc === C.approveData), reenc === C.approveData]);
+      ["Function", "approveHash (0xd4d9bdcd)", X.approveData.startsWith("0xd4d9bdcd")],
+      ["Hash being approved", d.hashToApprove, d.hashToApprove === X.safeTxHash],
+      ["Re-encoded from the expected values", "byte-identical: " + (reenc === X.approveData), reenc === X.approveData]);
   }
   return out;
 }
@@ -188,7 +220,7 @@ async function walletState() {
 }
 
 const safeCall = (fn, args = []) => provider.call({ to: SAFE, data: safeIface.encodeFunctionData(fn, args) }).then((d) => safeIface.decodeFunctionResult(fn, d)[0]);
-const approved = (o) => safeCall("approvedHashes", [o, C.safeTxHash]);
+const approved = (o) => safeCall("approvedHashes", [o, X.safeTxHash]);
 // The Safe's configuration; used before every test step and after every transaction (it must never change).
 async function safeState(expectNonce) {
   const slot = async (s) => ethers.getAddress(ethers.dataSlice(await provider.getStorage(SAFE, s), 12));
@@ -207,6 +239,20 @@ async function safeState(expectNonce) {
     ["Fallback handler", fallback, same(fallback, FALLBACK)],
     ["Safe nonce", nonce.toString(), nonce === expectNonce],
     ["Safe HYPE balance", ethers.formatEther(await provider.getBalance(SAFE))],
+  ];
+}
+
+// The MOPSY factory's ownership and settings; the proof requires them before and must leave them unchanged.
+async function factoryState() {
+  const f = (fn, args = []) => provider.call({ to: MOPSY_FACTORY, data: mopsyIface.encodeFunctionData(fn, args) }).then((d) => mopsyIface.decodeFunctionResult(fn, d)[0]);
+  const code = ethers.keccak256(await provider.getCode(MOPSY_FACTORY));
+  const owner = await f("owner"), pending = await f("pendingOwner"), whype = await f("isQuoteAsset", [WHYPE]);
+  return [
+    ["MOPSY factory code hash = deployments/99901.json", code, code === MOPSY_FACTORY_CODEHASH],
+    ["Factory owner", owner + " (the Owner Safe)", same(owner, SAFE)],
+    ["Factory pending owner", pending + " (none)", pending === ZERO],
+    ["WHYPE enabled (so the call changes nothing)", String(whype), whype === true],
+    ["Factory launches", (await f("launchCount")).toString()],
   ];
 }
 
@@ -232,9 +278,10 @@ async function simulate() {
       const simAddr = factoryIface.decodeFunctionResult("createProxyWithNonce", ret)[0];
       out.push(["Simulation (eth_call from " + S.signerLabel + ") creates", simAddr, same(simAddr, SAFE)]);
     } else {
-      out.push(...(await safeState(0n)));
-      const onchain = await safeCall("getTransactionHash", [TEST_TX.to, 0n, "0x", 0, 0n, 0n, 0n, ZERO, ZERO, 0n]);
-      out.push(["Safe transaction hash (from the Safe itself)", onchain, onchain === C.safeTxHash]);
+      out.push(...(await safeState(X.nonce)));
+      const onchain = await safeCall("getTransactionHash", [TEST_TX.to, 0n, X.data, 0, 0n, 0n, 0n, ZERO, ZERO, X.nonce]);
+      out.push(["Safe transaction hash (from the Safe itself)", onchain, onchain === X.safeTxHash]);
+      if (TXKIND === "proof") out.push(...(await factoryState()));
       const a1 = await approved(OWNERS[0]), a2 = await approved(OWNERS[1]);
       const mine = STEP === "approve2" ? a2 : a1;
       if (STEP === "execute") {
@@ -276,7 +323,7 @@ async function send() {
   if (!simulated || sent) return;
   if (!(await walletState())) return resetSimulation("Wallet changed. Run the checks again.");
   if (STEP === "create" && (await provider.getCode(SAFE)) !== "0x") return resetSimulation("The " + LABEL + " already exists. Nothing sent.");
-  if (STEP !== "create" && (await safeCall("nonce")) !== 0n) return resetSimulation("The Safe nonce is no longer 0. Nothing sent.");
+  if (STEP !== "create" && (await safeCall("nonce")) !== X.nonce) return resetSimulation("The Safe nonce is no longer " + X.nonce + ". Nothing sent.");
   sent = true; $("send").disabled = true; $("simulate").disabled = true;
   rows($("result"), [["Status", "Waiting for your approval in MetaMask…", null]]);
   let hash;
@@ -298,10 +345,16 @@ async function send() {
     if (STEP === "execute") {
       const events = r.logs.filter((l) => same(l.address, SAFE)).map((l) => { try { return safeIface.parseLog(l); } catch { return null; } }).filter(Boolean);
       const success = events.find((e) => e.name === "ExecutionSuccess");
-      out.push(["ExecutionSuccess event for the Safe tx hash", success ? success.args.txHash : "missing", !!success && success.args.txHash === C.safeTxHash && success.args.payment === 0n]);
+      out.push(["ExecutionSuccess event for the Safe tx hash", success ? success.args.txHash : "missing", !!success && success.args.txHash === X.safeTxHash && success.args.payment === 0n]);
+      if (TXKIND === "proof") {
+        const set = r.logs.filter((l) => same(l.address, MOPSY_FACTORY)).map((l) => { try { return mopsyIface.parseLog(l); } catch { return null; } }).filter(Boolean);
+        out.push(["Factory event QuoteAssetSet(WHYPE, true): only the owner can cause it", set.map((e) => e.name + "(" + e.args.asset + ", " + e.args.allowed + ")").join("\n") || "missing",
+          set.length === 1 && set[0].name === "QuoteAssetSet" && same(set[0].args.asset, WHYPE) && set[0].args.allowed === true]);
+      }
       out.push(["No ExecutionFailure event", events.some((e) => e.name === "ExecutionFailure") ? "FAILURE EVENT FOUND" : "none", !events.some((e) => e.name === "ExecutionFailure")]);
     }
-    out.push(...(await safeState(STEP === "execute" ? 1n : 0n)));
+    out.push(...(await safeState(STEP === "execute" ? X.nonce + 1n : X.nonce)));
+    if (TXKIND === "proof") out.push(...(await factoryState()));
   }
   rows($("result"), out);
 }
@@ -310,10 +363,11 @@ document.title = "MOPSY: " + S.title + " (Elysium 99901)";
 $("title").textContent = S.title;
 for (const el of document.querySelectorAll("[data-signer]")) el.textContent = S.signerLabel;
 $("action").textContent = S.title.toLowerCase();
-for (const a of document.querySelectorAll("[data-pick]")) if (a.getAttribute("href") === location.pathname + location.search || (a.dataset.pick === KIND + ":" + STEP)) a.setAttribute("aria-current", "page");
+for (const a of document.querySelectorAll("[data-pick]")) if (a.dataset.pick === KIND + ":" + STEP + (TXKIND === "proof" ? ":proof" : "")) a.setAttribute("aria-current", "page");
 let offline;
 try { offline = STEP === "create" ? checkCreate() : checkTestTx(); } catch (e) { offline = [["Decode", e.message, false]]; }
 offline.push(["Transaction: from", SIGNER + " (" + S.signerLabel + ")"], ["Transaction: to", S.to + (S.to === FACTORY ? " (SafeProxyFactory)" : " (the " + LABEL + ")")], ["Transaction: value", "0 HYPE"]);
+if (TXKIND === "proof" && STEP === "create") offline.push(["Step", "the ownership proof has no create step", false]);
 rows($("decoded"), offline);
 $("payload").value = S.data;
 $("bytes").textContent = String((S.data.length - 2) / 2);

@@ -37,12 +37,16 @@
     <a href="/?safe=treasury&amp;step=approve1" data-pick="treasury:approve1">test 1: signer 1 approves</a> ·
     <a href="/?safe=treasury&amp;step=approve2" data-pick="treasury:approve2">test 2: signer 2 approves</a> ·
     <a href="/?safe=treasury&amp;step=execute" data-pick="treasury:execute">test 3: signer 1 executes</a></div>
+  <div>Owner Safe ownership proof: <a href="/?safe=owner&amp;tx=proof&amp;step=approve1" data-pick="owner:approve1:proof">1: signer 1 approves</a> ·
+    <a href="/?safe=owner&amp;tx=proof&amp;step=approve2" data-pick="owner:approve2:proof">2: signer 2 approves</a> ·
+    <a href="/?safe=owner&amp;tx=proof&amp;step=execute" data-pick="owner:execute:proof">3: signer 1 executes</a></div>
 </nav>
 <h1 id="title"></h1>
 <p class="note">Elysium mainnet (chain 99901), Safe 1.4.1, 2 of 3. This page never asks for a private key or seed phrase,
 and never sends anything on its own: MetaMask asks you to approve the single transaction. The test transaction is a
 call from the Safe to itself with no value and no data: it moves nothing and changes no setting, only the Safe nonce
-(0 to 1).</p>
+(0 to 1). The ownership proof has the Owner Safe call <code>setQuoteAsset(WHYPE, true)</code> on the MOPSY factory while
+WHYPE is already enabled: only the owner can, it stores the value already stored, and only the Safe nonce changes (1 to 2).</p>
 
 <h2>1. The audited transaction (checked without a wallet)</h2>
 <table id="decoded"></table>
