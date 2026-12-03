@@ -75,6 +75,8 @@ contract LaunchToken is ERC20 {
         for (uint256 i; i < excluded.length; ++i) {
             isExcluded[excluded[i]] = true;
         }
+        // Tokens sent to the token contract itself can never be moved or claimed for: they must not dilute holders.
+        isExcluded[address(this)] = true;
         _mint(mintTo, supply);
     }
 

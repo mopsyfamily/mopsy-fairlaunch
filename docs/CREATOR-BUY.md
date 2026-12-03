@@ -23,6 +23,12 @@ they buy.
 5. Record the buy in the launch (`initialBuyQuote`, `initialBuyTokens`, `lockedTokens`, `lockScheduleId`,
    `lockUntil`) and emit `InitialBuy`.
 
+**Where the launch buy's fees go.** They are charged exactly as on any buy, but at that moment nobody holds tokens,
+so the holder part is refused and goes to the fee recipient with the rest of the creator side; the 1% LP fee accrues
+to the locked position and is collected to the fee recipient too. When the creator is its own fee recipient, its net
+cost is about the 0.4% protocol share plus any revenue share, not the full tier. The 10% cap is what bounds the launch
+buy, not its fees. The token page says so under "The creator's launch buy".
+
 Any failure reverts everything, including the HYPE. The pool exists only inside this transaction until it lands, so
 nobody can trade before the creator's buy. `minTokensOut` guards only against the transaction itself changing.
 

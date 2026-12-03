@@ -15,7 +15,7 @@ export function RewardRules({ quote = "the quote asset" }: { quote?: string }) {
           left. Holding briefly earns briefly; tokens borrowed for a single trade earn nothing.
         </li>
         <li>
-          Pool reserves, locked liquidity, tokens the creator locked at launch and the burn address never earn. Any other address does,
+          Pool reserves, locked liquidity, tokens the creator locked at launch, the burn address and the token contract itself never earn. Any other address does,
           including contracts that may never claim, such as other trading pools or exchange wallets. Their share stays in
           the token contract; it is not passed on to other holders.
         </li>

@@ -279,10 +279,26 @@ contract SecurityForkTest is ForkBase {
             // Strip the CBOR metadata tail (its length is in the last two bytes).
             uint256 end = code.length - 2 - (uint256(uint8(code[code.length - 2])) << 8 | uint8(code[code.length - 1]));
             for (uint256 pc; pc < end; ++pc) {
+                // The factory embeds LaunchToken's creation code (for `new`), whose own CBOR metadata is data, not
+                // instructions: skip it, or its hash bytes can read as 0xff by chance.
+                if (_isCborAt(code, pc)) {
+                    pc += 52;
+                    continue;
+                }
                 uint8 op = uint8(code[pc]);
                 assertTrue(op != 0xf4 && op != 0xf2 && op != 0xff, "escape opcode");
                 if (op >= 0x60 && op <= 0x7f) pc += op - 0x5f; // skip PUSH data
             }
         }
+    }
+
+    /// `a2 64 "ipfs" 58 22 <34-byte hash> 64 "solc" 43 <3 bytes> 00 33`: one solc metadata block (53 bytes).
+    function _isCborAt(bytes memory code, uint256 pc) private pure returns (bool) {
+        bytes8 marker = 0xa264697066735822;
+        if (pc + 53 > code.length) return false;
+        for (uint256 j; j < 8; ++j) {
+            if (code[pc + j] != marker[j]) return false;
+        }
+        return code[pc + 51] == 0x00 && code[pc + 52] == 0x33;
     }
 }

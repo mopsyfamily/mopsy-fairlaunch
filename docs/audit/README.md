@@ -13,7 +13,8 @@ site). No contract in this scope is deployed on mainnet.
 | #13 | `feat/v1-upgrades` | `e59688b` | `ProtocolFeeVault` → treasury Safe; per-launch revenue share; `LaunchToken.payout` (batch push); wizard and USD presets |
 | #14 | `feat/v1-integration` | `63d4837` | Off-chain only: production keeper, upload hardening, verified images |
 | #15 | `feat/v1-production` | `ca6d986` | Off-chain only: keeper scaling fix (parallel code checks), VPS kit, upload checks, this package |
-| this PR | `feat/creator-buy` | — | **Contracts:** no free allocations; payable `launch` with an atomic creator buy (≤ 10% of supply, slippage guard) and an optional vault lock ([CREATOR-BUY.md](../CREATOR-BUY.md)) |
+| #16 | `feat/creator-buy` | `912dbf6` | **Contracts:** no free allocations; payable `launch` with an atomic creator buy (≤ 10% of supply, slippage guard) and an optional vault lock ([CREATOR-BUY.md](../CREATOR-BUY.md)) |
+| review | `review/final-security` | — | Final internal review ([FINAL-SECURITY-REVIEW.md](../FINAL-SECURITY-REVIEW.md)): `LaunchToken` excludes its own address from rewards (R-02); launch-buy fee disclosure; UI guard for overflowing opening prices |
 
 Each PR is stacked on the one above. A full diff for the contracts: `git diff 5e1e58e origin/feat/v1-upgrades -- src script`.
 
@@ -128,7 +129,8 @@ PINATA_JWT=test-dummy-jwt-not-a-real-secret NEXT_DIST_DIR=.next-upload npx next 
 node scripts/upload-check.mjs
 ```
 
-Results at this PR's head are in [V1-PRODUCTION-REPORT.md](../V1-PRODUCTION-REPORT.md). Earlier reports:
+Findings and results of the final internal review are in [FINAL-SECURITY-REVIEW.md](../FINAL-SECURITY-REVIEW.md); earlier
+results in [V1-PRODUCTION-REPORT.md](../V1-PRODUCTION-REPORT.md). Earlier reports:
 [V1-UPGRADES-REPORT.md](../V1-UPGRADES-REPORT.md), [V1-INTEGRATION-REPORT.md](../V1-INTEGRATION-REPORT.md),
 [FEES.md](../FEES.md), [REWARDS.md](../REWARDS.md), [KEEPER.md](../KEEPER.md), [PINATA.md](../PINATA.md),
 [MAINNET-READINESS.md](../MAINNET-READINESS.md).
