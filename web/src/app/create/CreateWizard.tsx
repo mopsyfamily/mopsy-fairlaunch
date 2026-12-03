@@ -362,7 +362,7 @@ export default function CreateWizard() {
     ["Recipient wallet", shareBpsN > 0 && isAddress(shareTo) ? `${shareTo.slice(0, 6)}…${shareTo.slice(-4)}` : "None"],
     ["Liquidity", "100% of supply, locked forever"],
     ["Your launch buy", buyWei > 0n && estimate ? `${fmtNum(buyN, 6)} HYPE → ≈ ${fmtNum(exactOut !== undefined ? Number(formatEther(exactOut)) : estimate.tokens, 4)} tokens` : "None"],
-    ["Locked", buyWei > 0n && lockPctN > 0 ? `${lockPctN}% for ${lockDaysN} days` : "Nothing"],
+    ["Locked", buyWei > 0n && lockPctN > 0 ? `${lockPctN}% for ${lockDaysN} ${lockDaysN === 1 ? "day" : "days"}` : "Nothing"],
     ["Links", linkEntries(linkCheck.links).length ? `${linkEntries(linkCheck.links).length} in the launch transaction` : "None"],
     ["Image", image ? "On IPFS, CID in the launch" : "None"],
     ["Description", desc.description ? `${[...desc.description].length} characters` : "None"],

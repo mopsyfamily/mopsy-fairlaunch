@@ -16,6 +16,21 @@ In the wallet, use a **separate browser profile** with no real accounts in it:
    cast wallet private-key --mnemonic "test test test test test test test test test test test junk" --mnemonic-index 2
    ```
    On the fork each holds 10,000 HYPE; the app wraps HYPE into WHYPE when you buy.
+3. Wallet-specific setup, learned in the 2026-12-03 real-wallet run (MetaMask 13.59.0, Rabby 0.94.18):
+   - **Rabby already knows Elysium (99901) and uses its own mainnet node for it**, ignoring the site's suggested
+     network. Before signing anything on the fork, set Rabby → Settings → Modify RPC URL → Elysium →
+     `http://127.0.0.1:8545`, then check that Rabby shows the fork balance (10,000 HYPE), not your mainnet balance.
+     Delete the custom RPC afterwards. Rabby's pre-sign simulation still runs on mainnet, so on the fork it reports
+     "Simulation Failed" for every MOPSY transaction; that is expected here and must be re-checked on mainnet.
+   - **MetaMask crashes (out of memory) after importing anvil account #0** (`0xf39F…2266`): it downloads that public
+     address's huge spam history. Use a fresh MetaMask wallet ("Create a new wallet") and fund it on the fork with
+     `cast rpc anvil_setBalance <address> 0x3635C9ADC5DEA00000 --rpc-url http://127.0.0.1:8545`.
+   - MetaMask 13 shows requests in its **side panel**, Rabby in a popup window.
+   - **Resetting the fork (an automated `npm run e2e` run reverts it) leaves the wallets' cached nonces ahead of the
+     fork**: their next transaction sits queued forever (`cast rpc txpool_inspect`). Either clear the wallet's pending
+     data (MetaMask: Settings → Advanced → Clear activity tab data; Rabby: Settings → Clear pending), or set the fork
+     nonce to the queued one plus one with `cast rpc anvil_setNonce <address> <hex> --rpc-url http://127.0.0.1:8545`
+     after `cast rpc anvil_dropAllTransactions`.
 
 | # | Step | Expected |
 |---|---|---|
@@ -48,6 +63,13 @@ These follow from how the features work. They need checking in real wallets beca
 - **Hardware wallets.** Ledger and Trezor may decline to clear-sign the launch because of the trailing bytes, and fall back to blind signing (or ask for it to be enabled). Launches without links are unaffected. Check this once per device.
 - **Smart-contract wallets.** Safe, ERC-4337 accounts and EIP-7702 batches call the factory from a contract. The launch works, but the app does not show its links: links count only for a direct call from the recorded creator. Documented in `docs/TOKEN-LINKS.md`.
 - **Gas edits.** A user who lowers the suggested gas limit can make a swap run out of gas. Settling the reward stream costs about 12k more gas once time has passed since the last settlement. Third-party frontends and bots that send a raw estimate with no margin have the same risk.
+- **MetaMask 13 and a network added after connecting.** If Elysium is added through "Switch to Elysium" after the
+  site connected, MetaMask 13.59 lists it as permitted but refuses every send with error 4100 (traced: the request
+  reaches MetaMask's own provider with correct fields; Rabby, wagmi and the app are not involved). The app recovers:
+  on 4100 it asks MetaMask for account access again (one extra "Connect this website" prompt) and retries once;
+  4100 means nothing was sent, so nothing is sent twice. If that fails too, it says to disconnect and reconnect.
+- **Rabby's decoding of new tokens.** Rabby shows a new launch token's approval as "Send Token 0 HYPE" and flags it,
+  and shows the WHYPE approval to Permit2 as unlimited (the standard Uniswap pattern). Check both on mainnet.
 - **Not tested here:** WalletConnect and mobile wallets other than an injected in-app browser. The app offers browser wallets only.
 
 ## Part 2: production URL (after deployment)

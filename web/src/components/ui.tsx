@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import gsap from "gsap";
 import { useGSAP } from "@gsap/react";
-import { BaseError, ContractFunctionRevertedError, UserRejectedRequestError, type Hash } from "viem";
+import { BaseError, ContractFunctionRevertedError, UnauthorizedProviderError, UserRejectedRequestError, type Hash } from "viem";
 import { useQueryClient } from "@tanstack/react-query";
 import { usePublicClient } from "wagmi";
 import { explorer } from "@/lib/chain";
@@ -289,6 +289,9 @@ export function useMagnetic<T extends HTMLElement>(strength = 0.25) {
 
 export const errorText = (e: unknown) => {
   if (e instanceof BaseError && e.walk((x) => x instanceof UserRejectedRequestError)) return "Cancelled in your wallet. Nothing was sent.";
+  // 4100: MetaMask 13 refuses every send on a network added after the site connected, until the site reconnects.
+  if (e instanceof BaseError && e.walk((x) => x instanceof UnauthorizedProviderError))
+    return "Your wallet hasn't approved this site on Elysium yet. Disconnect from the wallet menu, connect again, then retry. Nothing was sent.";
   return e instanceof BaseError ? e.shortMessage : e instanceof Error ? e.message.split("\n")[0] : "Transaction failed";
 };
 

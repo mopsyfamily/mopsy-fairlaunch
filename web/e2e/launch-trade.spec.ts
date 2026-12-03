@@ -2,7 +2,7 @@ import { expect, test, type BrowserContext, type Page, type Request } from "@pla
 import { createWalletClient, getAddress, parseEther, parseAbi, type Address } from "viem";
 import { fairLaunchFactoryAbi, fairLaunchHookAbi, launchTokenAbi, protocolFeeVaultAbi, vestingVaultAbi } from "../src/lib/abi";
 import { HOLDER, TRADER, erc20, forkTransport, rpc, txDiagnostics, warp } from "./chain";
-import { injectWallet, rejectNextTx, sendLog, sentCount } from "./wallet";
+import { injectWallet, permissionRequests, rejectNextTx, sendLog, sentCount, unauthorizeSends } from "./wallet";
 import { runKeeper } from "../scripts/keeper.mjs";
 
 const FACTORY = getAddress(process.env.E2E_FACTORY ?? "0x0000000000000000000000000000000000000000");
@@ -89,8 +89,13 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     await expect(A.getByText("Cancelled in your wallet. Nothing was sent.")).toBeVisible();
     expect(await launchCount()).toBe(before);
 
+    // Real MetaMask 13 (found in real-wallet QA): a network added after connecting refuses sends with 4100 until the
+    // site asks for account access again. The app asks once and retries: one launch, no second transaction.
+    await unauthorizeSends(A);
+    const asked = await permissionRequests(A); // wagmi's connect already asked once
     await launch.click();
     await A.waitForURL(/\/token\/0x[0-9a-fA-F]{40}$/);
+    expect(await permissionRequests(A)).toBe(asked + 1);
     fair = getAddress(A.url().split("/token/")[1]);
     expect(await launchCount()).toBe(before + 1n);
     const l = await getLaunch(before);

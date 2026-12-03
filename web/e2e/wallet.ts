@@ -19,6 +19,7 @@ type Opts = {
  * Every request is forwarded to the local anvil fork, which signs with its unlocked test accounts:
  * no private keys in the test. Test hooks on window.__wallet:
  *   rejectNext = true        -> the next eth_sendTransaction fails like a user rejection (4001)
+ *   authorized = false       -> every send fails with 4100 until wallet_requestPermissions (MetaMask 13)
  *   rejectConnect = true     -> the next eth_requestAccounts fails the same way
  *   setAccount(a) / setChain(id) -> the wallet switches account or network itself, emitting the events
  */
@@ -32,6 +33,8 @@ function provider({ account, startChainId, rpc, announce, none, unknownChain }: 
     chainId: Number(sessionStorage.getItem(`${key}_chain`) ?? startChainId),
     connected: sessionStorage.getItem(`${key}_connected`) === "1",
     rejectNext: false,
+    authorized: true,
+    permissionRequests: 0,
     rejectConnect: false,
     sent: [] as string[],
     known: !unknownChain,
@@ -91,6 +94,9 @@ function provider({ account, startChainId, rpc, announce, none, unknownChain }: 
           state.setChain(parseInt((params?.[0] as { chainId: string }).chainId, 16));
           return null;
         case "wallet_requestPermissions":
+          state.permissionRequests++;
+          state.authorized = true;
+          return [{ parentCapability: "eth_accounts" }];
         case "wallet_revokePermissions":
           return [];
         case "eth_sendTransaction": {
@@ -98,6 +104,8 @@ function provider({ account, startChainId, rpc, announce, none, unknownChain }: 
             state.rejectNext = false;
             throw Object.assign(new Error("User rejected the request."), { code: 4001 });
           }
+          if (!state.authorized)
+            throw Object.assign(new Error("The requested account and/or method has not been authorized by the user."), { code: 4100 });
           if (state.chainId !== 99901) throw Object.assign(new Error("Wallet is on another chain"), { code: 4901 });
           const tx = { ...(params?.[0] as object), from: state.account };
           // Every send is also logged in sessionStorage (survives reloads) for failure diagnostics.
@@ -156,6 +164,15 @@ const w = (page: Page) => page.evaluate.bind(page);
 
 export async function rejectNextTx(page: Page) {
   await w(page)(() => ((window as unknown as { __wallet: { rejectNext: boolean } }).__wallet.rejectNext = true));
+}
+
+/** Like MetaMask 13 after a network was added mid-session: every send fails with 4100 until access is granted again. */
+export async function unauthorizeSends(page: Page) {
+  await w(page)(() => ((window as unknown as { __wallet: { authorized: boolean } }).__wallet.authorized = false));
+}
+
+export async function permissionRequests(page: Page) {
+  return page.evaluate(() => (window as unknown as { __wallet: { permissionRequests: number } }).__wallet.permissionRequests);
 }
 
 export async function rejectNextConnect(page: Page) {

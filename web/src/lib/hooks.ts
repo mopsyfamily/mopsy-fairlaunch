@@ -4,7 +4,7 @@ import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useAccount, useBlock, useConfig, usePublicClient, useReadContract, useReadContracts, useWriteContract } from "wagmi";
 import { readContracts } from "wagmi/actions";
-import type { Address } from "viem";
+import { BaseError, UnauthorizedProviderError, UserRejectedRequestError, type Address } from "viem";
 import { fairLaunchFactoryAbi } from "./abi";
 import { erc20Abi, stateViewAbi } from "./external";
 import { FACTORY, QUOTE_CANDIDATES, V4 } from "./chain";
@@ -266,7 +266,7 @@ export function useChainNow() {
 export function useWrite() {
   const { writeContractAsync } = useWriteContract();
   const client = usePublicClient();
-  const { address } = useAccount();
+  const { address, connector } = useAccount();
   const write = useCallback(
     async (params: Parameters<typeof writeContractAsync>[0]) => {
       let gas = params.gas;
@@ -274,9 +274,24 @@ export function useWrite() {
         const estimate = await client.estimateContractGas({ ...params, account: address } as never);
         gas = estimate + estimate / 4n + 25_000n;
       }
-      return writeContractAsync({ ...params, gas } as never);
+      const send = () => writeContractAsync({ ...params, gas } as never);
+      try {
+        return await send();
+      } catch (e) {
+        // MetaMask 13 refuses (4100) every send on a network added after the site connected, although it lists the
+        // network as permitted; granting account access again fixes it. 4100 means nothing was sent: one retry is safe.
+        if (!connector || !(e instanceof BaseError && e.walk((x) => x instanceof UnauthorizedProviderError))) throw e;
+        const provider = (await connector.getProvider()) as { request(a: { method: string; params: unknown[] }): Promise<unknown> };
+        try {
+          await provider.request({ method: "wallet_requestPermissions", params: [{ eth_accounts: {} }] });
+        } catch (p) {
+          if ((p as { code?: number }).code === 4001) throw new UserRejectedRequestError(p as Error);
+          throw e;
+        }
+        return send();
+      }
     },
-    [writeContractAsync, client, address],
+    [writeContractAsync, client, address, connector],
   );
   return write as typeof writeContractAsync;
 }
