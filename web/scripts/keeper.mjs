@@ -1,163 +1,162 @@
-// MOPSY keeper: pushes holder rewards, creator-side fees and protocol fees, so nobody has to claim or click.
-// Every call it makes is permissionless and can only pay the fixed destinations written on chain: each holder its own
-// accrued WHYPE (LaunchToken.payout), each launch's fee and share recipients (hook.distribute), and the protocol fee
-// vault and treasury Safe (hook.sweepProtocol, vault.forward). The keeper key only pays gas; it never receives funds.
+// MOPSY keeper CLI: runs keeper passes (web/keeper/core.mjs) with a persistent holder index, a single-instance lock,
+// gas and balance guards, alerts and a status file for monitoring. See docs/KEEPER.md.
 //
-// Dry run (default, sends nothing):   node scripts/keeper.mjs
-// Send:                               KEEPER_PRIVATE_KEY=0x... node scripts/keeper.mjs --send
-// Env: RPC_URL (default public Elysium), FACTORY (required), BATCH (200), MIN_PAYOUT_WEI (default: 10x the gas
-// cost of paying one holder at the current gas price), SKIP_CONTRACTS (1: don't push to contract holders, which may
-// not be able to use WHYPE; they can still claim), LOG_CHUNK (blocks per getLogs, default 50,000).
-import { createPublicClient, createWalletClient, getAddress, http, parseAbi, parseAbiItem } from "viem";
+//   node scripts/keeper.mjs                    one dry-run pass (sends nothing)
+//   node scripts/keeper.mjs --send             one pass that sends (needs KEEPER_PRIVATE_KEY)
+//   node scripts/keeper.mjs --send --loop      keeps running every KEEPER_INTERVAL_SEC
+//
+// Sending is refused on any RPC that is not local (a fork) unless KEEPER_MAINNET=enabled: activating the keeper on
+// mainnet is a deliberate, separate step.
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { createPublicClient, getAddress, http, parseEther, parseGwei } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-// The ABIs the app uses, generated from the Foundry build (Node 24 loads the .ts module directly).
-import {
-  fairLaunchFactoryAbi as factoryAbi,
-  fairLaunchHookAbi as hookAbi,
-  launchTokenAbi as tokenAbi,
-  protocolFeeVaultAbi as vaultAbi,
-} from "../src/lib/abi.ts";
+import { emptyState, runKeeper } from "../keeper/core.mjs";
 
-export const CHAIN_ID = 99901;
-const LAUNCHED = parseAbiItem(
-  "event Launched(uint256 indexed id, address indexed token, address indexed creator, address quote, bytes32 poolId, uint256 positionId, uint256 totalSupply, uint256 liquidityTokens, int24 startTick, bool pureFair)",
-);
-const TRANSFER = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 value)");
-const erc20Abi = parseAbi(["function balanceOf(address) view returns (uint256)"]);
+export { runKeeper, emptyState };
 
-/** Gas a single holder's payout costs at most (first payout: two fresh slots; test_gas_batchOf200). */
-export const GAS_PER_HOLDER = 65_000n;
-
-/** getLogs over [from, to] in chunks, halving a chunk whenever the RPC refuses it. */
-async function logs(client, args, from, to, chunk) {
-  const out = [];
-  for (let a = from; a <= to; a += chunk) {
-    const b = a + chunk - 1n > to ? to : a + chunk - 1n;
-    out.push(...(await split(client, args, a, b)));
-  }
-  return out;
-}
-async function split(client, args, a, b, depth = 0) {
+/** True for a local fork RPC (localhost, 127.0.0.1, ::1). */
+export function isLocalRpc(url) {
   try {
-    return await client.getLogs({ ...args, fromBlock: a, toBlock: b });
-  } catch (e) {
-    if (depth > 12 || b - a < 2n) throw e;
-    const m = (a + b) / 2n;
-    return [...(await split(client, args, a, m, depth + 1)), ...(await split(client, args, m + 1n, b, depth + 1))];
+    const h = new URL(url).hostname;
+    return h === "localhost" || h === "127.0.0.1" || h === "[::1]" || h === "::1";
+  } catch {
+    return false;
   }
 }
 
-/**
- * One keeper pass. Returns the plan and, when `account` is given, the transactions sent. Never sends without one.
- * opts: { client, factory, account?, transport?, minPayout?, batch?, skipContracts?, logChunk?, log? }
- */
-export async function runKeeper(opts) {
-  const { client, factory } = opts;
-  const log = opts.log ?? console.log;
-  const batch = opts.batch ?? 200;
-  const chunk = BigInt(opts.logChunk ?? 50_000);
-  const chainId = await client.getChainId();
-  if (chainId !== CHAIN_ID) throw new Error(`not Elysium (chain ${chainId})`);
-  const gasPrice = await client.getGasPrice();
-  const minPayout = opts.minPayout ?? gasPrice * GAS_PER_HOLDER * 10n; // a payout is worth at least 10x its gas
-  const wallet = opts.account
-    ? createWalletClient({ account: opts.account, transport: opts.transport ?? http(client.transport.url) })
-    : undefined;
-  const sent = [];
-  const send = async (req) => {
-    if (!wallet) return;
-    const { request } = await client.simulateContract({ ...req, account: opts.account });
-    const hash = await wallet.writeContract({ ...request, chain: null });
-    const r = await client.waitForTransactionReceipt({ hash });
-    if (r.status !== "success") throw new Error(`reverted: ${hash}`);
-    sent.push({ fn: req.functionName, hash, gasUsed: r.gasUsed });
+/** Whether this configuration may send transactions at all. */
+export function sendAllowed({ rpcUrl, send, key, mainnetFlag }) {
+  if (!send) return { ok: false, why: "dry run (no --send)" };
+  if (!key) return { ok: false, why: "--send needs KEEPER_PRIVATE_KEY" };
+  if (!isLocalRpc(rpcUrl) && mainnetFlag !== "enabled") {
+    return { ok: false, why: "refusing to send on a non-local RPC without KEEPER_MAINNET=enabled" };
+  }
+  return { ok: true };
+}
+
+// ── persistence: bigints as strings, atomic writes (a crash never leaves a half-written file) ──
+const toJson = (v) => JSON.stringify(v, (_, x) => (typeof x === "bigint" ? x.toString() : x), 2);
+export function writeAtomic(path, data) {
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, data);
+  renameSync(tmp, path);
+}
+export function loadState(path) {
+  if (!existsSync(path)) return emptyState();
+  const s = JSON.parse(readFileSync(path, "utf8"));
+  if (s.version !== 1) throw new Error(`unknown keeper state version in ${path}`);
+  s.factoryScannedTo = BigInt(s.factoryScannedTo);
+  for (const k of Object.keys(s.launchBlocks)) s.launchBlocks[k] = BigInt(s.launchBlocks[k]);
+  for (const t of Object.values(s.tokens)) t.scannedTo = BigInt(t.scannedTo);
+  return s;
+}
+export const saveState = (path, state) => writeAtomic(path, toJson(state));
+
+/** Single-instance lock: a file created exclusively; a lock older than `staleMs` (a crashed keeper) is taken over. */
+export function acquireLock(path, staleMs) {
+  mkdirSync(dirname(path), { recursive: true });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = openSync(path, "wx");
+      writeFileSync(fd, String(process.pid));
+      closeSync(fd);
+      return () => rmSync(path, { force: true });
+    } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+      const age = Date.now() - statSync(path).mtimeMs;
+      if (age < staleMs) return undefined;
+      rmSync(path, { force: true }); // stale: the previous keeper died without releasing it
+    }
+  }
+  return undefined;
+}
+
+/** Alerts go to the console and, when configured, to a webhook (Slack- and Discord-compatible `text`/`content`). */
+export function alerter(webhook, log = console.error) {
+  return async (level, msg, data = {}) => {
+    log(`[keeper ${level}] ${msg}`);
+    if (!webhook) return;
+    const text = `MOPSY keeper ${level.toUpperCase()}: ${msg}`;
+    await fetch(webhook, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, content: text, level, data }) }).catch(
+      (e) => log(`[keeper] alert webhook failed: ${e.message}`),
+    );
   };
-
-  const hook = await client.readContract({ address: factory, abi: factoryAbi, functionName: "hook" });
-  const n = await client.readContract({ address: factory, abi: factoryAbi, functionName: "launchCount" });
-  const head = await client.getBlockNumber();
-  const launchedLogs = await logs(client, { address: factory, event: LAUNCHED }, 0n, head, chunk).catch(() => []);
-  const launchBlock = new Map(launchedLogs.map((l) => [l.args.id, l.blockNumber]));
-  /** @type {{ minPayout: bigint, launches: { id: bigint, token: string, holders: number, payable: number, toPay: bigint, distribute: boolean }[], protocol?: bigint, vault?: bigint }} */
-  const plan = { minPayout, launches: [] };
-
-  for (let id = 0n; id < n; id++) {
-    const l = await client.readContract({ address: factory, abi: factoryAbi, functionName: "getLaunch", args: [id] });
-    const entry = { id, token: l.token, holders: 0, payable: 0, toPay: 0n, distribute: false };
-    plan.launches.push(entry);
-
-    // 1. Creator-side fees: pay the fee recipient, share recipient and holders' token balance.
-    const pending = await client.readContract({ address: hook, abi: hookAbi, functionName: "pendingFees", args: [l.poolId] });
-    if (pending > minPayout) {
-      entry.distribute = true;
-      await send({ address: hook, abi: hookAbi, functionName: "distribute", args: [l.poolId] });
-    }
-    if (l.rewardBps === 0) continue;
-
-    // 2. Holder rewards: every address that ever received the token, less excluded ones (and contracts if asked).
-    const from = launchBlock.get(id) ?? 0n;
-    const transfers = await logs(client, { address: l.token, event: TRANSFER }, from, head, chunk);
-    const seen = [...new Set(transfers.map((t) => getAddress(t.args.to)))];
-    const owed = [];
-    for (const h of seen) {
-      const [excluded, amount] = await Promise.all([
-        client.readContract({ address: l.token, abi: tokenAbi, functionName: "isExcluded", args: [h] }),
-        client.readContract({ address: l.token, abi: tokenAbi, functionName: "claimable", args: [h] }),
-      ]);
-      if (excluded || amount < minPayout || amount === 0n) continue;
-      if (opts.skipContracts && (await client.getCode({ address: h }))?.length > 2) continue;
-      owed.push([h, amount]);
-    }
-    entry.holders = seen.length;
-    entry.payable = owed.length;
-    entry.toPay = owed.reduce((s, [, a]) => s + a, 0n);
-    for (let i = 0; i < owed.length; i += batch) {
-      const list = owed.slice(i, i + batch).map(([h]) => h);
-      await send({ address: l.token, abi: tokenAbi, functionName: "payout", args: [list, minPayout] });
-    }
-  }
-
-  // 3. Protocol fees: hook -> vault -> treasury Safe.
-  const vault = await client.readContract({ address: hook, abi: hookAbi, functionName: "protocolVault" });
-  const owedProtocol = await client.readContract({ address: hook, abi: hookAbi, functionName: "pendingProtocol" });
-  plan.protocol = owedProtocol;
-  if (owedProtocol > minPayout) await send({ address: hook, abi: hookAbi, functionName: "sweepProtocol" });
-  const whype = await client.readContract({ address: vault, abi: vaultAbi, functionName: "whype" });
-  const inVault = await client.readContract({ address: whype, abi: erc20Abi, functionName: "balanceOf", args: [vault] });
-  plan.vault = inVault;
-  if (inVault > 0n) await send({ address: vault, abi: vaultAbi, functionName: "forward" });
-
-  for (const e of plan.launches) {
-    log(`launch ${e.id} ${e.token}: ${e.holders} holders seen, ${e.payable} owed >= min (${e.toPay} wei)${e.distribute ? ", distribute" : ""}`);
-  }
-  log(`protocol: ${owedProtocol} wei pending in the hook, ${inVault} in the vault; min payout ${minPayout} wei`);
-  log(wallet ? `sent ${sent.length} transaction(s)` : "dry run: nothing sent (pass --send with KEEPER_PRIVATE_KEY)");
-  return { plan, sent };
 }
 
-// CLI
 async function main() {
-  const factory = process.env.FACTORY;
+  const env = process.env;
+  const factory = env.FACTORY;
   if (!factory) throw new Error("FACTORY is required");
-  const url = process.env.RPC_URL ?? "https://rpc.elysium.kinetiq.xyz";
-  const client = createPublicClient({ transport: http(url, { timeout: 60_000 }) });
-  const sendFlag = process.argv.includes("--send");
-  const key = process.env.KEEPER_PRIVATE_KEY;
-  if (sendFlag && !key) throw new Error("--send needs KEEPER_PRIVATE_KEY");
-  await runKeeper({
-    client,
-    factory: getAddress(factory),
-    account: sendFlag ? privateKeyToAccount(key) : undefined,
-    batch: Number(process.env.BATCH ?? 200),
-    minPayout: process.env.MIN_PAYOUT_WEI ? BigInt(process.env.MIN_PAYOUT_WEI) : undefined,
-    skipContracts: process.env.SKIP_CONTRACTS !== "0",
-    logChunk: process.env.LOG_CHUNK,
-  });
+  const rpcUrl = env.RPC_URL ?? "https://rpc.elysium.kinetiq.xyz";
+  const loop = process.argv.includes("--loop");
+  const gate = sendAllowed({ rpcUrl, send: process.argv.includes("--send"), key: env.KEEPER_PRIVATE_KEY, mainnetFlag: env.KEEPER_MAINNET });
+  if (process.argv.includes("--send") && !gate.ok) throw new Error(gate.why);
+  const interval = Number(env.KEEPER_INTERVAL_SEC ?? 900) * 1000;
+  const dir = env.KEEPER_DIR ?? ".keeper";
+  const statePath = env.KEEPER_STATE ?? `${dir}/state.json`;
+  const statusPath = env.KEEPER_STATUS ?? `${dir}/status.json`;
+  const release = acquireLock(env.KEEPER_LOCK ?? `${dir}/keeper.lock`, Math.max(interval * 2, 30 * 60_000));
+  if (!release) throw new Error("another keeper holds the lock; exiting");
+  const alert = alerter(env.ALERT_WEBHOOK_URL);
+  const client = createPublicClient({ transport: http(rpcUrl, { timeout: 60_000, retryCount: 3 }) });
+  const account = gate.ok ? privateKeyToAccount(env.KEEPER_PRIVATE_KEY) : undefined;
+  let stop = false;
+  for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => ((stop = true), console.log(`[keeper] ${sig}: finishing this pass`)));
+
+  const status = existsSync(statusPath) ? JSON.parse(readFileSync(statusPath, "utf8")) : {};
+  try {
+    do {
+      const started = new Date().toISOString();
+      const state = loadState(statePath);
+      try {
+        const r = await runKeeper({
+          client,
+          factory: getAddress(factory),
+          account,
+          allowSend: gate.ok,
+          state,
+          batch: Number(env.BATCH ?? 200),
+          minPayout: env.MIN_PAYOUT_WEI ? BigInt(env.MIN_PAYOUT_WEI) : undefined,
+          maxTxGas: env.MAX_TX_GAS ? BigInt(env.MAX_TX_GAS) : undefined,
+          maxGasPrice: env.MAX_GAS_PRICE_GWEI ? parseGwei(env.MAX_GAS_PRICE_GWEI) : undefined,
+          minBalance: parseEther(env.KEEPER_MIN_BALANCE ?? "0.05"),
+          skipContracts: env.SKIP_CONTRACTS !== "0",
+          logChunk: env.LOG_CHUNK,
+          alert,
+          onSent: () => saveState(statePath, state), // the index survives a crash between transactions
+        });
+        saveState(statePath, r.state);
+        Object.assign(status, {
+          lastRun: started,
+          ...(r.errors.length ? {} : { lastSuccess: started }),
+          sending: !!account,
+          held: r.plan.held ?? null,
+          sent: r.sent.length,
+          errors: r.errors,
+          balanceWei: r.plan.balance?.toString() ?? null,
+          consecutiveFailures: r.errors.length ? (status.consecutiveFailures ?? 0) + 1 : 0,
+        });
+      } catch (e) {
+        status.lastRun = started;
+        status.consecutiveFailures = (status.consecutiveFailures ?? 0) + 1;
+        status.lastError = String(e?.shortMessage ?? e?.message ?? e);
+        await alert("error", `Keeper pass failed: ${status.lastError}`);
+      }
+      writeAtomic(statusPath, toJson(status));
+      if (status.consecutiveFailures >= 3) await alert("critical", `Keeper has failed ${status.consecutiveFailures} passes in a row.`);
+      // Sleep in short steps so SIGINT/SIGTERM stops the loop promptly.
+      for (let waited = 0; loop && !stop && waited < interval; waited += 1000) await new Promise((r) => setTimeout(r, 1000));
+    } while (loop && !stop);
+  } finally {
+    release();
+  }
 }
 
 if (process.argv[1]?.endsWith("keeper.mjs")) {
   main().catch((e) => {
-    console.error(e);
+    console.error(e.message ?? e);
     process.exit(1);
   });
 }

@@ -34,7 +34,8 @@ const csp = [
   `img-src 'self' data: blob: ${ipfsGateway}`, // wallet icons arrive as data: URIs (EIP-6963)
   "font-src 'self'",
   // Reads go only to the configured RPCs. Wallet extensions talk to the page through window.ethereum, not the network.
-  `connect-src 'self' ${[...new Set(rpcOrigins)].join(" ")}${dev ? " ws:" : ""}`,
+  // The IPFS gateway: token images are fetched as bytes and hash-checked before display (src/lib/image.ts).
+  `connect-src 'self' ${[...new Set([...rpcOrigins, ipfsGateway])].join(" ")}${dev ? " ws:" : ""}`,
   "frame-src 'none'",
   "worker-src 'self' blob:",
   "manifest-src 'self'",
