@@ -144,3 +144,51 @@ The HYPE costs are in HYPE; the dollar amount depends on its price (about $61 on
   `/opt/mopsy`, then move the remaining HYPE out of the gas wallet.
 
 Funds at risk are only the gas wallet's HYPE. The keeper never holds protocol or holder funds.
+
+## Gas wallet and Discord alerts: exact steps (you run them on the VPS)
+
+Run these in your own SSH session (`ssh <admin>@<keeper-host>`), pasted into the **remote** shell. The commands contain
+no secret, so shell history holds none. The key is created on the VPS, written straight to a root-only file, and never
+printed.
+
+**1. Create the keeper gas wallet.** It refuses to overwrite an existing key:
+```
+( set -C; umask 077; cd /opt/mopsy/web && /usr/bin/node --input-type=module -e 'import {generatePrivateKey} from "viem/accounts"; process.stdout.write(generatePrivateKey())' > /etc/mopsy-keeper/keeper.key ) && chown root:root /etc/mopsy-keeper/keeper.key && chmod 600 /etc/mopsy-keeper/keeper.key && stat -c '%a %U %n' /etc/mopsy-keeper/keeper.key
+```
+
+**2. Print only its address** (public). Fund it later, only with the GO:
+```
+cd /opt/mopsy/web && /usr/bin/node --input-type=module -e 'import {privateKeyToAccount} from "viem/accounts"; import {readFileSync} from "node:fs"; console.log(privateKeyToAccount(readFileSync("/etc/mopsy-keeper/keeper.key","utf8").trim()).address)'
+```
+
+Notes on the key:
+- It only pays gas. Losing it costs at most its HYPE balance; replace it rather than back it up.
+- Never copy it off the VPS, and never reuse it for anything else.
+
+**3. Discord webhook:**
+1. In Discord, open the alert channel's settings, then Integrations, then Webhooks, then New Webhook, and **Copy
+   Webhook URL**. Treat the URL like a password: anyone holding it can post to the channel.
+2. On the VPS: `nano /etc/mopsy-keeper/keeper.env`. Paste the URL right after `ALERT_WEBHOOK_URL=`, with no quotes, then
+   save. Leave `# KEEPER_MAINNET=enabled` commented out.
+
+**4. Test alert.** It posts one message, prints only the HTTP status, and activates nothing:
+```
+cd /opt/mopsy/web && runuser -u mopsy-keeper -- env $(grep -v '^#' /etc/mopsy-keeper/keeper.env | grep . | xargs) /usr/bin/node --input-type=module -e 'const r = await fetch(process.env.ALERT_WEBHOOK_URL, {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({content:"MOPSY keeper TEST: alert delivery works (no payouts are active)."})}); console.log("webhook HTTP", r.status)'
+```
+Expect `webhook HTTP 204` and the message in the channel.
+
+## Recovery procedures
+
+| Situation | What happens or what to do |
+|---|---|
+| The keeper crashes | systemd restarts it after 60 s. Payouts are recorded on chain, so a restarted pass pays only what's still owed. State is saved after every transaction |
+| 5 crashes within an hour | systemd stops retrying. The health timer alerts (stale pass). Fix the cause, then `systemctl reset-failed mopsy-keeper` and `keeperctl.sh start` |
+| A second keeper starts | `keeper.lock` refuses it. A lock left by a dead keeper is taken over after 30 minutes |
+| Gas spike or low balance | The pass sends nothing and alerts. Above 5 gwei it holds; below 0.05 HYPE it's critical |
+| RPC outage | The pass fails and is retried each interval. After 3 failures in a row: a critical alert |
+| Stop safely | `keeperctl.sh stop`: the current pass finishes (up to 5 minutes) and the state is kept |
+| Key rotation | stop; create a new key (step 1, after moving the old file aside); move the remaining HYPE out of the old wallet; start |
+| VPS lost | Install on a new host (`git archive` copy, then `install.sh`) and create a new key. The holder index rebuilds from the chain on the first pass. Only the old gas wallet's HYPE is at risk |
+| Update the code | stop; copy the reviewed commit; `install.sh`; `keeperctl.sh dry-run`; start |
+
+The health timer alerts every 5 minutes while a problem lasts, and stops once a pass succeeds.
