@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAccount, useBalance, useConnect, useDisconnect, useSwitchChain } from "wagmi";
-import { PUBLIC_RPC, chain, explorer } from "@/lib/chain";
+import { PUBLIC_RPC, RPCS, chain, explorer } from "@/lib/chain";
 import { fmt, short } from "@/lib/mopsy";
 
 /** Connected wallet: a glass chip that opens a glass menu (balance, copy, explorer, disconnect). */
@@ -46,10 +46,11 @@ function Connected({ side }: { side: string }) {
             switchChainAsync({
               chainId: chain.id,
               // If the wallet doesn't know Elysium yet it adds it with the public RPC, never this site's own endpoint.
+              // A local fork build (no https RPC) offers the fork itself, so a test wallet never signs on mainnet.
               addEthereumChainParameter: {
                 chainName: chain.name,
                 nativeCurrency: chain.nativeCurrency,
-                rpcUrls: [PUBLIC_RPC],
+                rpcUrls: [RPCS[0].startsWith("https://") ? PUBLIC_RPC : RPCS[0]],
                 blockExplorerUrls: [chain.blockExplorers.default.url],
               },
             }).catch((e) => setNote(walletError(e)))

@@ -1,6 +1,6 @@
 import { expect, test, type ConsoleMessage, type Page } from "@playwright/test";
 import { HOLDER, TRADER } from "./chain";
-import { injectWallet, rejectNextConnect, walletSetAccount, walletSetChain } from "./wallet";
+import { FORK_RPC, addedChains, injectWallet, rejectNextConnect, walletSetAccount, walletSetChain } from "./wallet";
 
 /**
  * Wallet connection lifecycle with browser wallets (the only path):
@@ -85,6 +85,23 @@ test("account and network switched in the wallet are followed", async ({ browser
   await expect(sw).toBeVisible();
   await sw.click();
   await expect(connected(p)).toContainText(head(HOLDER));
+  await ctx.close();
+});
+
+test("a wallet that doesn't know Elysium is offered this build's RPC: the fork on a fork build, never mainnet", async ({ browser }) => {
+  // Found with real MetaMask: the fork build suggested the mainnet RPC, so the wallet would have signed on mainnet.
+  const ctx = await browser.newContext();
+  await injectWallet(ctx, TRADER, 1, { unknownChain: true });
+  const p = await ctx.newPage();
+  watch(p);
+  await p.goto("/explore");
+  await p.getByRole("button", { name: "Connect wallet" }).first().click();
+  await p.getByRole("button", { name: "Switch to Elysium" }).first().click();
+  await expect(connected(p)).toContainText(head(TRADER));
+  const added = await addedChains(p);
+  expect(added).toHaveLength(1);
+  expect(added[0].chainId).toBe("0x1863d");
+  expect(added[0].rpcUrls).toEqual([FORK_RPC]);
   await ctx.close();
 });
 

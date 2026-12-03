@@ -10,6 +10,8 @@ type Opts = {
   announce: string[];
   /** No window.ethereum at all: no wallet installed. */
   none: boolean;
+  /** The wallet doesn't know Elysium yet: switching fails with 4902 until the app adds it (wallet_addEthereumChain). */
+  unknownChain: boolean;
 };
 
 /**
@@ -20,7 +22,7 @@ type Opts = {
  *   rejectConnect = true     -> the next eth_requestAccounts fails the same way
  *   setAccount(a) / setChain(id) -> the wallet switches account or network itself, emitting the events
  */
-function provider({ account, startChainId, rpc, announce, none }: Opts) {
+function provider({ account, startChainId, rpc, announce, none, unknownChain }: Opts) {
   if (none) return;
   const listeners: Record<string, ((...a: unknown[]) => void)[]> = {};
   const emit = (ev: string, ...a: unknown[]) => (listeners[ev] ?? []).forEach((f) => f(...a));
@@ -32,6 +34,8 @@ function provider({ account, startChainId, rpc, announce, none }: Opts) {
     rejectNext: false,
     rejectConnect: false,
     sent: [] as string[],
+    known: !unknownChain,
+    added: [] as unknown[],
     setAccount(a: string) {
       state.account = a;
       sessionStorage.setItem(`${key}_account`, a);
@@ -75,7 +79,15 @@ function provider({ account, startChainId, rpc, announce, none }: Opts) {
           return `0x${state.chainId.toString(16)}`;
         case "net_version":
           return String(state.chainId);
+        case "wallet_addEthereumChain":
+          // Like MetaMask and Rabby: adding the network also switches to it.
+          state.added.push(params?.[0]);
+          state.known = true;
+          state.setChain(parseInt((params?.[0] as { chainId: string }).chainId, 16));
+          return null;
         case "wallet_switchEthereumChain":
+          if (!state.known && parseInt((params?.[0] as { chainId: string }).chainId, 16) === 99901)
+            throw Object.assign(new Error("Unrecognized chain ID. Try adding the chain using wallet_addEthereumChain first."), { code: 4902 });
           state.setChain(parseInt((params?.[0] as { chainId: string }).chainId, 16));
           return null;
         case "wallet_requestPermissions":
@@ -128,9 +140,16 @@ export async function injectWallet(
   ctx: BrowserContext,
   account: string,
   startChainId = 99901,
-  extra: Partial<Pick<Opts, "announce" | "none">> = {},
+  extra: Partial<Pick<Opts, "announce" | "none" | "unknownChain">> = {},
 ) {
-  await ctx.addInitScript(provider, { account, startChainId, rpc: FORK_RPC, announce: extra.announce ?? [], none: extra.none ?? false });
+  await ctx.addInitScript(provider, {
+    account,
+    startChainId,
+    rpc: FORK_RPC,
+    announce: extra.announce ?? [],
+    none: extra.none ?? false,
+    unknownChain: extra.unknownChain ?? false,
+  });
 }
 
 const w = (page: Page) => page.evaluate.bind(page);
@@ -153,6 +172,11 @@ export async function walletSetAccount(page: Page, account: string) {
 
 export async function walletSetChain(page: Page, id: number) {
   await page.evaluate((c) => (window as unknown as { __wallet: { setChain: (c: number) => void } }).__wallet.setChain(c), id);
+}
+
+/** The networks the app asked this page's wallet to add (wallet_addEthereumChain parameters). */
+export async function addedChains(page: Page): Promise<{ chainId: string; rpcUrls: string[] }[]> {
+  return page.evaluate(() => (window as unknown as { __wallet: { added: { chainId: string; rpcUrls: string[] }[] } }).__wallet.added);
 }
 
 /** Every transaction this page's wallet tried to send (hash or error), across reloads. */
