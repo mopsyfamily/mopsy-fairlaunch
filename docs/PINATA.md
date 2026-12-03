@@ -28,7 +28,14 @@ endpoint is current in Pinata's API reference, with no deprecation notice.
 
 ## 2. Store it in Vercel as a server-only secret
 
-**Dashboard:** Vercel → project **mopsy-fairlaunch** (team gLabs) → **Settings → Environment Variables** → **Add**:
+The production project is **`modesenyapszn`** in the team **`gonzlabs`** (root directory `web`). It was renamed from
+`mopsy-fairlaunch`, and a `web/.vercel` folder left in an older checkout may still point at the old name, so the CLI
+commands below assume a folder linked explicitly first:
+```
+npx vercel@68.0.0 link --yes --project modesenyapszn --scope gonzlabs
+```
+
+**Dashboard:** Vercel → team **gonzlabs** → project **modesenyapszn** → **Settings → Environment Variables** → **Add**:
 - **Key:** `PINATA_JWT` (no `NEXT_PUBLIC_` prefix, so it never reaches the browser)
 - **Value:** the JWT
 - **Environments:** **Production** only. Add Preview only if you want uploads on protected previews.
@@ -51,7 +58,7 @@ The variable applies from the **next deployment**. The live pre-launch site keep
 The app also limits uploads to 10 per IP per hour per server instance. A firewall rule enforces a limit across all
 instances.
 
-**Dashboard:** project → **Firewall** → **Configure** → **+ New Rule**:
+**Dashboard:** project **modesenyapszn** → **Firewall** → **Configure** → **+ New Rule**:
 1. **Name:** `Upload rate limit`
 2. **If:** **Request Path** · **Equals** · `/api/upload`. Also add a condition on the request method equal to
    `POST` *(method condition label not documented in the dashboard; the CLI below sets it explicitly)*.
