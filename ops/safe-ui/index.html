@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MOPSY: create the Owner Safe (Elysium 99901)</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 920px; margin: 2rem auto; padding: 0 1rem; color: #1a1a1a; background: #fafafa; }
+  h1 { font-size: 1.4rem; margin-bottom: .25rem; }
+  h2 { font-size: 1.05rem; margin: 1.75rem 0 .5rem; }
+  .note { color: #555; margin-top: 0; }
+  table { border-collapse: collapse; width: 100%; background: #fff; }
+  td { border: 1px solid #ddd; padding: .4rem .6rem; vertical-align: top; }
+  td:first-child { width: 34%; color: #444; }
+  code, .mono { font-family: ui-monospace, Consolas, monospace; font-size: 13px; word-break: break-all; }
+  .pass { color: #0a6b2c; font-weight: 600; }
+  .fail { color: #b3261e; font-weight: 600; }
+  .wait { color: #7a5a00; }
+  textarea { width: 100%; height: 9rem; font: 12px ui-monospace, Consolas, monospace; box-sizing: border-box; }
+  button { font: inherit; padding: .55rem 1rem; margin: .25rem .5rem .25rem 0; cursor: pointer; }
+  button:disabled { cursor: not-allowed; opacity: .5; }
+  #send { background: #b3261e; color: #fff; border: 0; border-radius: 4px; }
+  .box { background: #fff; border: 1px solid #ddd; padding: .75rem 1rem; }
+  label { display: block; margin: .5rem 0; }
+</style>
+</head>
+<body>
+<h1>Create the MOPSY Owner Safe</h1>
+<p class="note">Elysium mainnet (chain 99901), Safe 1.4.1, 2 of 3. This page never asks for a private key or seed phrase,
+and never sends anything on its own: MetaMask asks you to approve the single transaction.</p>
+
+<h2>1. The audited payload (checked without a wallet)</h2>
+<table id="decoded"></table>
+<p>Full transaction data (580 bytes, sent unchanged):</p>
+<textarea id="payload" readonly></textarea>
+
+<h2>2. Connect MetaMask as owner signer 1</h2>
+<button id="connect">Connect MetaMask</button>
+<button id="switch" disabled>Switch to Elysium</button>
+<table id="wallet"></table>
+
+<h2>3. Simulate on Elysium (read-only)</h2>
+<button id="simulate" disabled>Run checks and simulate</button>
+<table id="checks"></table>
+
+<h2>4. Send (only after every check passes)</h2>
+<div class="box">
+  <label><input type="checkbox" id="ok1" disabled> I compared the signer, the factory address and the data above with the runbook.</label>
+  <label><input type="checkbox" id="ok2" disabled> I understand this creates the Owner Safe on Elysium mainnet and costs about 0.0002 HYPE.</label>
+  <button id="send" disabled>Open MetaMask to sign and send</button>
+</div>
+<table id="result"></table>
+
+<script src="/ethers.umd.min.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

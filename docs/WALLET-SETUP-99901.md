@@ -43,8 +43,11 @@ addresses, and the deploy gate then refuses the reviewed plan.
    - symbol `HYPE`;
    - explorer `https://elysium.kinetiq.xyz`.
 2. **Turn on hex data.** Settings → Advanced → **Show hex data** on. This adds a "Hex data" field when sending.
-   **If your MetaMask send screen has no Hex data field, stop.** Never send without the data. Use the explorer route
-   below instead.
+   **If your MetaMask send screen has no Hex data field, stop.** Never send without the data. For the owner Safe
+   CREATE, use the local page instead: `cd ops/safe-ui; npm ci; npm start`, then open `http://127.0.0.1:8787/`. It
+   refuses to start unless its payload equals the one below, decodes and checks every field, simulates the exact
+   transaction from owner signer 1, and hands MetaMask that one transaction to approve. Otherwise use the explorer
+   route below.
 3. **Hardware wallets in MetaMask** (recommended): in the device's Ethereum app, allow contract data or blind signing.
    The device can show only the **to** address and a hash or the start of the data, never the full payload. So
    before confirming, compare the **full** hex in MetaMask's review screen with this page. A second person should
