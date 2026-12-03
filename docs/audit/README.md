@@ -1,120 +1,232 @@
-# MOPSY V1: audit package
+# MOPSY V1: external audit handoff
 
-A single external engagement covering the stacked changes below, relative to `main` (`5e1e58e`, the live pre-launch
-site). No contract in this scope is deployed on mainnet.
+**Commit to audit:** `89b3ab637a674df60b4f09ceb1cca03b6437ee03` (annotated tag `v1-audit`), the head of `feat/fee-destinations` (PR #18). It
+contains every stacked change from PR #7 through #18 on top of `main` (`5e1e58e`, the live pre-launch website). The
+handoff branch `audit/handoff` adds documentation only, plus one website metadata line; `src/`, `script/` and
+`test/` are byte-identical to the audit commit. Nothing in scope is deployed on mainnet.
 
-## Scope
+- **Chain:** Kinetiq Elysium mainnet, chain 99901.
+- **Toolchain:** solc 0.8.26, `via_ir`, optimizer 200 runs, EVM `cancun`, Foundry 1.10.
+- **Build fingerprint:** hook init-code hash `0x60ef1bf96a4eb806781e76261fd1ad38fc71a5b11a681bbe0876b90b90b6c352`,
+  from the mainnet dry run at block 15,464,351.
+
+## 1. Scope
+
+| File | nSLOC | Since `main` | Role |
+|---|---:|---|---|
+| `src/FairLaunchFactory.sol` | ~342 | changed | Launch in one transaction: token, hook registration, pool, single-sided LP, creator buy, lock |
+| `src/FairLaunchHook.sol` | ~301 | changed | Uniswap v4 hook: fee tiers, 0.4% protocol share, creator-side split, distribution |
+| `src/LaunchToken.sol` | ~143 | changed | Fixed-supply ERC20 with streamed holder rewards (magnified dividends) and batch `payout` |
+| `src/ProtocolFeeVault.sol` | ~32 | new | Holds protocol WHYPE; `forward()` sends only to the immutable treasury Safe |
+| `src/PermanentLPLocker.sol` | ~43 | unchanged | Owns every LP position forever; can only collect fees |
+| `src/VestingVault.sol` | ~62 | unchanged | Cliff and linear schedules; used for the creator's optional lock |
+| `src/Elysium.sol` | ~31 | changed | Chain constants |
+| `script/Deploy.s.sol`, `DeployChecks.sol`, `Verify.s.sol` | | changed | Gated deployment, dependency pinning, post-deploy verification |
+
+`PermanentLPLocker` and `VestingVault` are unchanged since `main` and in scope for their interactions. The contract
+diff: `git diff 5e1e58e 89b3ab6 -- src script` (9 files, +520 / −136).
+
+**Off-chain, for trust assumptions only:**
+- the keeper: `web/keeper/core.mjs` and `web/scripts/keeper.mjs`, which only call permissionless functions;
+- `web/src/app/api/upload/route.ts`, `web/src/app/api/hype-usd/route.ts` and `web/src/lib/{image,links,price}.ts`;
+- the CSP in `web/next.config.ts`.
+
+**How the PRs stack** (each contains the one above; all verified with `git merge-base --is-ancestor`):
 
 | PR | Branch | Head | Adds |
 |---|---|---|---|
-| #7 | `fix/streamed-holder-rewards` | `6fcac9c` | Holder rewards streamed over 1 h (StakingRewards-style rate on the magnified-dividend token), against flash-loan recapture |
+| #7 | `fix/streamed-holder-rewards` | `6fcac9c` | Holder rewards streamed over 1 h, against flash-loan recapture |
 | F-01 | `integration/rewards-supply` | `451b354` (fix `6c170f9`) | A stream paused past its end no longer back-dates; #7 merged with `main` |
-| #12 | `feat/protocol-fee` | `14548da` | Fee tiers 1/2/3/5%; fixed 0.4% protocol share inside the tier; `sweepProtocol`; 1 wei kept per payout (gas-stable slots) |
-| #13 | `feat/v1-upgrades` | `e59688b` | `ProtocolFeeVault` → treasury Safe; per-launch revenue share; `LaunchToken.payout` (batch push); wizard and USD presets |
-| #14 | `feat/v1-integration` | `63d4837` | Off-chain only: production keeper, upload hardening, verified images |
-| #15 | `feat/v1-production` | `ca6d986` | Off-chain only: keeper scaling fix (parallel code checks), VPS kit, upload checks, this package |
-| #16 | `feat/creator-buy` | `912dbf6` | **Contracts:** no free allocations; payable `launch` with an atomic creator buy (≤ 10% of supply, slippage guard) and an optional vault lock ([CREATOR-BUY.md](../CREATOR-BUY.md)) |
-| #17 | `review/final-security` | `15a50b5` | Final internal review ([FINAL-SECURITY-REVIEW.md](../FINAL-SECURITY-REVIEW.md)): `LaunchToken` excludes its own address from rewards (R-02); launch-buy fee disclosure; UI guard for overflowing opening prices |
-| this PR | `feat/fee-destinations` | — | Final fee configuration ([FEE-CONFIG-REPORT.md](../FEE-CONFIG-REPORT.md)): the creator side to one destination or two (creator wallet, holder rewards, recipient wallet), never three; exact remainder to the recipient in holders + recipient; keeper pruning |
+| #12 | `feat/protocol-fee` | `14548da` | Fee tiers 1/2/3/5%; fixed 0.4% protocol share inside the tier; 1 wei kept per payout |
+| #13 | `feat/v1-upgrades` | `e59688b` | `ProtocolFeeVault`; recipient-wallet share; `LaunchToken.payout` |
+| #14 | `feat/v1-integration` | `63d4837` | Off-chain: keeper, upload hardening, verified images |
+| #15 | `feat/v1-production` | `ca6d986` | Off-chain: keeper scaling, VPS kit |
+| #16 | `feat/creator-buy` | `912dbf6` | No free allocations; payable `launch` with an atomic creator buy (≤ 10%) and optional lock |
+| #17 | `review/final-security` | `15a50b5` | Internal review fixes: token excludes itself from rewards (R-02); disclosures |
+| #18 | `feat/fee-destinations` | `89b3ab6` | Final fee configuration: the creator side to one or two of three destinations |
 
-Each PR is stacked on the one above. A full diff for the contracts: `git diff 5e1e58e origin/feat/v1-upgrades -- src script`.
+## 2. Architecture
 
-**Contracts in scope** (`src/`): `FairLaunchFactory`, `FairLaunchHook`, `LaunchToken`, `ProtocolFeeVault`,
-`PermanentLPLocker`, `VestingVault` (the last two are unchanged since `main`, in scope for interactions only), and
-`Elysium` (constants). Deployment: `script/Deploy.s.sol`, `script/DeployChecks.sol`, `script/Verify.s.sol`.
+```
+creator ──launch{value}──▶ FairLaunchFactory ──new──▶ LaunchToken (whole supply minted to the factory)
+                               │  hook.register(config)           ▲ notifyReward (holder part, streamed 1 h)
+                               │  PoolManager.initialize          │
+                               │  PositionManager.mint ──NFT──▶ PermanentLPLocker (forever; collectFees only)
+                               │  unlock → swap (creator buy) ──▶ creator  /  VestingVault (lock)
+traders ──swap──▶ PoolManager ◀──beforeSwap/afterSwap──▶ FairLaunchHook
+                                                           │ fees held as WHYPE ERC-6909 claims
+                                                           ├─ distribute(pool) ─▶ creator wallet / recipient wallet / token (holders)
+                                                           └─ sweepProtocol() ─▶ ProtocolFeeVault ─forward()─▶ treasury Safe
+```
 
-**Off-chain in scope:** `web/keeper/core.mjs`, `web/scripts/keeper.mjs` (it only calls permissionless functions),
-`web/src/app/api/upload/route.ts`, `web/src/app/api/hype-usd/route.ts`, `web/src/lib/{image,links,price}.ts`,
-`web/src/components/VerifiedImage.tsx`, and the CSP in `web/next.config.ts`.
+- **No owner powers over launched tokens.** The factory owner (a Safe) can only allow or disallow quote assets for
+  future launches. The hook, token, locker, vaults and fee vault have no owner, no setters and no upgrade path.
+- **One launch, one transaction.** Any failure reverts everything, including the creator's HYPE. A pool exists only
+  inside the transaction that creates it.
+- **Quote asset:** WHYPE only. The hook refuses other quotes (`QUOTE-ASSETS.md`).
 
-## External dependencies (Elysium mainnet, chain 99901)
+## 3. Liquidity custody
 
-| Contract | Address | Pinned by |
-|---|---|---|
-| Uniswap v4 PoolManager | `0xE2e105d3F7209A9DA11f83cCf3E7398a753823F1` | codehash `0xbb5f…f7a1` (DeployChecks) |
-| v4 PositionManager | `0x1d1C51b9d07fD27d36412A2b66CC23D19Eb3E518` | codehash `0xad18…94e7` |
-| Permit2 | `0x000000000022D473030F116dDEE9F6B43aC78BA3` | codehash `0xecc8…cfdc` |
-| CREATE2 deployer | `0x4e59b44847b379578588920cA78FbF26c0B4956C` | codehash `0x2fa8…4989` |
-| WHYPE (EIP-1967 proxy) | `0xbA876237B0F021A6c6D852d6c26E107997cC5E81` | proxy codehash `0x5706…5353`; implementation `0xf098387f303B6bBfE9dA7CB16F70639b76430542`; upgrade authority `0xce4C…42b9` |
-| Universal Router 2.2.0 (app) | `0x1B341FDD55d56F8E08409A2C25DDFad93Eb03C1a` | fork tests |
-| V4Quoter (app) | `0x379F556c5a748BD7Cc9baF0F7A344094Ac1814f5` | fork tests |
-| Multicall3 (keeper) | `0xcA11bde05977b3631167028862bE2a173976CA11` | — |
+- **Opening position.** The whole supply goes into one single-sided v4 position from the opening price upward
+  (`TICK_SPACING` 200, LP fee 1%). The NFT is minted straight to `PermanentLPLocker`. LP rounding dust goes to `0xdEaD`.
+- **The locker's only action** is `collectFees`, a zero-liquidity `DECREASE` plus `TAKE_PAIR`. It is permissionless
+  and pays the launch's creator wallet. It never grants approvals, implements no ERC-1271 and no `onERC721Received` (stray NFTs sent with `safeTransferFrom` bounce; any sent
+  otherwise stay unregistered and unusable).
+- **Evidence:**
+  - `Security.t.sol`: `test_lock_*` (permit signatures, burn, subscribe, approval paths, principal under a protocol
+    fee);
+  - `FinalReview.test_launchBuy_leavesLpPrincipalLocked`;
+  - `test_tradingContinuity_afterLaunchBuy_andAtExtremes`, where a whale buys more than 80% of supply and sells it
+    all back.
+- **Price range.**
+  - Extreme opening prices revert atomically: above about 1e35 HYPE FDV the liquidity overflows uint128, and the UI
+    refuses them.
+  - At the cheapest start, any buy exceeds the 10% cap.
+  - Evidence: `test_priceRangeEdges`.
 
-**MOPSY addresses:** none yet. `Deploy.s.sol` predicts vault (nonce n), hook (CREATE2, mined flags, n+1) and factory
-(n+2), and refuses to broadcast if they differ from the reviewed plan (`EXPECTED_*`).
+## 4. Fee accounting ([FEES.md](../FEES.md))
 
-## Trust assumptions
+**Per fee-bearing swap** with tier `t ∈ {100, 200, 300, 500}` bps, charged on the executed amount in WHYPE:
+- **Fee:** `F`. Exact-output amounts are grossed up, and a quote-specified partial fill reverts (`PartialFill`).
+- **Protocol:** `F × 40 / t`, which is 0.4% of gross, inside the tier.
+- **Creator side:** `F − protocol`, split as follows:
+  - holders: `floor(cs × rewardBps / 10⁴)`;
+  - recipient wallet: `floor(cs × shareBps / 10⁴)`, or `cs − holders` when holders + recipient is the route;
+  - creator wallet: the remainder.
+- **Allowed routes:**
+  - one destination at 100%, or two with any split;
+  - three at once, or over 100%, are refused (`BadShares`), as is a recipient wallet equal to the creator wallet
+    (`BadRecipient`);
+  - checked in the factory and again in `hook.register`;
+  - fixed per launch.
+- **Refused holder parts** go to the creator wallet: the token refuses when eligible supply is under 1e6 wei, i.e.
+  nobody holds yet.
+- **Payouts.**
+  - `distribute` pays holders in full and each wallet bucket all but 1 wei. `sweepProtocol` keeps 1 wei. Both are
+    permissionless, to fixed destinations.
+  - The kept wei keep storage slots warm, so payouts can't make others' swaps cost more than their estimates.
+- **Evidence:**
+  - `FeeDestinations.t.sol`: 14 routes × 4 tiers, and a fuzz test down to tiny trades;
+  - `ProtocolFee*.t.sol`;
+  - `RevenueShare.t.sol`;
+  - `PartialFill.t.sol`.
 
-1. **PoolManager and PositionManager** behave as Uniswap v4 as pinned. The PoolManager owner can enable a protocol fee
-   of up to 0.1% (`0xA9aE…Da8D`, off today). It can't touch LP principal (tested).
-2. **WHYPE** is upgradeable by its issuer. Today it has no blacklist, pause or transfer hooks on `transfer`. An
-   upgrade could block transfers:
-   - `distribute` and `sweepProtocol` would revert, and fees would stay recorded in the hook;
-   - `payout` skips and reports a failed holder transfer;
-   - swaps would be affected only if PoolManager settlement fails.
-3. **The treasury Safe** (immutable in the vault) is run by its signers. Losing it means losing future protocol
-   revenue, with no rotation path, by design.
-4. **The factory owner Safe** can only enable or disable quote assets. The hook accepts WHYPE pools only.
-5. **The keeper** is untrusted for funds: every call is permissionless and pays fixed destinations. It is trusted only
-   for liveness (paying gas).
-6. **HYPE/USD** (Hyperliquid and CoinGecko, server-side) only affects how the opening value is suggested. The creator
-   signs a start tick shown in HYPE, and contracts never see a price.
-7. **Pinata and the IPFS gateway** are untrusted for content: the SHA-256 recorded at launch is checked in the browser
-   before display.
+## 5. Creator initial buy ([CREATOR-BUY.md](../CREATOR-BUY.md))
 
-## Threat model (what an attacker would try, and what stops it)
+- **How the buy works.**
+  - `launch` is payable: `msg.value` HYPE is wrapped and swapped exact-in through the new pool, with the factory as
+    the `unlockCallback` (PoolManager-only).
+  - It pays the same hook and LP fees as any buy.
+  - It reverts below `minTokensOut` (`Slippage`), or above 10% of supply (`BuyTooLarge`).
+- **Fee recycling.** The launch buy's holder part is refused, because nobody holds yet. It goes to the creator wallet,
+  as does the 1% LP fee. So a creator whose creator wallet is their own pays about 0.4% plus any recipient share.
+  This is approved product behaviour and disclosed in the UI.
+- **Balances.** The factory never keeps HYPE, WHYPE or tokens. There is no `receive()`.
+- **Evidence:**
+  - `InitialBuy.t.sol`: pricing equals an ordinary first buy; the cap, slippage and lock rules; callback access; a
+    supply-accounting fuzz;
+  - `test_launchBuy_bothTokenOrderings`;
+  - `test_factoryHoldsNothing`;
+  - `test_launchBuy_everyRoute_protocolPaidAndRecycled`.
 
-| Attacker | Goal | Defence | Evidence |
-|---|---|---|---|
-| Trader | pay less than the tier | fee from the executed amount; exact-output gross-up; `PartialFill` revert when the trader fixed the HYPE amount | `PartialFill.t.sol`, `testFuzz_feeOnExecutedOnly` |
-| Trader | avoid the protocol share | `protocol = fee × 40 / tier` on every fee-paying swap, independent of creator settings | `testFuzz_splitIsExactInEveryMode`, `testFuzz_protocolNeverExceedsTierOrRate` |
-| Flash borrower | capture holder rewards | rewards stream over 1 h; zero hold time earns nothing | `StreamAttacks.t.sol`, `invariant_roundTripBorrowersGainNothing` |
-| Anyone | back-date a paused stream (F-01) | a pause restarts the remainder from now | `testFuzz_F01_pauseNeverBackdates` |
-| Anyone | drain hook claims or redirect payouts | `unlockCallback` is PoolManager-only, destinations fixed, nested sweep reverts | `test_treasuryAccess_noDirectOrNestedPath` |
-| Griefer | make others' swaps run out of gas via payouts | 1 wei kept per bucket; packed slots | `test_gas_payoutsDoNotMakeTheNextSwapDearer` |
-| Keeper or anyone | double-pay or redirect holder rewards | `payout` uses `claimedRewards`, pays the holder only, skips repeats | `AutoPayout.t.sol`, E2E `zz-keeper`, 10k stress |
-| Creator | take more than the creator side, a third destination, or mis-set the split | one destination at 100% or two summing to 100% (`BadShares`); recipient wallet ≠ creator wallet and never infrastructure; fixed at launch | `FeeDestinations.t.sol`, `RevenueShare.t.sol` |
-| Creator | pull liquidity | position held by `PermanentLPLocker` with no exit path | `Security.t.sol` (lock tests) |
-| Uploader | abuse the Pinata key, upload scripts | server-only JWT, scoped key, same origin, rate limit, byte-sniffed types (no SVG), hash agreement | `scripts/upload-check.mjs` (15/15) |
-| Gateway | serve a different image | SHA-256 recorded on chain is checked before display | E2E `wizard-metadata` (tampered bytes) |
+## 6. Token locks
 
-## Invariants (with the tests that check them)
+- **What can be locked.** `lockBps` 0–100% of the tokens bought, for 1 day to 4 years. It is a plain lock in
+  `VestingVault` (cliff equals end), with the creator as beneficiary. A lock requires a buy (`BadLock`).
+- **Release.** Nobody can withdraw early. `release` is permissionless and pays only the beneficiary: nothing at
+  `until − 1`, everything at `until`.
+- **Rewards.** The vault is excluded from holder rewards, so locked tokens earn nothing. Released tokens earn from
+  release onward.
+- **Edge case.** `lockScheduleId` is 0 when there is no lock (0 is also a real schedule id). Check
+  `lockedTokens > 0`.
+- **Evidence:** `InitialBuy.test_partialLock_*`, `test_fullLock_*`, `test_lockedTokensEarnNothing_unlockedEarn`.
+
+## 7. Holder rewards ([REWARDS.md](../REWARDS.md))
+
+- **Mechanism.**
+  - The hook credits the holder part with `notifyReward`.
+  - The token streams each credit over `REWARD_DURATION` (1 h), with a StakingRewards-style rate on a
+    magnified-dividend accumulator.
+  - Balance changes settle the stream first (`_accrue` in `_update`), so a zero-hold-time balance earns nothing.
+- **Excluded** (immutable): PoolManager, PositionManager, factory, vault, locker, hook, `0xdEaD`, and the token itself
+  (R-02).
+- **Claiming.** Holders pull with `claimRewards`, or anyone pushes with `payout(holders, minAmount)`.
+  `claimedRewards` is written before the transfer; repeats get 0, and a failed transfer rolls back that holder only.
+- **F-01.** A stream paused past its end (eligible supply dropped) restarts the remainder from now, never back-dated.
+- **Evidence:**
+  - `StreamInvariants.t.sol` (5 invariants: solvent, never owed more than paid, zero hold earns nothing, round-trip
+    borrowers gain nothing);
+  - `StreamAttacks.t.sol`;
+  - `AutoPayout.t.sol`;
+  - `Security.test_rewards_*`.
+
+## 8. Keeper assumptions ([KEEPER.md](../KEEPER.md))
+
+- **Untrusted for funds.** It calls only permissionless functions (`distribute`, `payout`, `sweepProtocol`,
+  `forward`) whose destinations are fixed on chain. A malicious or broken keeper can delay payouts, never redirect
+  them. Holders can always claim themselves.
+- **Trusted for liveness only.** It pays gas from a low-value wallet. Sends need `KEEPER_MAINNET=enabled`. There are
+  gas-price and balance holds, alerts, and one instance at a time.
+- **Holder index.** It is built from `Transfer` logs, incrementally. Addresses holding and owed nothing are pruned
+  and re-added on their next transfer in. Launches with no holder allocation are never indexed. It acts only when a
+  call can pay at least `minPayout` net of kept wei.
+- **Residual (R-07).** Dust holders (1 wei each) cost the keeper RPC reads each pass, never gas or funds.
+
+## 9. Invariants
 
 | Invariant | Tests |
 |---|---|
-| Fee conservation: `fee = protocol + holders + share + recipient` exactly; protocol = `fee × 40 / tier` | `testFuzz_splitIsExactInEveryMode`, `RevenueShare.testFuzz_exactConservation`, E2E per-event check |
-| Solvency: the hook's WHYPE claims = Σ pending fees + pending protocol | `invariant_claimsEqualOwed`, `testFuzz_conservedAcrossPoolsAndPayouts` |
-| The treasury gets exactly every protocol wei charged (less what is pending) | `invariant_treasuryGetsExactlyTheProtocolPart`, vault tests |
-| Holder rewards: owed ≤ paid in, solvent, time-weighted | `StreamInvariants.t.sol` (5 invariants), `Security.testFuzz_rewards_conservedUnderRandomTrading` |
-| No double payout, push or pull | `AutoPayout.t.sol`; stress: one `RewardsClaimed` per holder at 1,000 and 10,000 holders through a crash |
-| The LP principal can never decrease or leave the locker | `Security.t.sol`, `LaunchE2E.t.sol` |
-| Vesting: nothing before the cliff, linear after | `Unit.testFuzz_linearAfterCliff` |
+| Fee conservation: `fee = protocol + holders + recipient wallet + creator wallet`, exactly, every route | `testFuzz_routesConserveExactly`, `testFuzz_splitIsExactInEveryMode`, `RevenueShare.testFuzz_exactConservation` |
+| Protocol part = `fee × 40 / tier`, never above the tier, independent of creator settings | `testFuzz_protocolNeverExceedsTierOrRate`, FeeDestinations |
+| Solvency: hook WHYPE claims = Σ pending fees + pending protocol | `invariant_claimsEqualOwed`, `testFuzz_conservedAcrossPoolsAndPayouts` |
+| The treasury receives exactly the protocol part (less what is pending) | `invariant_treasuryGetsExactlyTheProtocolPart` |
+| Holder rewards: solvent, owed ≤ paid in, time-weighted | `StreamInvariants.t.sol` |
+| No double payout, push or pull | `AutoPayout.t.sol`; E2E stress at 1,000 and 10,000 holders through a crash |
+| LP principal never decreases or leaves the locker | `Security.test_lock_*`, `LaunchE2E.t.sol` |
+| Supply: pool + creator + vault + dust = supply; the factory keeps nothing | `InitialBuy.testFuzz_supplyAccounting`, `test_factoryHoldsNothing` |
+| No DELEGATECALL, CALLCODE or SELFDESTRUCT in deployed code | `Security.test_noEscapeOpcodes` |
 
-## Known limitations
+## 10. Known risks and accepted limitations
 
-- Fee avoidance through a separate pool without the hook (no transfer tax by design).
-- Anyone can add liquidity to a MOPSY pool and earn part of the 1% LP fee (true since `main`).
-- The treasury is immutable; signers are rotated inside the Safe.
-- WHYPE-only V1: kHYPE is liquid but would need a fee path in kHYPE; vkHYPE, kmHYPE and xStocks are not usable or not
-  deployed ([QUOTE-ASSETS.md](../QUOTE-ASSETS.md)).
-- 1 wei stays in the hook per payout bucket (protocol, each creator wallet, each recipient wallet).
-- Keeper liveness depends on the operator. Holders can always claim themselves.
-- Holder discovery reads `Transfer` logs, incrementally after the first pass.
-- Upload rate limit is per server instance; Vercel Firewall covers it across instances.
+| Risk | Status |
+|---|---|
+| Fee avoidance through a separate pool without the hook (no transfer tax) | accepted by design |
+| Anyone can add liquidity to a MOPSY pool and earn part of the 1% LP fee | accepted (true since `main`) |
+| WHYPE is upgradeable by its issuer (`0xce4C…42b9`); an upgrade could block transfers: `distribute` and `sweepProtocol` revert and fees stay recorded; `payout` skips the holder; swaps depend on PoolManager settlement | accepted; the implementation is pinned in `DeployChecks`, so a change stops deployment |
+| The treasury is immutable (no rotation; signers rotate inside the Safe) | by design |
+| The creator recovers most of its own launch-buy fees (R-01) | approved and disclosed |
+| The 10% cap applies to the launch transaction only | accepted; later buys are ordinary |
+| Contracts can't be paused or patched; the only lever is disallowing quote assets for new launches | by design ([DEPLOYMENT.md](../DEPLOYMENT.md) F) |
+| Unchecked `transfer` returns in the factory (R-08) | not exploitable: settlement checks balances, and LaunchToken reverts |
+| Keeper dust-holder reads (R-07 residual) | accepted; RPC cost only |
+| Tiny trades round the protocol part to 0 (below about `tier/40` wei of fee) | accepted |
+| Sequencer timestamps drive the 1-hour stream | accepted ([REWARDS.md](../REWARDS.md), "Why one hour") |
+| Static analysis | Slither 0.11.6 run on the audit commit: 42 findings, no true vulnerability ([STATIC-ANALYSIS.md](STATIC-ANALYSIS.md)). Aderyn is retired upstream (no supported install), so please include your own detector set |
 
-## Reproduce
+## 11. Questions for the auditors
+
+1. The hook's return deltas against the exact v4-core on Elysium: exact-output gross-up, the partial-fill check, and
+   fees on the unspecified side.
+2. Stream math in `LaunchToken` (`_currentMag`, `_accrue`, `notifyReward`, the pause and F-01) under adversarial
+   ordering, multi-hop routes and pay-first routers.
+3. The creator buy's `unlockCallback` settlement (sync, transfer, settle, take) and whether anything can be stranded or
+   re-entered.
+4. The route rule and the holders + recipient remainder branch (#18).
+5. Deployment gates: hook salt mining, address prediction, `EXPECTED_*` checks, bytecode matching in `postDeploy`.
+6. Elysium specifics: hook address flags, transient storage, Permit2, block timing.
+
+## 12. Reproduce
 
 ```
-# Contracts (needs network access to the public Elysium RPC for the fork tests)
+git checkout 89b3ab637a674df60b4f09ceb1cca03b6437ee03 && git submodule update --init --recursive
 forge build --sizes
-forge test                                  # pinned fork block 13,494,537
-FORK_LATEST=true forge test                 # current mainnet state
+forge test                                  # pinned fork block 13,494,537: 131/131
+FORK_LATEST=true forge test                 # current mainnet state: 131/131
 forge test --match-test test_gas_ -vv       # gas tables (swaps, payouts)
 
-# Web unit tests
-cd web && node --test scripts/*.test.mjs
+cd web && npm ci && node --test scripts/*.test.mjs   # 39/39
 
-# Browser E2E on a local fork (web/e2e/README.md)
+# Browser E2E on a fresh local fork (web/e2e/README.md): 59 passed, 6 opt-in skips
 anvil --fork-url https://rpc.elysium.kinetiq.xyz --port 8545 --chain-id 99901 --block-time 1
 forge script script/DeployLocal.s.sol --rpc-url http://127.0.0.1:8545 --broadcast --unlocked --sender 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266
 cd web
@@ -122,16 +234,37 @@ NEXT_DIST_DIR=.next-e2e NEXT_PUBLIC_FACTORY=<FACTORY> NEXT_PUBLIC_RPC_URL=http:/
 NEXT_DIST_DIR=.next-e2e npx next start --port 3211 &
 E2E_FACTORY=<FACTORY> npx playwright test
 
-# Keeper stress (same fork, run on its own)
-E2E_STRESS=10000 E2E_FACTORY=<FACTORY> npx playwright test stress-payouts
-
-# Upload protections against a real server and a mock Pinata
-PINATA_JWT=test-dummy-jwt-not-a-real-secret NEXT_DIST_DIR=.next-upload npx next build
-node scripts/upload-check.mjs
+# Mainnet dry run (sends nothing), placeholder roles with the Safe gates relaxed
+OWNER=0x…a11ce TREASURY=0x…7ea5 ALLOW_EOA_OWNER=true ALLOW_NON_SAFE_TREASURY=true MIN_DEPLOYER_BALANCE=0 \
+  forge script script/Deploy.s.sol --rpc-url https://rpc.elysium.kinetiq.xyz --sender <any address>
 ```
 
-Findings and results of the final internal review are in [FINAL-SECURITY-REVIEW.md](../FINAL-SECURITY-REVIEW.md); earlier
-results in [V1-PRODUCTION-REPORT.md](../V1-PRODUCTION-REPORT.md). Earlier reports:
-[V1-UPGRADES-REPORT.md](../V1-UPGRADES-REPORT.md), [V1-INTEGRATION-REPORT.md](../V1-INTEGRATION-REPORT.md),
-[FEES.md](../FEES.md), [REWARDS.md](../REWARDS.md), [KEEPER.md](../KEEPER.md), [PINATA.md](../PINATA.md),
-[MAINNET-READINESS.md](../MAINNET-READINESS.md).
+Use a fresh anvil for the browser suite: its global setup snapshots the fork on the first run and reverts to that
+snapshot on every later run.
+
+## 13. External dependencies (Elysium mainnet)
+
+Every pinned value below matched live mainnet at block 15,462,802.
+
+| Contract | Address | Pinned by `DeployChecks` |
+|---|---|---|
+| Uniswap v4 PoolManager | `0xE2e105d3F7209A9DA11f83cCf3E7398a753823F1` | codehash `0xbb5fb209…0df7a1` |
+| v4 PositionManager | `0x1d1C51b9d07fD27d36412A2b66CC23D19Eb3E518` | codehash `0xad189c3c…2c94e7`; `poolManager`, `permit2`, `WETH9` |
+| Permit2 | `0x000000000022D473030F116dDEE9F6B43aC78BA3` | codehash `0xecc8810a…27cfdc` |
+| CREATE2 deployer | `0x4e59b44847b379578588920cA78FbF26c0B4956C` | codehash `0x2fa86add…7e4989` |
+| WHYPE (EIP-1967 proxy) | `0xbA876237B0F021A6c6D852d6c26E107997cC5E81` | proxy codehash `0x5706be52…5f5353`; implementation `0xf098387f303B6bBfE9dA7CB16F70639b76430542` |
+| Universal Router 2.2.0 (app) | `0x1B341FDD55d56F8E08409A2C25DDFad93Eb03C1a` | fork tests |
+| V4Quoter (app) | `0x379F556c5a748BD7Cc9baF0F7A344094Ac1814f5` | fork tests |
+| Multicall3 (keeper) | `0xcA11bde05977b3631167028862bE2a173976CA11` | — |
+
+## 14. History of internal findings
+
+All are fixed or accepted, with tests:
+- [MAINNET-READINESS.md](../MAINNET-READINESS.md): findings 1–3 and D-1 to D-3; the F-01 fix.
+- [FINAL-SECURITY-REVIEW.md](../FINAL-SECURITY-REVIEW.md): R-01 to R-09.
+- [FEE-CONFIG-REPORT.md](../FEE-CONFIG-REPORT.md): R-07 and R-08 follow-up, and a keeper threshold fix.
+
+Earlier reports: [V1-UPGRADES-REPORT.md](../V1-UPGRADES-REPORT.md), [V1-INTEGRATION-REPORT.md](../V1-INTEGRATION-REPORT.md),
+[V1-PRODUCTION-REPORT.md](../V1-PRODUCTION-REPORT.md).
+
+The owner's manual steps before deployment are in [LAUNCH-CHECKLIST.md](../LAUNCH-CHECKLIST.md).

@@ -54,7 +54,7 @@ These follow from how the features work. They need checking in real wallets beca
 
 Use the production site, a real wallet, and no transactions (D3 covers the one real launch):
 - Steps 1–6, 12 and 13 above, on desktop MetaMask and Rabby.
-- On a phone: open `https://mopsy-fairlaunch.vercel.app` in the MetaMask or Rabby app's built-in browser. Connect, check the network prompt, and browse Explore, a token page and Portfolio.
+- On a phone: open `https://modesenyapszn.vercel.app` in the MetaMask or Rabby app's built-in browser. Connect, check the network prompt, and browse Explore, a token page and Portfolio.
 - In a phone's normal browser (no wallet), "Connect wallet" should say to open the page in a wallet app's built-in browser.
 - If the wallet does not know Elysium yet, step 6 must add it with the public RPC `https://rpc.elysium.kinetiq.xyz`, never the site's dedicated endpoint.
 
@@ -74,6 +74,6 @@ Record for each row: wallet name and version, browser, pass/fail, and a screensh
 
 Use the production site, a real wallet, and no transactions (D3 covers the one real launch):
 - Steps 1–6, 12 and 13 above, on desktop MetaMask and Rabby.
-- On a phone: open `https://mopsy-fairlaunch.vercel.app` in the MetaMask or Rabby app's built-in browser. Connect, check the network prompt, and browse Explore, a token page and Portfolio.
+- On a phone: open `https://modesenyapszn.vercel.app` in the MetaMask or Rabby app's built-in browser. Connect, check the network prompt, and browse Explore, a token page and Portfolio.
 - In a phone's normal browser (no wallet), "Connect wallet" should say to open the page in a wallet app's built-in browser.
 - If the wallet does not know Elysium yet, step 6 must add it with the public RPC `https://rpc.elysium.kinetiq.xyz`, never the site's dedicated endpoint.

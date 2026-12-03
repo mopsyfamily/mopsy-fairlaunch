@@ -58,5 +58,5 @@ The order is `NEXT_PUBLIC_RPC_URL` entries, then Kinetiq public, then Conduit pu
 - **Pre-launch (today):** keyless is enough. Pages make almost no reads.
 - **Before public launching:** a keyed primary with an origin-restricted key, for example Alchemy or Dwellir at the entry paid tier. Put its URL first in `NEXT_PUBLIC_RPC_URL`; the two public endpoints stay as fallbacks.
   - **Why:** a busy token page can burst past 7–8 req/s per visitor. Retries and failover recover from that, but slowly.
-  - **Key exposure:** the URL is public in the browser. Restrict the key to `https://mopsy-fairlaunch.vercel.app` (and any later domain) at the provider. `check:env` warns when a URL carries a key.
+  - **Key exposure:** the URL is public in the browser. Restrict the key to `https://modesenyapszn.vercel.app` (and any later domain) at the provider. `check:env` warns when a URL carries a key.
 - **Deployment and Verify scripts** (`--rpc-url`) can use the same keyed endpoint, or the public one. They make only a few hundred calls.
