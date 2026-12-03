@@ -11,9 +11,11 @@ NODE_MAJOR_MIN=24
 
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
 command -v systemctl >/dev/null || { echo "systemd is required"; exit 1; }
-command -v node >/dev/null || { echo "Node.js ${NODE_MAJOR_MIN}+ is required (it runs the .ts ABI module directly)"; exit 1; }
-major="$(node -p 'process.versions.node.split(".")[0]')"
-[ "$major" -ge "$NODE_MAJOR_MIN" ] || { echo "Node.js ${NODE_MAJOR_MIN}+ required, found $(node -v)"; exit 1; }
+# The units run /usr/bin/node (not whatever is first on root's PATH, e.g. an nvm install): check that binary.
+[ -x /usr/bin/node ] || { echo "Node.js ${NODE_MAJOR_MIN}+ is required at /usr/bin/node (the units run it; it runs the .ts ABI module directly)"; exit 1; }
+major="$(/usr/bin/node -p 'process.versions.node.split(".")[0]')"
+[ "$major" -ge "$NODE_MAJOR_MIN" ] || { echo "Node.js ${NODE_MAJOR_MIN}+ required at /usr/bin/node, found $(/usr/bin/node -v)"; exit 1; }
+command -v npm >/dev/null && command -v rsync >/dev/null || { echo "npm and rsync are required"; exit 1; }
 
 # A system user with no shell and no home.
 id mopsy-keeper >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin mopsy-keeper
