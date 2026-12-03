@@ -67,7 +67,9 @@ test.describe.serial("keeper on the fork", () => {
       feeRecipient: CREATOR,
       shareRecipient: PARTNER,
       shareBps: 3_000,
-      allocations: [],
+      lockBps: 0,
+      lockDuration: 0,
+      minTokensOut: 0n,
     } as const;
     const { request, result } = await rpc.simulateContract({ account: CREATOR, address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "launch", args: [params] });
     await rpc.waitForTransactionReceipt({ hash: await w.writeContract({ ...request, chain: null }) });

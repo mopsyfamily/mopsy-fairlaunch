@@ -4,8 +4,9 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import gsap from "gsap";
 import { useGSAP } from "@gsap/react";
-import { isAddress, parseEventLogs, zeroAddress, type Address } from "viem";
-import { usePublicClient } from "wagmi";
+import { formatEther, isAddress, parseEther, parseEventLogs, zeroAddress, type Address } from "viem";
+import { useBalance, usePublicClient } from "wagmi";
+import { useQuery } from "@tanstack/react-query";
 import { Field, NotDeployed, PageHead, Segmented, TxButton } from "@/components/ui";
 import { LinksFields, linkEntries } from "@/components/TokenLinks";
 import { SupplyField } from "@/components/SupplyField";
@@ -30,13 +31,40 @@ import { useReady } from "@/components/Wallet";
 import { fairLaunchFactoryAbi } from "@/lib/abi";
 import { FACTORY, HYPE_MARKET, chain } from "@/lib/chain";
 import { useQuoteAssets, useWrite } from "@/lib/hooks";
-import { MAX_ALLOCATIONS, fdvAtTick, fmtNum, pct, startTickFor } from "@/lib/mopsy";
+import { fdvAtTick, fmtNum, pct, startTickFor } from "@/lib/mopsy";
 import { RewardRules } from "@/components/RewardRules";
 import { MarketField } from "@/components/MarketField";
-import { FeeBreakdown, GraduationPanel, PoolEconomics, SupplyBreakdown } from "@/components/LaunchEconomics";
-import { FEE_TIERS, VALUATION_PRESETS, isFeeTier, priceAtTick, splitSupply, vestingText, type PresetKey } from "@/lib/economics";
+import { FeeBreakdown, GraduationPanel, InitialBuyPanel, PoolEconomics } from "@/components/LaunchEconomics";
+import {
+  FEE_TIERS,
+  MAX_LOCK_DAYS,
+  MIN_LOCK_DAYS,
+  VALUATION_PRESETS,
+  initialBuyEstimate,
+  isFeeTier,
+  maxInitialBuy,
+  priceAtTick,
+  splitSupply,
+  type PresetKey,
+} from "@/lib/economics";
 
-type Alloc = { beneficiary: string; percent: string; cliffDays: string; vestDays: string };
+const LOCK_OPTIONS = [
+  { value: "30", label: "30 days" },
+  { value: "90", label: "90 days" },
+  { value: "180", label: "180 days" },
+  { value: "365", label: "1 year" },
+] as const;
+const SLIPPAGE = [
+  { value: "50", label: "0.5%" },
+  { value: "100", label: "1%" },
+] as const;
+const toHype = (v: string) => {
+  try {
+    return v.trim() ? parseEther(v.trim()) : 0n;
+  } catch {
+    return -1n;
+  }
+};
 const DAY = 86_400;
 const TIER_OPTIONS = FEE_TIERS.map((b) => ({ value: String(b / 100), label: `${b / 100}%` }));
 type Valuation = PresetKey | "custom";
@@ -53,7 +81,7 @@ const STEPS = [
   { key: "token", title: "The token", hint: "Fixed supply, 18 decimals, minted once. Nothing about it can change later." },
   { key: "pool", title: "The pool", hint: "Trading opens at this valuation on Uniswap v4. The price is rounded to the pool's tick spacing." },
   { key: "fees", title: "Trading fees", hint: "Charged in HYPE (as WHYPE) on every trade: pick 1%, 2%, 3% or 5% per side, fixed at launch." },
-  { key: "split", title: "Supply split", hint: "Pure Fair puts everything in the pool. Flexible keeps up to half, locked or vested." },
+  { key: "buy", title: "Your launch buy", hint: "Optional. Buy with HYPE in the launch transaction itself, priced by the pool with the same fees as anyone. Creators get no free tokens." },
   { key: "review", title: "On the record", hint: "Exactly what the factory will store. None of it can be edited after launch." },
 ] as const;
 
@@ -76,8 +104,10 @@ export default function CreateWizard() {
   const [sellFee, setSellFee] = useState("1");
   const [holderShare, setHolderShare] = useState("0");
   const [recipient, setRecipient] = useState("");
-  const [flexible, setFlexible] = useState(false);
-  const [allocs, setAllocs] = useState<Alloc[]>([]);
+  const [buyHype, setBuyHype] = useState("");
+  const [lockPct, setLockPct] = useState("0");
+  const [lockDays, setLockDays] = useState("90");
+  const [slip, setSlip] = useState<string>("50");
   const [links, setLinks] = useState<LinksForm>(emptyLinksForm);
   const [description, setDescription] = useState("");
   const [image, setImage] = useState<TokenImage | undefined>();
@@ -113,8 +143,10 @@ export default function CreateWizard() {
         setValuation(VALUATION_OPTIONS.some((o) => o.value === d.valuation) ? d.valuation : "custom");
         setShareTo(str(d.shareTo, ""));
         setSharePct(str(d.sharePct, "0"));
-        setFlexible(d.flexible === true);
-        if (Array.isArray(d.allocs)) setAllocs(d.allocs.filter((a: unknown) => a && typeof a === "object").slice(0, MAX_ALLOCATIONS) as Alloc[]);
+        // d.flexible / d.allocs from older drafts are ignored: creators get no free allocation.
+        setBuyHype(str(d.buyHype, ""));
+        setLockPct(str(d.lockPct, "0"));
+        setLockDays(str(d.lockDays, "90"));
         const l = d.links;
         if (l && typeof l === "object") {
           setLinks({
@@ -136,9 +168,9 @@ export default function CreateWizard() {
   }, []);
   useEffect(() => {
     if (!restored) return; // never overwrite a saved draft with the initial empty form
-    const draft = { name, symbol, supplyMode, customSupply, fdv, buyFee, sellFee, holderShare, recipient, flexible, allocs, links, description, image, valuation, shareTo, sharePct };
+    const draft = { name, symbol, supplyMode, customSupply, fdv, buyFee, sellFee, holderShare, recipient, buyHype, lockPct, lockDays, links, description, image, valuation, shareTo, sharePct };
     sessionStorage.setItem(DRAFT, JSON.stringify(draft));
-  }, [restored, name, symbol, supplyMode, customSupply, fdv, buyFee, sellFee, holderShare, recipient, flexible, allocs, links, description, image, valuation, shareTo, sharePct]);
+  }, [restored, name, symbol, supplyMode, customSupply, fdv, buyFee, sellFee, holderShare, recipient, buyHype, lockPct, lockDays, links, description, image, valuation, shareTo, sharePct]);
 
   // V1: always HYPE (WHYPE in the pool). The factory's allow-list is still checked here, and enforced on chain.
   const quote = HYPE_MARKET.quote;
@@ -152,7 +184,6 @@ export default function CreateWizard() {
   const tick = startTickFor(fdvHype, supplyN, HYPE_MARKET.decimals);
   const openFdv = tick !== undefined ? fdvAtTick(tick, supplyN, HYPE_MARKET.decimals) : undefined;
   const feeTo = (recipient || address || "") as string;
-  const allocBps = flexible ? allocs.reduce((s, a) => s + bps(a.percent || "0"), 0) : 0;
   const linkCheck = checkLinks(links);
   const desc = normalizeDescription(description);
   const shareBpsN = bps(sharePct || "0");
@@ -162,13 +193,19 @@ export default function CreateWizard() {
     ...(image ? { image } : {}),
     ...(preset && hypeUsd ? { graduation: { openUsd: preset.openUsd, targetUsd: preset.targetUsd, hypeUsd } } : {}),
   };
-  // Live economics, computed as the factory will: exact token amounts for the current supply and split.
-  // Display uses each share clamped to a finite, non-negative bps (validation below still sees the raw input), so a
-  // half-typed or invalid share never shows NaN or amounts that disagree with their percentages.
-  const allocList = flexible ? allocs.map((a) => Math.max(0, bps(a.percent || "0") || 0)) : [];
-  const shownBps = Math.min(allocList.reduce((s, b) => s + b, 0), 10_000);
-  const split = supplyCheck.ok && shownBps <= 5_000 ? splitSupply(supplyCheck.wei, allocList) : undefined;
-  const poolBps = 10_000 - shownBps;
+  // Live economics, as the factory builds the pool: the whole supply, single-sided from the opening price.
+  const split = supplyCheck.ok ? splitSupply(supplyCheck.wei, []) : undefined;
+  const poolBps = 10_000;
+
+  // The creator's launch buy: an estimate from the curve, replaced by the exact amount from a simulation.
+  const buyWei = toHype(buyHype);
+  const buyN = buyWei > 0n ? Number(formatEther(buyWei)) : 0;
+  const lockPctN = Number(lockPct);
+  const lockDaysN = Number(lockDays);
+  const { data: wallet } = useBalance({ address: address as Address | undefined, chainId: chain.id, query: { enabled: !!address } });
+  const openPrice = tick !== undefined ? priceAtTick(tick, HYPE_MARKET.decimals) : undefined;
+  const estimate = openPrice && supplyN ? initialBuyEstimate(buyN, bps(buyFee) || 0, supplyN, supplyN, openPrice) : undefined;
+  const maxBuy = openPrice && supplyN ? maxInitialBuy(bps(buyFee) || 0, supplyN, supplyN, openPrice) : undefined;
 
   const errors: Record<string, string | undefined> = {
     name: !name.trim() ? "Required." : undefined,
@@ -203,24 +240,20 @@ export default function CreateWizard() {
         ? "The description and links are too long to publish together. Shorten them."
         : undefined,
     recipient: !isAddress(feeTo) ? "Connect a wallet or enter an address." : undefined,
-    allocs: !flexible
-      ? undefined
-      : allocs.length === 0
-        ? "Add an allocation or switch to Pure Fair."
-        : allocBps > 5_000
-          ? "Allocations can total at most 50% of supply."
-          : allocs.some((a) => !isAddress(a.beneficiary))
-            ? "Every allocation needs a valid address."
-            : allocs.some((a) => !(bps(a.percent) > 0))
-              ? "Every allocation needs a share above 0%."
-              : allocs.some((a) => [a.cliffDays, a.vestDays].some((d) => !(Number(d || 0) >= 0)))
-                ? "Cliff and vesting must be zero or more days."
-                : // Same rounding as params(): a cliff that rounds to 0 s is no lock at all.
-                  allocs.some((a) => !(Math.round(Number(a.cliffDays || 0) * DAY) + Math.round(Number(a.vestDays || 0) * DAY) > 0))
-                  ? "Every allocation must be locked or vested: set a cliff or a vesting period."
-                  : undefined,
+    buy:
+      buyWei < 0n
+        ? "Enter an amount of HYPE, or leave it empty."
+        : buyWei > 0n && wallet && buyWei > wallet.value
+          ? "That is more than your wallet holds."
+          : estimate?.overCap
+            ? `A launch buy can take at most 10% of supply: up to about ${fmtNum(maxBuy ?? 0, 4)} HYPE here.`
+            : !(Number.isInteger(lockPctN) && lockPctN >= 0 && lockPctN <= 100)
+              ? "Lock between 0% and 100%."
+              : buyWei > 0n && lockPctN > 0 && !(lockDaysN >= MIN_LOCK_DAYS && lockDaysN <= MAX_LOCK_DAYS)
+                ? `Lock for ${MIN_LOCK_DAYS} to ${MAX_LOCK_DAYS} days.`
+                : undefined,
   };
-  const stepKeys: string[][] = [["name", "symbol", "description", "supply", "links"], ["quote", "fdv"], ["buyFee", "sellFee", "holderShare", "share", "recipient"], ["allocs"], []];
+  const stepKeys: string[][] = [["name", "symbol", "description", "supply", "links"], ["quote", "fdv"], ["buyFee", "sellFee", "holderShare", "share", "recipient"], ["buy"], []];
   const stepOk = (i: number) => stepKeys[i].every((k) => !errors[k]);
   const allOk = stepKeys.every((_, i) => stepOk(i));
   const show = (k: string) => (tried[step] ? errors[k] : undefined);
@@ -245,7 +278,7 @@ export default function CreateWizard() {
     panel.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
-  const params = () => ({
+  const params = (minTokensOut = 0n) => ({
     name: name.trim(),
     symbol: symbol.trim(),
     totalSupply: supplyCheck.ok ? supplyCheck.wei : 0n,
@@ -257,26 +290,39 @@ export default function CreateWizard() {
     feeRecipient: feeTo as Address,
     shareRecipient: shareBpsN > 0 ? (shareTo as Address) : zeroAddress,
     shareBps: shareBpsN > 0 ? shareBpsN : 0,
-    allocations: flexible
-      ? allocs.map((a) => ({
-          beneficiary: a.beneficiary as Address,
-          bps: bps(a.percent),
-          cliff: Math.round(Number(a.cliffDays || 0) * DAY),
-          vesting: Math.round(Number(a.vestDays || 0) * DAY),
-        }))
-      : [],
+    lockBps: buyWei > 0n ? Math.round(lockPctN * 100) : 0,
+    lockDuration: buyWei > 0n && lockPctN > 0 ? Math.round(lockDaysN * DAY) : 0,
+    minTokensOut,
   });
 
   async function send() {
     // Simulate first: contract errors (BadTick, FeeTooHigh, …) surface by name before the wallet opens.
     // Links ride in the same transaction, appended after the ABI-encoded arguments (lib/links.ts).
     const dataSuffix = encodeLinks(meta);
-    const call = { address: FACTORY!, abi: fairLaunchFactoryAbi, functionName: "launch", args: [params()], dataSuffix } as const;
+    const value = buyWei > 0n ? buyWei : 0n;
+    let minOut = 0n;
+    if (value > 0n) {
+      // The exact amount first, then the guard below it: the pool is created in this same transaction, so the
+      // simulated amount is what the buy returns unless the transaction itself changes.
+      const sim = await client!.simulateContract({ address: FACTORY!, abi: fairLaunchFactoryAbi, functionName: "launch", args: [params(0n)], value, account: address });
+      minOut = (sim.result[2] * BigInt(10_000 - Number(slip))) / 10_000n;
+    }
+    const call = { address: FACTORY!, abi: fairLaunchFactoryAbi, functionName: "launch", args: [params(minOut)], dataSuffix, value } as const;
     await client!.simulateContract({ ...call, account: address });
     return writeContractAsync({ ...call, chainId: chain.id });
   }
 
-  const set = (i: number, k: keyof Alloc, v: string) => setAllocs((xs) => xs.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
+  // Exact tokens for the buy as configured, from simulating the launch (a connected wallet is needed to send value).
+  const readyToSimulate = !!address && !!client && !!FACTORY && buyWei > 0n && [0, 1, 2].every(stepOk) && !errors.buy;
+  const exact = useQuery({
+    queryKey: ["launch-buy", JSON.stringify(params(0n), (_, v) => (typeof v === "bigint" ? v.toString() : v)), buyWei.toString(), address],
+    enabled: readyToSimulate && step >= 3,
+    retry: false,
+    queryFn: async () =>
+      (await client!.simulateContract({ address: FACTORY!, abi: fairLaunchFactoryAbi, functionName: "launch", args: [params(0n)], value: buyWei, account: address })).result[2],
+  });
+  const exactOut = readyToSimulate ? exact.data : undefined;
+
 
   const record: [string, string][] = [
     ["Token", name && symbol ? `${name} (${symbol})` : "—"],
@@ -288,8 +334,9 @@ export default function CreateWizard() {
     ["To MOPSY", "0.4% of each trade, inside the fee"],
     ["To holders", `${pct(bps(holderShare) || 0)} of your share`],
     ["Revenue share", shareBpsN > 0 && isAddress(shareTo) ? `${pct(shareBpsN)} to ${shareTo.slice(0, 6)}…${shareTo.slice(-4)}` : "None"],
-    ["Liquidity", `${pct(poolBps)}, locked forever`],
-    ["Mode", flexible ? `Flexible · ${allocs.length} allocation${allocs.length === 1 ? "" : "s"}` : "Pure Fair"],
+    ["Liquidity", "100% of supply, locked forever"],
+    ["Your launch buy", buyWei > 0n && estimate ? `${fmtNum(buyN, 6)} HYPE → ≈ ${fmtNum(exactOut !== undefined ? Number(formatEther(exactOut)) : estimate.tokens, 4)} tokens` : "None"],
+    ["Locked", buyWei > 0n && lockPctN > 0 ? `${lockPctN}% for ${lockDaysN} days` : "Nothing"],
     ["Links", linkEntries(linkCheck.links).length ? `${linkEntries(linkCheck.links).length} in the launch transaction` : "None"],
     ["Image", image ? "On IPFS, CID in the launch" : "None"],
     ["Description", desc.description ? `${[...desc.description].length} characters` : "None"],
@@ -440,66 +487,61 @@ export default function CreateWizard() {
 
                 {step === 3 && (
                   <>
-                    <Segmented
-                      label="Launch mode"
-                      value={flexible ? "flex" : "fair"}
-                      onChange={(v) => setFlexible(v === "flex")}
-                      options={[
-                        { value: "fair", label: "Pure Fair" },
-                        { value: "flex", label: "Flexible" },
-                      ]}
-                    />
-                    {!flexible ? (
-                      <p className="max-w-[56ch] text-text-2">Every token goes into the pool. The creator buys at the same opening price as everyone else.</p>
-                    ) : (
-                      <div className="grid gap-4">
-                        {allocs.map((a, i) => (
-                          <fieldset key={i} className="grid gap-4 rounded-2xl border border-line p-4 sm:grid-cols-[1fr_6.5rem_6.5rem_6.5rem] sm:items-end">
-                            <legend className="label px-1">Allocation {i + 1}</legend>
-                            <Field label="Beneficiary">
-                              <input className="field num" value={a.beneficiary} onChange={(e) => set(i, "beneficiary", e.target.value.trim())} placeholder="0x…" />
+                    <Field
+                      label="HYPE to spend at launch"
+                      error={show("buy")}
+                      hint={`Optional; leave empty for no buy. ${wallet ? `Wallet: ${fmtNum(Number(formatEther(wallet.value)), 4)} HYPE. ` : ""}${maxBuy ? `Up to about ${fmtNum(maxBuy, 4)} HYPE (10% of supply).` : ""}`}
+                    >
+                      <input className="field num" inputMode="decimal" aria-invalid={!!show("buy")} value={buyHype} onChange={(e) => setBuyHype(e.target.value.replace(/[^0-9.]/g, ""))} placeholder="0" />
+                    </Field>
+                    {buyWei > 0n && (
+                      <>
+                        <div>
+                          <label htmlFor="lock-pct" className="label">
+                            Lock {lockPctN}% of the tokens you buy
+                          </label>
+                          <input
+                            id="lock-pct"
+                            type="range"
+                            min={0}
+                            max={100}
+                            step={1}
+                            value={lockPct}
+                            onChange={(e) => setLockPct(e.target.value)}
+                            className="mt-3 h-11 w-full accent-[var(--color-copper,#c08457)] sm:h-6"
+                            aria-valuetext={`${lockPctN}% locked`}
+                          />
+                        </div>
+                        {lockPctN > 0 && (
+                          <div className="grid gap-4 sm:grid-cols-[auto_minmax(0,10rem)] sm:items-end">
+                            <div>
+                              <p className="label mb-2">Lock for</p>
+                              <Segmented label="Lock for" value={LOCK_OPTIONS.some((o) => o.value === lockDays) ? lockDays : ""} options={LOCK_OPTIONS} onChange={setLockDays} touch />
+                            </div>
+                            <Field label="Or days" hint={`${MIN_LOCK_DAYS} to ${MAX_LOCK_DAYS}`}>
+                              <input className="field num" inputMode="numeric" value={lockDays} onChange={(e) => setLockDays(e.target.value.replace(/[^0-9]/g, ""))} />
                             </Field>
-                            <Field label="% supply">
-                              <input className="field num" inputMode="decimal" value={a.percent} onChange={(e) => set(i, "percent", e.target.value)} />
-                            </Field>
-                            <Field label="Cliff, days">
-                              <input className="field num" inputMode="numeric" value={a.cliffDays} onChange={(e) => set(i, "cliffDays", e.target.value)} />
-                            </Field>
-                            <Field label="Vest, days">
-                              <input className="field num" inputMode="numeric" value={a.vestDays} onChange={(e) => set(i, "vestDays", e.target.value)} />
-                            </Field>
-                            <button className="link w-fit text-[13px] text-text-2 hover:text-text sm:col-span-4" onClick={() => setAllocs((xs) => xs.filter((_, j) => j !== i))}>
-                              Remove allocation
-                            </button>
-                          </fieldset>
-                        ))}
-                        {allocs.length < MAX_ALLOCATIONS && (
-                          <button
-                            className="btn btn-ghost w-fit"
-                            onClick={() => setAllocs((xs) => [...xs, { beneficiary: address ?? "", percent: "10", cliffDays: "30", vestDays: "180" }])}
-                          >
-                            Add allocation
-                          </button>
+                          </div>
                         )}
-                        {show("allocs") && <p className="text-[12.5px] text-down">{show("allocs")}</p>}
-                      </div>
+                        <div>
+                          <p className="label mb-2">Slippage guard</p>
+                          <Segmented label="Slippage guard" value={slip} options={SLIPPAGE} onChange={setSlip} touch />
+                        </div>
+                        <InitialBuyPanel
+                          hypeIn={buyN}
+                          estimate={estimate}
+                          exactTokens={exactOut}
+                          supply={supplyN}
+                          buyFeeBps={bps(buyFee) || 0}
+                          lockPct={Number.isFinite(lockPctN) ? lockPctN : 0}
+                          lockDays={Number.isFinite(lockDaysN) ? lockDaysN : 0}
+                          minTokensOut={exactOut !== undefined ? (exactOut * BigInt(10_000 - Number(slip))) / 10_000n : undefined}
+                        />
+                      </>
                     )}
-                    {/* The split, drawn to scale: pool always at least half. */}
-                    <div>
-                      <div className="flex h-2 overflow-hidden rounded-full bg-white/[0.06]" aria-hidden>
-                        <div className="bg-copper transition-[width] duration-500" style={{ width: `${poolBps / 100}%` }} />
-                        <div className="bg-silver/60 transition-[width] duration-500" style={{ width: `${shownBps / 100}%` }} />
-                      </div>
-                    </div>
-                    {split ? (
-                      <SupplyBreakdown
-                        split={split}
-                        poolBps={poolBps}
-                        allocations={allocs.map((a, i) => ({ beneficiary: a.beneficiary, bps: allocList[i], schedule: vestingText(Number(a.cliffDays || 0), Number(a.vestDays || 0)) }))}
-                      />
-                    ) : (
-                      <p className="num text-[13px] text-text-2">
-                        Pool {pct(poolBps)} · allocations {pct(shownBps)}
+                    {buyWei === 0n && (
+                      <p className="max-w-[56ch] text-text-2">
+                        No launch buy: every token stays in the pool, and you can buy right after launch like anyone else.
                       </p>
                     )}
                   </>

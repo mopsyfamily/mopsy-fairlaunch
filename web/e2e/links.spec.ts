@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { createWalletClient, encodeFunctionData, getAddress, parseEventLogs, parseUnits, zeroAddress, type Address } from "viem";
+import { createWalletClient, encodeFunctionData, getAddress, parseEther, parseEventLogs, parseUnits, zeroAddress, type Address } from "viem";
 import { fairLaunchFactoryAbi } from "../src/lib/abi";
 import { HOLDER, TRADER, forkTransport, rpc } from "./chain";
 import { injectWallet } from "./wallet";
@@ -127,7 +127,7 @@ test.describe.serial("token links", () => {
     await ctx.close();
   });
 
-  test("Flexible launch with links, through a wallet chosen from several installed (EIP-6963)", async ({ browser }) => {
+  test("launch with links and a creator buy, through a wallet chosen from several installed (EIP-6963)", async ({ browser }) => {
     const ctx = await browser.newContext();
     await injectWallet(ctx, HOLDER, 99901, { announce: ["MetaMask", "Rabby Wallet"] });
     const p = await ctx.newPage();
@@ -145,8 +145,8 @@ test.describe.serial("token links", () => {
     await p.getByLabel(/Opening fully diluted value/).fill("20");
     await p.getByRole("button", { name: "Continue" }).click();
     await p.getByRole("button", { name: "Continue" }).click();
-    await p.getByRole("radio", { name: "Flexible" }).click();
-    await p.getByRole("button", { name: "Add allocation" }).click(); // 10% to the connected wallet, 30-day cliff, 180-day vest
+    await p.getByLabel("HYPE to spend at launch").fill("0.2"); // links and the buy's value ride in one transaction
+    await expect(p.locator('section[aria-labelledby="buy-title"]')).toContainText("simulated on chain just now");
     await p.getByRole("button", { name: "Continue" }).click();
     await expect(p.getByText("Links, published in the launch transaction")).toBeVisible();
     await p.getByRole("button", { name: "Launch on Elysium" }).click();
@@ -160,13 +160,17 @@ test.describe.serial("token links", () => {
     const receipt = await rpc.getTransactionReceipt({ hash });
     const [ev] = parseEventLogs({ abi: fairLaunchFactoryAbi, eventName: "Launched", logs: receipt.logs });
     expect(ev.args.token).toBe(token);
-    expect(ev.args.pureFair).toBe(false);
+    expect(ev.args.pureFair).toBe(true);
+    expect(tx.value).toBe(parseEther("0.2"));
+    const [buy] = parseEventLogs({ abi: fairLaunchFactoryAbi, eventName: "InitialBuy", logs: receipt.logs });
+    expect(getAddress(buy.args.creator!)).toBe(HOLDER);
+    expect(buy.args.tokensOut).toBeGreaterThan(0n);
 
     const panel = p.getByRole("region", { name: "Links" });
     await expect(panel).toBeVisible({ timeout: 60_000 });
     await expect(panel.getByRole("link", { name: /^Telegram t\.me/ })).toHaveAttribute("href", "https://t.me/linkedflex");
     await expect(panel.getByRole("link", { name: /^GitHub github\.com/ })).toHaveAttribute("href", "https://github.com/linkedflex");
-    await expect(p.getByText("Flexible").first()).toBeVisible();
+    await expect(p.getByRole("heading", { name: "The creator's launch buy." })).toBeVisible();
     await ctx.close();
   });
 
@@ -201,7 +205,9 @@ test.describe.serial("token links", () => {
           feeRecipient: HOLDER,
           shareRecipient: zeroAddress,
           shareBps: 0,
-          allocations: [],
+          lockBps: 0,
+          lockDuration: 0,
+          minTokensOut: 0n,
         },
       ],
     });

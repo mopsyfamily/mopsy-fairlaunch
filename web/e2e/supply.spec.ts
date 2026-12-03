@@ -178,20 +178,18 @@ test.describe.serial("total supply", () => {
     await ctx.close();
   });
 
-  test("Flexible with a custom supply: the vault holds exactly the allocated share", async ({ browser }) => {
+  test("creator buy with a custom supply: supply exact, the buy and its lock accounted to the wei", async ({ browser }) => {
     const ctx = await browser.newContext();
     await injectWallet(ctx, TRADER);
     const p = await ctx.newPage();
-    // An awkward custom supply and a fractional percentage, so any rounding would show.
+    // An awkward custom supply, so any rounding would show.
     await toSplit(p, "FLEXS", async (p) => {
       await option(p, "Custom").click();
       await custom(p).fill("987,654,321,987,653");
     });
-    await p.getByRole("radio", { name: "Flexible" }).click();
-    await p.getByRole("button", { name: "Add allocation" }).click();
-    await p.getByLabel("% supply").fill("12.5");
-    await p.getByLabel("Cliff, days").fill("1");
-    await p.getByLabel("Vest, days").fill("2");
+    await p.getByLabel("HYPE to spend at launch").fill("0.2");
+    await p.locator("#lock-pct").fill("100");
+    await p.getByLabel("Or days").fill("1");
     await p.getByRole("button", { name: "Continue" }).click();
     await expect(stepPanel(p).getByText("987,654,321,987,653", { exact: true })).toBeVisible();
     const token = await launch(p);
@@ -199,11 +197,14 @@ test.describe.serial("total supply", () => {
     expect(await supplyOf(token)).toBe(total);
     const l = await latestLaunch();
     expect(l.token).toBe(token);
-    expect(l.pureFair).toBe(false);
-    expect(l.liquidityBps).toBe(8_750);
+    expect(l.pureFair).toBe(true);
+    expect(l.liquidityBps).toBe(10_000);
+    expect(l.liquidityTokens + l.burnedDust).toBe(total); // the whole supply went to the pool first
+    expect(l.lockedTokens).toBe(l.initialBuyTokens); // 100% locked
     const vault = await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "vault" });
     const inVault = await rpc.readContract({ address: token, abi: erc20Abi, functionName: "balanceOf", args: [vault] });
-    expect(inVault).toBe((total * 1_250n) / 10_000n);
+    expect(inVault).toBe(l.lockedTokens);
+    expect(await rpc.readContract({ address: token, abi: erc20Abi, functionName: "balanceOf", args: [TRADER] })).toBe(0n);
     await ctx.close();
   });
 
@@ -223,7 +224,7 @@ test.describe.serial("total supply", () => {
     }
     // Other segmented controls keep their size.
     await p.goto("/explore");
-    const other = (await p.getByRole("radiogroup", { name: "Launch mode" }).getByRole("radio").first().boundingBox())!;
+    const other = (await p.getByRole("radiogroup", { name: "Creator buy" }).getByRole("radio").first().boundingBox())!;
     expect(other.height).toBe(36);
     expect(await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
     await ctx.close();

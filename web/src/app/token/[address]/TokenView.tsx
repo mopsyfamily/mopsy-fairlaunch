@@ -103,18 +103,15 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
     ],
     query: { enabled: !!address, select: strictReads },
   });
-  const [pending, pendingHolders, rewardsTotal, eligible, lockedLiq, liveLiq, schedCount] = (live.data?.map((r) => r.result) ?? []) as (bigint | undefined)[];
+  const [pending, pendingHolders, rewardsTotal, eligible, lockedLiq, liveLiq] = (live.data?.map((r) => r.result) ?? []) as (bigint | undefined)[];
   const [bal, claimable] = (mine.data?.map((r) => r.result) ?? []) as (bigint | undefined)[];
 
-  // shortcut: scans every vault schedule for this token; index by launch (AllocationCreated logs) past a few hundred.
-  const n = Number(schedCount ?? 0n);
+  // The creator's launch lock, if any: one vault schedule, recorded in the launch.
   const scheds = useReadContracts({
-    contracts: l.pureFair ? [] : Array.from({ length: n }, (_, i) => ({ address: vault, abi: vestingVaultAbi, functionName: "getSchedule", args: [BigInt(i)] }) as const),
-    query: { enabled: !l.pureFair && n > 0, select: strictReads },
+    contracts: [{ address: vault, abi: vestingVaultAbi, functionName: "getSchedule", args: [l.lockScheduleId] }] as const,
+    query: { enabled: l.lockedTokens > 0n, select: strictReads },
   });
-  const schedules = (scheds.data ?? [])
-    .map((r, i) => ({ id: i, s: r.result as Schedule | undefined }))
-    .filter((x): x is { id: number; s: Schedule } => !!x.s && x.s.token.toLowerCase() === l.token.toLowerCase());
+  const lock = scheds.data?.[0]?.result as Schedule | undefined;
 
   const all = () => {
     live.refetch();
@@ -146,7 +143,7 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
       <header className="grid gap-8 pb-10 lg:grid-cols-12">
         <div className="lg:col-span-8">
           <p className="label">
-            Launch No. {String(row.id + 1).padStart(3, "0")} · {l.pureFair ? "Pure Fair" : "Flexible"} · {date(l.launchedAt)}
+            Launch No. {String(row.id + 1).padStart(3, "0")} · {l.initialBuyTokens > 0n ? "Creator bought at launch" : "No creator buy"} · {date(l.launchedAt)}
           </p>
           <h1 className="display mt-5 break-words text-[clamp(56px,9vw,140px)]">
             <Words text={row.name ?? "…"} />
@@ -228,36 +225,25 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
             </div>
           </Panel>
 
-          {!l.pureFair && (
-            <Panel kicker="Vault" title="Allocations.">
-              <p className="text-[14.5px] text-text-2">Held by the MOPSY vault. Schedules were written at launch and cannot change.</p>
-              {scheds.isLoading ? (
-                <div className="mt-5">
-                  <Skeleton rows={2} />
+          {l.initialBuyTokens > 0n && (
+            <Panel kicker="Creator" title="The creator's launch buy.">
+              <p className="text-[14.5px] text-text-2">
+                Bought in the launch transaction with <span className="num text-text">{fmt(l.initialBuyQuote, 18, 4)}</span> HYPE, at the pool&apos;s price and fees:{" "}
+                <span className="num text-text">{fmt(l.initialBuyTokens, 18, 2)}</span> {row.symbol}. No tokens were given away free.
+              </p>
+              {l.lockedTokens > 0n && (
+                <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-center">
+                  <p className="text-[13.5px] text-text-2">
+                    <span className="num text-text">{fmt(l.lockedTokens, 18, 2)}</span> {row.symbol} locked in the vault until {date(l.lockUntil)}: not withdrawable before
+                    then, by anyone. {lock && lock.released > 0n ? "Released." : ""}
+                  </p>
+                  <TxButton
+                    label="Release locked tokens"
+                    disabled={Number(l.lockUntil) > now || !lock || lock.released === lock.total}
+                    send={() => writeContractAsync({ chainId: chain.id, address: vault, abi: vestingVaultAbi, functionName: "release", args: [l.lockScheduleId] })}
+                    onDone={all}
+                  />
                 </div>
-              ) : (
-                <ul className="mt-4 divide-y divide-line">
-                  {schedules.map(({ id, s }) => (
-                    <li key={id} className="grid gap-3 py-4 sm:grid-cols-[1fr_auto] sm:items-center">
-                      <div>
-                        <p className="text-[13px]">
-                          <Addr a={s.beneficiary} />
-                        </p>
-                        <p className="mt-1 text-[13.5px] text-text-2">
-                          <span className="num text-text">{fmt(s.total, 18, 2)}</span> {row.symbol} ·{" "}
-                          {s.cliff === s.end ? `locked until ${date(s.end)}` : `vests ${date(s.cliff)} → ${date(s.end)}`} ·{" "}
-                          <span className="num">{fmt(s.released, 18, 2)}</span> released
-                        </p>
-                      </div>
-                      <TxButton
-                        label="Release vested"
-                        disabled={Number(s.cliff) > now || s.released === s.total}
-                        send={() => writeContractAsync({ chainId: chain.id, address: vault, abi: vestingVaultAbi, functionName: "release", args: [BigInt(id)] })}
-                        onDone={all}
-                      />
-                    </li>
-                  ))}
-                </ul>
               )}
             </Panel>
           )}
@@ -274,7 +260,7 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
                   ["Quote asset", <Addr key="q" a={l.quote} href={explorer("token", l.quote)} full />],
                   ["Pool id", <span key="p" className="num break-all text-text-2">{l.poolId}</span>],
                   ["Hook", <Addr key="h" a={hook} full />],
-                  ["Mode", <span key="m">{l.pureFair ? "Pure Fair: 100% of supply in the pool" : `Flexible: ${pct(l.liquidityBps)} in the pool`}</span>],
+                  ["Liquidity", <span key="m">100% of supply in the pool, locked forever</span>],
                 ] as const
               ).map(([k, v]) => (
                 <div key={k} className="grid gap-1 py-3 sm:grid-cols-[9rem_1fr]">

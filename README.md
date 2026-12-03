@@ -14,18 +14,18 @@ Contract names (`FairLaunchFactory`, `FairLaunchHook`, ...) are technical identi
 
 | Contract | Role | Admin |
 |---|---|---|
-| `FairLaunchFactory` | One-tx launch: token → hook registration → pool init → LP mint to locker → allocations → dust burn | Owner can only add/remove quote assets for **future** launches |
+| `FairLaunchFactory` | One-tx launch: token → hook registration → pool init → whole supply as LP to the locker → dust burn → optional creator buy (≤ 10%, optional lock) | Owner can only add/remove quote assets for **future** launches |
 | `LaunchToken` | Fixed-supply ERC20, optional holder rewards in the quote asset | none |
 | `FairLaunchHook` | v4 hook: buy/sell fees in WHYPE at a fixed tier (1/2/3/5%), with a constant 0.4% protocol part to the immutable treasury ([docs/FEES.md](docs/FEES.md)) | none |
 | `PermanentLPLocker` | Holds every launch LP NFT forever. Only callable action: collect LP fees to a fixed recipient | none |
-| `VestingVault` | Write-once cliff/linear schedules for creator/treasury allocations | none |
+| `VestingVault` | Write-once locks of the creator's launch buy (released only at expiry, only to the creator) | none |
 
 MOPSY's own contracts have no proxies, no upgrade paths and no pause. The quote assets are upgradeable by their issuer: see [docs/REWARDS.md](docs/REWARDS.md#upgradeable-quote-assets).
 
 ## Launch modes
 
-- **Pure Fair:** `allocations = []`. The whole supply goes into one single-sided LP position starting at `startTick`. LP rounding dust (well under 1e9 wei) goes to `0x…dEaD`, recorded as `burnedDust`.
-- **Flexible:** up to 8 allocations, together at most 50% of supply. Each must be locked (`cliff > 0`, `vesting = 0`) or vested (linear after the cliff). The LP always gets at least 50%.
+- **No free tokens:** the whole supply goes into one single-sided LP position starting at `startTick`. LP rounding dust goes to `0x…dEaD`, recorded as `burnedDust`.
+- **Creator launch buy (optional):** HYPE sent with `launch` is swapped through the pool in the same transaction (same curve and fees as any buyer), capped at 10% of supply. Any share of it can be locked in the vault for 1 day to 4 years. See [docs/CREATOR-BUY.md](docs/CREATOR-BUY.md).
 
 The pool is created directly at the opening price, with no bonding curve. Pool settings: LP fee 1%, tick spacing 200, `startTick` given as the quote-per-token tick for either address ordering. Each launch's full configuration is stored on chain (`getLaunch`, `hook.getConfig`) and emitted in `Launched`.
 
@@ -63,7 +63,7 @@ forge test   # 54 tests in 9 suites; most run on a pinned Elysium mainnet fork (
 
 | Suite | What it proves |
 |---|---|
-| `LaunchE2E` (15) | Pure Fair and Flexible launches, vesting, the 50% minimum, exact fees in all 4 modes, the fee cap, distribution and pro-rata rewards, LP fee collection, removal and transfer attempts, atomicity, both token orderings, kHYPE quote |
+| `LaunchE2E` | Whole-supply launches (no free tokens), exact fees in all 4 modes, the fee cap, distribution and pro-rata rewards, LP fee collection, removal and transfer attempts, atomicity, both token orderings, kHYPE quote |
 | `PartialFill` (6) | Price-limited and over-reserve swaps: quote-specified modes revert with exactly `PartialFill`; the others charge exactly bps of the executed quote. Fuzz with 256 runs over mode, size and limit |
 | `UniversalRouter` (3) | The real Elysium **UR 2.2.0** `0x1B34…3C1a` and **UR 2.1.2** `0xA13f…4b45` through real Permit2, all 4 modes. Output equals the real **V4Quoter** `0x379F…14f5` to the wei. `amountOutMinimum` sees the hook fee. Over-reserve exact-out reverts. The router keeps nothing |
 | `Security` (9) | Sandwich around `distribute` earns nothing; no reward pot; exclusions; random-trading conservation fuzz with 48 runs; EIP-712 permit/permitForAll; approve, subscribe and burn; maxed PoolManager protocol fee; stray NFTs; no DELEGATECALL/CALLCODE/SELFDESTRUCT opcodes |

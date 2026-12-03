@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { formatUnits } from "viem";
-import { buyCost, feeSplit, graduation, totalCostBps, type Split } from "@/lib/economics";
-import { fmtNum, pct, short } from "@/lib/mopsy";
+import { buyCost, feeSplit, graduation, totalCostBps, type Split, type initialBuyEstimate } from "@/lib/economics";
+import { fmtNum, pct } from "@/lib/mopsy";
 import { groupDigits } from "@/lib/supply";
 
 const H = "HYPE";
@@ -112,6 +112,68 @@ export function FeeBreakdown({ buyBps, sellBps, rewardBps, shareBps = 0 }: { buy
   );
 }
 
+/**
+ * The creator's launch buy before confirmation: what it costs, what it buys, and what is locked. Exact once the
+ * launch has been simulated with a connected wallet; an estimate from the curve before that.
+ */
+export function InitialBuyPanel({
+  hypeIn,
+  estimate,
+  exactTokens,
+  supply,
+  buyFeeBps,
+  lockPct,
+  lockDays,
+  minTokensOut,
+}: {
+  hypeIn: number;
+  estimate?: ReturnType<typeof initialBuyEstimate>;
+  exactTokens?: bigint;
+  supply: number;
+  buyFeeBps: number;
+  lockPct: number;
+  lockDays: number;
+  minTokensOut?: bigint;
+}) {
+  const tokens = exactTokens !== undefined ? Number(formatUnits(exactTokens, 18)) : estimate?.tokens;
+  const locked = tokens !== undefined ? (tokens * lockPct) / 100 : undefined;
+  return (
+    <section aria-labelledby="buy-title" className="grid gap-2">
+      <h3 id="buy-title" className="label">
+        Your launch buy
+      </h3>
+      <dl className="grid rounded-2xl border border-line sm:grid-cols-2">
+        <Item
+          label={exactTokens !== undefined ? "You receive" : "You receive, estimated"}
+          value={tokens !== undefined ? `${fmtNum(tokens, 4)} tokens` : "—"}
+          note={tokens !== undefined ? `${fmtNum((tokens / supply) * 100, 3)}% of total supply${exactTokens !== undefined ? " · simulated on chain just now" : ""}` : undefined}
+        />
+        <Item label="HYPE required" value={`${fmtNum(hypeIn, 6)} ${H}`} note="Plus the network fee. Sent with the launch transaction." />
+        <Item
+          label="Fees on this buy"
+          value={estimate ? `${fmtNum(estimate.hookFee + estimate.lpFee, 4)} ${H}` : "—"}
+          note={`${pct(buyFeeBps)} trading fee (0.4% of it to MOPSY) + 1% pool fee, as on any buy.`}
+        />
+        <Item
+          label="Slippage guard"
+          value={minTokensOut !== undefined ? `at least ${fmtTokens(minTokensOut).split(".")[0]} tokens` : "set when you launch"}
+          note="The pool is created in the same transaction, so nobody can trade before your buy."
+        />
+        <Item
+          wide
+          label="Locked"
+          value={lockPct > 0 && locked !== undefined ? `${fmtNum(locked, 4)} tokens (${lockPct}%) until ${lockDays} day${lockDays === 1 ? "" : "s"} after launch` : "Nothing locked"}
+          note={
+            lockPct > 0
+              ? "Held by the vesting vault: not withdrawable by anyone before then, released to you after. Locked tokens earn no holder rewards while locked."
+              : "Everything you buy goes straight to your wallet."
+          }
+        />
+      </dl>
+    </section>
+  );
+}
+
 const usd = (n: number) => `$${n.toLocaleString("en-US", { maximumFractionDigits: n < 100 ? 2 : 0 })}`;
 
 /**
@@ -161,66 +223,3 @@ export function GraduationPanel({
   );
 }
 
-function Row({ swatch, name, detail, amount, share }: { swatch: string; name: ReactNode; detail: ReactNode; amount: string; share: string }) {
-  return (
-    <li className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 border-t border-line px-4 py-3 first:border-t-0">
-      <span className="flex min-w-0 items-baseline gap-2 text-[14px] text-text">
-        <span aria-hidden className={`h-2 w-2 shrink-0 translate-y-[-1px] rounded-full ${swatch}`} />
-        <span className="min-w-0 break-words">{name}</span>
-      </span>
-      <span className="num text-right text-[14px] text-text [overflow-wrap:anywhere]">
-        {amount}
-        {share && (
-          <>
-            {" "}
-            <span className="ml-1 text-[12px] text-text-3">{share}</span>
-          </>
-        )}
-      </span>
-      <span className="col-span-2 pl-4 text-[12px] leading-snug text-text-3">{detail}</span>
-    </li>
-  );
-}
-
-/** The supply split step: exactly where every token goes, as the factory computes it. */
-export function SupplyBreakdown({
-  split,
-  poolBps,
-  allocations,
-}: {
-  split: Split;
-  poolBps: number;
-  allocations: { beneficiary: string; bps: number; schedule: string }[];
-}) {
-  return (
-    <section aria-labelledby="distribution-title" className="grid gap-2">
-      <h3 id="distribution-title" className="label">
-        Token distribution
-      </h3>
-      <ul className="rounded-2xl border border-line">
-        <Row
-          swatch="bg-copper"
-          name="Liquidity pool"
-          detail="Permanently locked LP, never withdrawable. Its 1% LP fee goes to the fee recipient; a tiny liquidity rounding remainder is burned."
-          amount={fmtTokens(split.pool)}
-          share={pct(poolBps)}
-        />
-        {allocations.map((a, i) => (
-          <Row
-            key={i}
-            swatch="bg-silver/60"
-            name={`Allocation ${i + 1}${/^0x[0-9a-fA-F]{40}$/.test(a.beneficiary) ? ` · ${short(a.beneficiary)}` : ""}`}
-            detail={`${a.schedule}. Held by the vesting vault.`}
-            amount={fmtTokens(split.allocations[i] ?? 0n)}
-            share={pct(a.bps)}
-          />
-        ))}
-        {split.dust > 0n && <Row swatch="bg-white/20" name="Rounding dust, burned" detail="Left by rounding each allocation down." amount={`${split.dust} wei`} share="" />}
-        <li className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 border-t border-line px-4 py-3">
-          <span className="text-[13px] text-text-2">Total supply</span>
-          <span className="num text-right text-[14px] text-text [overflow-wrap:anywhere]">{fmtTokens(split.supply)}</span>
-        </li>
-      </ul>
-    </section>
-  );
-}

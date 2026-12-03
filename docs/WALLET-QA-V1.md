@@ -20,7 +20,10 @@ confirm screen.
 | A3 | Pool step: **Starter**, **Standard**, **Premium**, **Custom** | Presets show the confirmed HYPE price ("Hyperliquid and CoinGecko agree"). The FDV in HYPE equals the USD amount ÷ price. The graduation panel shows the milestone FDV and, separately, the much smaller HYPE in the pool. Custom takes HYPE |
 | A4 | Fees: buy 2%, sell 3%, holders 50%, revenue share 30% to a second wallet you control | The breakdown shows 0.4% protocol, then holders, share and recipient, the 1% pool fee, and "Trader pays in total ≈ 2.98% / ≈ 3.97%" |
 | A5 | Revenue share 60% with holders 50% | Refused: "at most 100% together" |
-| A6 | Review, then **Launch on Elysium**; read the wallet's confirm screen | One transaction to the factory; the gas limit is the app's estimate + 25% + 25,000 |
+| A5b | **Your launch buy:** 0.5 HYPE, lock 50% for 30 days | Shows tokens (simulated), % of supply, fees, HYPE required, the slippage guard, and the lock ("earns no holder rewards while locked") |
+| A5c | Enter more HYPE than the 10% cap allows, then more than the wallet holds | Each is refused with the maximum shown |
+| A6 | Review, then **Launch on Elysium**; read the wallet's confirm screen | One transaction to the factory, carrying the buy's HYPE as value; the gas limit is the app's estimate + 25% + 25,000 |
+| A6b | After launch: wallet and token page | You hold the unlocked half; the token page shows "The creator's launch buy" with **Release locked tokens** disabled until expiry |
 | A7 | Token page | Image shown with the tooltip "Verified against the hash recorded at launch"; description; graduation progress; revenue share in the record |
 | A8 | Reload the wizard mid-way | The draft restores (including image, preset, share) |
 | A9 | Phone (375 px) through every step | No sideways scrolling; buttons at least 44 px tall |
@@ -55,4 +58,4 @@ confirm screen.
 |---|---|---|
 | D1 | Token page → **Collect LP fees** | LP fees go to the fee recipient; liquidity unchanged ("intact") |
 | D2 | Try to transfer the LP NFT out of the locker (explorer) | Reverts |
-| D3 | A Flexible launch with a vesting allocation | Nothing releases before the cliff; linear after |
+| D3 | A launch with a locked creator buy, after expiry | **Release locked tokens** works once; the tokens arrive in the creator wallet |

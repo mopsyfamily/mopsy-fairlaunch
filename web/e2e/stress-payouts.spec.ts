@@ -62,7 +62,9 @@ test(`keeper pays ${N} holders exactly once, through a crash`, async () => {
       feeRecipient: CREATOR,
       shareRecipient: "0x0000000000000000000000000000000000000000",
       shareBps: 0,
-      allocations: [],
+      lockBps: 0,
+      lockDuration: 0,
+      minTokensOut: 0n,
     } as const;
     const { request, result } = await rpc.simulateContract({ account: CREATOR, address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "launch", args: [params] });
     await done(await createWalletClient({ account: CREATOR, transport: forkTransport() }).writeContract({ ...request, chain: null }));

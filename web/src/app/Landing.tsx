@@ -23,7 +23,7 @@ const MANIFESTO =
 const TERMS = [
   ["The supply is fixed at birth.", "Minted once, in full. No mint function, no owner, no transfer tax.", "LaunchToken"],
   ["The liquidity can never leave.", "Minted straight to a locker with no withdraw, transfer or approve path.", "PermanentLPLocker"],
-  ["At least half goes to the pool.", "Creator allocations are capped at 50% and must be locked or vested.", "FairLaunchFactory"],
+  ["The whole supply goes to the pool.", "No free tokens. Creators buy at launch like anyone, up to 10%, and can lock what they buy.", "FairLaunchFactory"],
   ["Fees are fixed in code.", "Free to launch. Creators pick 1%, 2%, 3% or 5% per side, with MOPSY's 0.4% inside it; the pool's 1% is separate.", "FairLaunchHook"],
   ["Holders share as they hold.", "Each fee's holder share streams over an hour, so nobody can step in just before a payout.", "LaunchToken"],
 ] as const;
@@ -282,26 +282,26 @@ export default function Landing() {
         <div className="grid gap-5 md:grid-cols-2">
           <article data-mode="fair" className="glass rounded-[28px] p-8 md:p-12">
             <p data-mode-line className="label">
-              Mode I · Pure Fair
+              No launch buy
             </p>
             <p data-mode-line className="display mt-5 text-[clamp(40px,4.4vw,68px)] leading-[0.98]">
               The whole supply, in the pool.
             </p>
             <p data-mode-line className="mt-6 max-w-[52ch] text-text-2">
-              The creator keeps nothing. Every token, the creator&apos;s included, is bought from the same pool at the same
-              opening price. One hundred percent of the supply is liquidity.
+              The creator gets nothing for free. Every token is bought from the same pool, starting at the same opening
+              price. One hundred percent of the supply is liquidity.
             </p>
           </article>
           <article data-mode="flex" className="glass rounded-[28px] p-8 md:p-12">
             <p data-mode-line className="label">
-              Mode II · Flexible
+              Creator launch buy
             </p>
             <p data-mode-line className="display mt-5 text-[clamp(40px,4.4vw,68px)] leading-[0.98]">
-              Up to half, on a schedule.
+              Bought, not given.
             </p>
             <p data-mode-line className="mt-6 max-w-[52ch] text-text-2">
-              Up to eight allocations for a creator or treasury, each locked until a cliff or vested in a straight line after
-              it. At least half of the supply always goes to the pool. Schedules are written once and never change.
+              The creator can buy in the launch transaction itself, with real HYPE, at the pool&apos;s price and fees, up to
+              10% of the supply. Any share of it can be locked until a set date; nobody can withdraw it before then.
             </p>
           </article>
         </div>

@@ -14,11 +14,14 @@ contract IntegrationLinksRewardsForkTest is ForkBase {
         return abi.encodePacked(json, uint16(json.length), bytes5("MOPSY"), uint8(1));
     }
 
+    uint256 _value; // creator's initial buy, if any
+
     function _launchWithLinks(FairLaunchFactory.LaunchParams memory p) internal returns (uint256 id, LaunchToken t) {
         bytes memory json = bytes('{"v":1,"w":"https://example.org/","l":[["Docs","https://docs.example.org/"]]}');
+        vm.deal(creator, _value);
         vm.prank(creator);
         (bool ok, bytes memory ret) =
-            address(factory).call(abi.encodePacked(abi.encodeCall(factory.launch, (p)), _suffix(json)));
+            address(factory).call{value: _value}(abi.encodePacked(abi.encodeCall(factory.launch, (p)), _suffix(json)));
         assertTrue(ok, "launch with links");
         address a;
         (id, a) = abi.decode(ret, (uint256, address));
@@ -58,14 +61,13 @@ contract IntegrationLinksRewardsForkTest is ForkBase {
         assertEq(posm.getPositionLiquidity(l.positionId), l.liquidity, "principal untouched");
         assertEq(IERC721(address(posm)).ownerOf(l.positionId), address(locker), "position still locked");
 
-        // Vesting (Flexible only): release after the schedule; released tokens then earn like any holder.
-        if (!l.pureFair) {
+        // The creator's launch lock: release after expiry; released tokens then earn like any holder.
+        if (l.lockedTokens != 0) {
             VestingVault vault = factory.vault();
-            uint256 n = vault.scheduleCount();
             vm.warp(vm.getBlockTimestamp() + 400 days);
             uint256 before = t.balanceOf(creator);
-            vault.release(n - 1);
-            assertGt(t.balanceOf(creator), before, "vested tokens released");
+            vault.release(l.lockScheduleId);
+            assertEq(t.balanceOf(creator), before + l.lockedTokens, "locked tokens released");
             _swap(alice, id, true, -1 ether);
             vm.warp(vm.getBlockTimestamp() + t.REWARD_DURATION());
             assertGt(t.claimable(creator), 0, "released allocation earns from later streams");
@@ -76,10 +78,11 @@ contract IntegrationLinksRewardsForkTest is ForkBase {
         _lifecycle(_params(Elysium.WHYPE));
     }
 
-    function test_flexibleWithLinks_fullLifecycle() public {
+    function test_initialBuyLockWithLinks_fullLifecycle() public {
         FairLaunchFactory.LaunchParams memory p = _params(Elysium.WHYPE);
-        p.allocations = new FairLaunchFactory.Allocation[](1);
-        p.allocations[0] = FairLaunchFactory.Allocation(creator, 1_000, 30 days, 180 days);
+        p.lockBps = 6_000;
+        p.lockDuration = 180 days;
+        _value = 1 ether;
         _lifecycle(p);
     }
 }

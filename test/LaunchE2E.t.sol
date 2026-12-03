@@ -56,50 +56,17 @@ contract LaunchE2ETest is ForkBase {
         assertEq(c.feeRecipient, feeRecipient);
     }
 
-    function test_flexible_allocationsLockedAndVested() public {
-        FairLaunchFactory.LaunchParams memory p = _params(WHYPE);
-        p.allocations = new FairLaunchFactory.Allocation[](2);
-        p.allocations[0] = FairLaunchFactory.Allocation(creator, 2_000, 30 days, 180 days); // vest
-        p.allocations[1] = FairLaunchFactory.Allocation(treasury, 1_000, 150 days, 0); // lock
-        (uint256 id, LaunchToken t) = _launch(p);
+    /// No free tokens: the whole supply goes to the locked pool position; the creator holds nothing after launch.
+    function test_wholeSupplyInThePool_noFreeTokens() public {
+        (uint256 id, LaunchToken t) = _launch(_params(WHYPE));
         FairLaunchFactory.Launch memory l = factory.getLaunch(id);
-        VestingVault vault = factory.vault();
-
-        assertFalse(l.pureFair);
-        assertEq(l.liquidityBps, 7_000);
-        assertEq(l.liquidityTokens + l.burnedDust, SUPPLY * 7 / 10);
-        assertEq(t.balanceOf(address(vault)), SUPPLY * 3 / 10);
+        assertTrue(l.pureFair);
+        assertEq(l.liquidityBps, 10_000);
+        assertEq(l.liquidityTokens + l.burnedDust, SUPPLY);
         assertEq(t.balanceOf(creator), 0);
-
-        VestingVault.Schedule memory s = vault.getSchedule(0);
-        assertEq(s.beneficiary, creator);
-        assertEq(s.total, SUPPLY / 5);
-        assertEq(s.cliff, block.timestamp + 30 days);
-        assertEq(s.end, block.timestamp + 210 days);
-
-        assertEq(vault.release(0), 0, "nothing before cliff");
-        vm.warp(vm.getBlockTimestamp() + 30 days + 90 days);
-        vault.release(0); // anyone can trigger, tokens go to beneficiary
-        assertEq(t.balanceOf(creator), SUPPLY / 10, "half vested halfway");
-        assertEq(vault.release(1), 0, "treasury still locked");
-        vm.warp(vm.getBlockTimestamp() + 365 days);
-        vault.release(0);
-        vault.release(1);
-        assertEq(t.balanceOf(creator), SUPPLY / 5);
-        assertEq(t.balanceOf(treasury), SUPPLY / 10);
-        assertEq(t.balanceOf(address(vault)), 0);
-    }
-
-    function test_flexible_minimumHalfLiquidity() public {
-        FairLaunchFactory.LaunchParams memory p = _params(WHYPE);
-        p.allocations = new FairLaunchFactory.Allocation[](1);
-        p.allocations[0] = FairLaunchFactory.Allocation(creator, 5_000, 1 days, 0);
-        (uint256 id,) = _launch(p); // exactly 50% is allowed
-        assertEq(factory.getLaunch(id).liquidityBps, 5_000);
-
-        p.allocations[0].bps = 5_001;
-        vm.expectRevert(FairLaunchFactory.BadAllocations.selector);
-        factory.launch(p);
+        assertEq(t.balanceOf(address(factory.vault())), 0);
+        assertEq(factory.vault().scheduleCount(), 0);
+        assertEq(l.initialBuyTokens, 0);
     }
 
     // ───────────────────────── trading fees ─────────────────────────
@@ -353,12 +320,9 @@ contract LaunchE2ETest is ForkBase {
         factory.launch(p);
 
         p = _params(WHYPE);
-        p.allocations = new FairLaunchFactory.Allocation[](1);
-        p.allocations[0] = FairLaunchFactory.Allocation(creator, 1_000, 0, 0); // unlocked allocation
-        vm.expectRevert(FairLaunchFactory.BadAllocations.selector);
-        factory.launch(p);
-        p.allocations[0] = FairLaunchFactory.Allocation(address(factory.vault()), 1_000, 1 days, 0);
-        vm.expectRevert(FairLaunchFactory.BadAllocations.selector);
+        p.lockBps = 5_000; // a lock without a buy
+        p.lockDuration = 30 days;
+        vm.expectRevert(FairLaunchFactory.BadLock.selector);
         factory.launch(p);
 
         p = _params(WHYPE);

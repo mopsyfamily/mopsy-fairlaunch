@@ -5,6 +5,9 @@ import {Ownable, Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
+import {IUnlockCallback} from "@uniswap/v4-core/src/interfaces/callback/IUnlockCallback.sol";
+import {BalanceDelta} from "@uniswap/v4-core/src/types/BalanceDelta.sol";
+import {SwapParams} from "@uniswap/v4-core/src/types/PoolOperation.sol";
 import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
 import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
@@ -19,21 +22,29 @@ import {FairLaunchHook} from "./FairLaunchHook.sol";
 import {PermanentLPLocker} from "./PermanentLPLocker.sol";
 import {VestingVault} from "./VestingVault.sol";
 
+interface IWETH {
+    function deposit() external payable;
+}
+
 /// @title FairLaunchFactory (MOPSY, mopsy.family)
 /// @notice One transaction launches a token straight into Uniswap v4 (no bonding curve): deploy a fixed-supply
-/// token, register fees with the hook, initialize the pool, mint one single-sided LP position owned by the
-/// permanent locker, and place any creator/treasury allocations in the vesting vault. Any failure reverts the
-/// whole launch, so there is no partially launched state to recover.
+/// token, register fees with the hook, initialize the pool, and put the whole supply in one single-sided LP position
+/// owned by the permanent locker. Creators get no free tokens. They may buy at launch, in the same transaction, with
+/// real HYPE sent as msg.value: the buy goes through the pool like any other (same curve, same fees), is capped at
+/// MAX_INITIAL_BUY_BPS of supply, and may lock any share of what was bought in the vesting vault until a set time.
+/// Any failure reverts the whole launch, so there is no partially launched state to recover.
 /// The owner can only curate the quote-asset list for future launches. It has no power over launched tokens,
 /// pools, positions, fees or schedules.
-contract FairLaunchFactory is Ownable2Step, ReentrancyGuard {
+contract FairLaunchFactory is Ownable2Step, ReentrancyGuard, IUnlockCallback {
     using PoolIdLibrary for PoolKey;
 
     uint16 public constant BPS = 10_000;
-    uint16 public constant MIN_LIQUIDITY_BPS = 5_000;
+    /// The creator's launch buy can take at most 10% of supply.
+    uint16 public constant MAX_INITIAL_BUY_BPS = 1_000;
+    uint32 public constant MIN_LOCK = 1 days;
+    uint32 public constant MAX_LOCK = 4 * 365 days;
     uint24 public constant LP_FEE = 10_000; // 1%, paid to locked LP, collected to the launch's fee recipient
     int24 public constant TICK_SPACING = 200;
-    uint256 public constant MAX_ALLOCATIONS = 8;
     uint256 public constant MIN_SUPPLY = 1e18;
     uint256 public constant MAX_SUPPLY = 1e33; // keeps LaunchToken reward math far from overflow
     address public constant DEAD = 0x000000000000000000000000000000000000dEaD;
@@ -44,13 +55,6 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard {
     FairLaunchHook public immutable hook;
     PermanentLPLocker public immutable locker;
     VestingVault public immutable vault;
-
-    struct Allocation {
-        address beneficiary;
-        uint16 bps;
-        uint32 cliff; // seconds after launch before anything vests
-        uint32 vesting; // linear vesting seconds after the cliff; 0 = plain lock until the cliff
-    }
 
     struct LaunchParams {
         string name;
@@ -67,7 +71,11 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard {
         /// Optional second recipient of the creator side; shareBps of it, side by side with rewardBps (sum <= 100%).
         address shareRecipient;
         uint16 shareBps;
-        Allocation[] allocations; // empty = Pure Fair (100% liquidity)
+        /// Creator's launch buy (msg.value of HYPE, 0 = none): share of the tokens bought to lock, for how long, and the
+        /// least it must return (slippage).
+        uint16 lockBps;
+        uint32 lockDuration;
+        uint256 minTokensOut;
     }
 
     struct Launch {
@@ -87,7 +95,12 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard {
         address feeRecipient;
         address shareRecipient;
         uint64 launchedAt;
-        bool pureFair;
+        bool pureFair; // always true: the whole supply goes to the pool
+        uint256 initialBuyQuote; // HYPE the creator paid at launch (0 = no buy)
+        uint256 initialBuyTokens; // tokens it bought
+        uint256 lockedTokens; // of which locked in the vesting vault
+        uint256 lockScheduleId; // vault schedule of the lock (meaningful only when lockedTokens > 0)
+        uint64 lockUntil;
     }
 
     mapping(address => bool) public isQuoteAsset;
@@ -107,18 +120,22 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard {
         int24 startTick,
         bool pureFair
     );
-    event AllocationCreated(
+    event InitialBuy(
         uint256 indexed launchId,
-        uint256 indexed scheduleId,
-        address indexed beneficiary,
-        uint256 amount,
-        uint64 cliff,
-        uint64 end
+        address indexed creator,
+        uint256 quoteIn,
+        uint256 tokensOut,
+        uint256 locked,
+        uint256 scheduleId,
+        uint64 lockUntil
     );
 
     error QuoteNotAllowed();
     error BadSupply();
-    error BadAllocations();
+    error BadLock();
+    error BuyTooLarge();
+    error Slippage();
+    error OnlyPoolManager();
     error BadTick();
     error ZeroAddress();
     error HookMismatch();
@@ -163,7 +180,12 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard {
 
     // ───────────────────────── launch ─────────────────────────
 
-    function launch(LaunchParams calldata p) external nonReentrant returns (uint256 id, address token) {
+    function launch(LaunchParams calldata p)
+        external
+        payable
+        nonReentrant
+        returns (uint256 id, address token, uint256 tokensBought)
+    {
         if (!isQuoteAsset[p.quote]) revert QuoteNotAllowed();
         if (p.totalSupply < MIN_SUPPLY || p.totalSupply > MAX_SUPPLY) revert BadSupply();
         if (p.feeRecipient == address(0)) revert ZeroAddress();
@@ -171,17 +193,12 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard {
         if ((p.shareBps == 0) != (p.shareRecipient == address(0))) revert BadShares();
         if (p.shareRecipient != address(0) && _isInfrastructure(p.shareRecipient)) revert BadRecipient();
         if (uint256(p.rewardBps) + p.shareBps > BPS) revert BadShares();
-        uint256 allocBps;
-        uint256 n = p.allocations.length;
-        if (n > MAX_ALLOCATIONS) revert BadAllocations();
-        for (uint256 i; i < n; ++i) {
-            Allocation calldata a = p.allocations[i];
-            if (a.beneficiary == address(0) || a.bps == 0) revert BadAllocations();
-            if (_isInfrastructure(a.beneficiary)) revert BadAllocations();
-            if (uint256(a.cliff) + a.vesting == 0) revert BadAllocations(); // allocations must be locked or vested
-            allocBps += a.bps;
+        if (
+            p.lockBps > BPS
+                || (p.lockBps != 0 && (msg.value == 0 || p.lockDuration < MIN_LOCK || p.lockDuration > MAX_LOCK))
+        ) {
+            revert BadLock();
         }
-        if (allocBps > BPS - MIN_LIQUIDITY_BPS) revert BadAllocations();
         if (p.startTick % TICK_SPACING != 0) revert BadTick();
 
         id = _launches.length;
@@ -210,9 +227,9 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard {
             })
         );
 
-        uint256 lpTokens = p.totalSupply - p.totalSupply * allocBps / BPS;
+        // The whole supply goes to the pool: nobody, creator included, gets free tokens.
         (uint256 positionId, uint128 liquidity) =
-            _seedLiquidity(key, token, tokenIs0, p.startTick, lpTokens, p.feeRecipient);
+            _seedLiquidity(key, token, tokenIs0, p.startTick, p.totalSupply, p.feeRecipient);
         uint256 used = p.totalSupply - IERC20(token).balanceOf(address(this));
 
         Launch storage l = _launches.push();
@@ -223,7 +240,7 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard {
         l.positionId = positionId;
         l.liquidity = liquidity;
         l.liquidityTokens = used;
-        l.liquidityBps = uint16(BPS - allocBps);
+        l.liquidityBps = uint16(BPS);
         l.buyFeeBps = p.buyFeeBps;
         l.sellFeeBps = p.sellFeeBps;
         l.rewardBps = p.rewardBps;
@@ -231,17 +248,75 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard {
         l.shareRecipient = p.shareRecipient;
         l.shareBps = p.shareBps;
         l.launchedAt = uint64(block.timestamp);
-        l.pureFair = n == 0;
+        l.pureFair = true;
         launchIdOf[token] = id + 1;
 
-        _allocate(id, token, p.totalSupply, p.allocations);
-
-        // LP rounding dust (a few wei) is burned so nothing stays with the factory.
+        // LP rounding dust (about 1/sqrt(price) wei) is burned so nothing stays with the factory. Before the buy, so
+        // the factory's balance is only dust here.
         uint256 dust = IERC20(token).balanceOf(address(this));
         if (dust != 0) IERC20(token).transfer(DEAD, dust);
         l.burnedDust = dust;
 
-        emit Launched(id, token, msg.sender, p.quote, l.poolId, positionId, p.totalSupply, used, p.startTick, n == 0);
+        emit Launched(id, token, msg.sender, p.quote, l.poolId, positionId, p.totalSupply, used, p.startTick, true);
+
+        if (msg.value != 0) tokensBought = _initialBuy(id, l, key, tokenIs0, p);
+    }
+
+    /// The creator's launch buy: wrap msg.value, swap it exact-in through the pool (the hook charges its fee as on any
+    /// buy, the pool its LP fee), check slippage and the cap, then lock lockBps of the tokens in the vault and send the
+    /// rest to the creator.
+    function _initialBuy(uint256 id, Launch storage l, PoolKey memory key, bool tokenIs0, LaunchParams calldata p)
+        private
+        returns (uint256 out)
+    {
+        IWETH(p.quote).deposit{value: msg.value}();
+        out = abi.decode(poolManager.unlock(abi.encode(key, tokenIs0, msg.value)), (uint256));
+        if (out < p.minTokensOut) revert Slippage();
+        if (out > p.totalSupply * MAX_INITIAL_BUY_BPS / BPS) revert BuyTooLarge();
+        uint256 locked = out * p.lockBps / BPS;
+        uint64 until;
+        uint256 sid;
+        if (locked != 0) {
+            until = uint64(block.timestamp) + p.lockDuration;
+            IERC20(l.token).transfer(address(vault), locked);
+            // A plain lock: nothing before `until`, everything at `until` (cliff == end).
+            sid = vault.create(l.token, msg.sender, uint128(locked), until, until);
+        }
+        if (out > locked) IERC20(l.token).transfer(msg.sender, out - locked);
+        l.initialBuyQuote = msg.value;
+        l.initialBuyTokens = out;
+        l.lockedTokens = locked;
+        l.lockScheduleId = sid;
+        l.lockUntil = until;
+        emit InitialBuy(id, msg.sender, msg.value, out, locked, sid, until);
+    }
+
+    /// PoolManager callback for the launch buy only: this contract calls unlock nowhere else, and only the
+    /// PoolManager can call it. Exact-in quote -> token, with no price limit (the cap and minTokensOut bound it); a
+    /// partial fill reverts in the hook.
+    function unlockCallback(bytes calldata data) external returns (bytes memory) {
+        if (msg.sender != address(poolManager)) revert OnlyPoolManager();
+        (PoolKey memory key, bool tokenIs0, uint256 amountIn) = abi.decode(data, (PoolKey, bool, uint256));
+        bool zeroForOne = !tokenIs0; // quote in
+        BalanceDelta d = poolManager.swap(
+            key,
+            SwapParams({
+                zeroForOne: zeroForOne,
+                amountSpecified: -int256(amountIn),
+                sqrtPriceLimitX96: zeroForOne ? TickMath.MIN_SQRT_PRICE + 1 : TickMath.MAX_SQRT_PRICE - 1
+            }),
+            ""
+        );
+        (Currency quote, Currency tok) = tokenIs0 ? (key.currency1, key.currency0) : (key.currency0, key.currency1);
+        int128 q = tokenIs0 ? d.amount1() : d.amount0();
+        int128 t = tokenIs0 ? d.amount0() : d.amount1();
+        uint256 owed = uint256(uint128(-q));
+        uint256 out = uint256(uint128(t));
+        poolManager.sync(quote);
+        IERC20(Currency.unwrap(quote)).transfer(address(poolManager), owed);
+        poolManager.settle();
+        poolManager.take(tok, address(this), out);
+        return abi.encode(out);
     }
 
     /// Protocol and Uniswap contracts can never use tokens sent to them: they would be stranded, or (PoolManager)
@@ -319,18 +394,6 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard {
 
         locker.register(positionId, feeRecipient);
         if (positionManager.getPositionLiquidity(positionId) != liquidity) revert LockFailed();
-    }
-
-    function _allocate(uint256 launchId, address token, uint256 supply, Allocation[] calldata allocs) private {
-        for (uint256 i; i < allocs.length; ++i) {
-            Allocation calldata a = allocs[i];
-            uint256 amount = supply * a.bps / BPS;
-            uint64 cliff = uint64(block.timestamp) + a.cliff;
-            uint64 end = cliff + a.vesting;
-            IERC20(token).transfer(address(vault), amount);
-            uint256 sid = vault.create(token, a.beneficiary, uint128(amount), cliff, end);
-            emit AllocationCreated(launchId, sid, a.beneficiary, amount, cliff, end);
-        }
     }
 
     // ───────────────────────── views ─────────────────────────

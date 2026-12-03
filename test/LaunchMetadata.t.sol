@@ -49,28 +49,34 @@ contract LaunchMetadataForkTest is ForkBase {
         assertEq(bytes6(_tail(sent, 6)), bytes6(abi.encodePacked(bytes5("MOPSY"), uint8(1))));
     }
 
-    /// Flexible launch: the allocations array is the last dynamic data in the ABI encoding, right before the suffix.
-    /// The same allocations, vesting schedules and pool result with or without links.
-    function test_flexibleLaunchWithLinks() public {
+    /// A launch with the creator's initial buy and lock: same pool, buy and lock with or without links.
+    function test_initialBuyLaunchWithLinks() public {
         FairLaunchFactory.LaunchParams memory p = _params(Elysium.WHYPE);
-        p.allocations = new FairLaunchFactory.Allocation[](2);
-        p.allocations[0] = FairLaunchFactory.Allocation(creator, 1_500, 30 days, 180 days);
-        p.allocations[1] = FairLaunchFactory.Allocation(alice, 500, 0, 90 days);
+        p.lockBps = 2_500;
+        p.lockDuration = 90 days;
         bytes memory json = bytes('{"v":1,"t":"https://t.me/flex","l":[["GitHub","https://github.com/flex"]]}');
         uint256 snap = vm.snapshotState();
-        (FairLaunchFactory.Launch memory plain,) = _launchWith(p, "");
-        uint256 schedulesPlain = factory.vault().scheduleCount();
+        (FairLaunchFactory.Launch memory plain,) = _launchWithValue(p, "", 1 ether);
         vm.revertToState(snap);
-        (FairLaunchFactory.Launch memory withLinks,) = _launchWith(p, _suffix(json));
+        (FairLaunchFactory.Launch memory withLinks,) = _launchWithValue(p, _suffix(json), 1 ether);
         assertEq(withLinks.token, plain.token);
-        assertFalse(withLinks.pureFair, "flexible");
-        assertEq(withLinks.liquidityBps, plain.liquidityBps);
         assertEq(withLinks.liquidity, plain.liquidity);
-        assertEq(factory.vault().scheduleCount(), schedulesPlain, "same vesting schedules");
-        assertEq(
-            LaunchToken(withLinks.token).balanceOf(address(factory.vault())),
-            LaunchToken(plain.token).balanceOf(address(factory.vault()))
-        );
+        assertEq(withLinks.initialBuyTokens, plain.initialBuyTokens);
+        assertEq(withLinks.lockedTokens, plain.lockedTokens);
+        assertGt(withLinks.lockedTokens, 0);
+    }
+
+    function _launchWithValue(FairLaunchFactory.LaunchParams memory p, bytes memory suffix, uint256 value)
+        internal
+        returns (FairLaunchFactory.Launch memory l, bytes memory sent)
+    {
+        sent = abi.encodePacked(abi.encodeCall(factory.launch, (p)), suffix);
+        vm.deal(creator, value);
+        vm.prank(creator);
+        (bool ok, bytes memory ret) = address(factory).call{value: value}(sent);
+        assertTrue(ok, "launch with trailing calldata succeeds");
+        (uint256 id,) = abi.decode(ret, (uint256, address));
+        l = factory.getLaunch(id);
     }
 
     /// The largest suffix the app allows (2,048 bytes of JSON) still launches normally.
