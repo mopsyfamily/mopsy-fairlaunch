@@ -1,0 +1,14 @@
+{
+  "chainId": 99901,
+  "factory": "0xbBc63EC1fd469FFa18551B68Ce5B876297013C8B",
+  "factoryCodehash": "0xaebcc3e5f7973e4a3c130f46375d4a4a7f94e3bf7362ccab9a672affbae9388e",
+  "hook": "0x438FbA355c589619391D17d5d32E2Dc54b93A0Cc",
+  "hookCodehash": "0xbf1aeb60f7fe6006b082496515563a17c744737a87624c953528c33f8a9182df",
+  "launches": 0,
+  "locker": "0xBD6Cfe977F3C39d9Ef8035498f04089D246e454f",
+  "owner": "0x13734839c1EBbBe483cF725328517C3613260218",
+  "quoteAssetsAsReviewed": true,
+  "quoteUpgradeAuthority": "0xce4Ceced412aA9359840C7D52bbD99827a5d42b9",
+  "vault": "0x45d25D736F040b41bbc7b0564623aC951998B0e2",
+  "verifiedAtBlock": 15923773
+}
