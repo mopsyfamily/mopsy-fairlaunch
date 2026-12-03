@@ -107,9 +107,9 @@ test.describe.serial("wizard metadata, presets and revenue share", () => {
     await p.getByRole("radiogroup", { name: "Buy fee" }).getByRole("radio", { name: "2%" }).click();
     // Holder rewards 70% + recipient wallet 30%: no creator-wallet part. Never three at once.
     await p.getByRole("checkbox", { name: "Holder rewards" }).check();
-    await expect(p.getByRole("checkbox", { name: "Recipient wallet" })).toBeDisabled();
+    await expect(p.getByRole("checkbox", { name: "Recipient", exact: true })).toBeDisabled();
     await p.getByRole("checkbox", { name: "Creator wallet" }).uncheck();
-    await p.getByRole("checkbox", { name: "Recipient wallet" }).check();
+    await p.getByRole("checkbox", { name: "Recipient", exact: true }).check();
     await p.getByLabel("Holder rewards, % of your share").fill("70");
     await cont(p).click();
     await expect(p.getByText("Enter the recipient wallet.")).toBeVisible();
@@ -119,7 +119,7 @@ test.describe.serial("wizard metadata, presets and revenue share", () => {
     const fees = p.locator('section[aria-labelledby="fees-title"]');
     // 2% buy: creator side 1.6%, 70% to holders = 1.12%, 30% to the recipient wallet = 0.48%, nothing else.
     await expect(fees.getByRole("row", { name: /To holder rewards/ })).toContainText("1.12%");
-    await expect(fees.getByRole("row", { name: /To the recipient wallet/ })).toContainText("0.48%");
+    await expect(fees.getByRole("row", { name: /To the recipient/ })).toContainText("0.48%");
     await expect(fees.getByRole("row", { name: /^To the creator wallet/ })).toHaveCount(0);
     await cont(p).click();
     await cont(p).click(); // Pure Fair
@@ -154,7 +154,7 @@ test.describe.serial("wizard metadata, presets and revenue share", () => {
     await expect(q.getByText("Image failed verification")).toBeVisible();
     await expect(q.getByRole("img", { name: "META image" })).toHaveCount(0);
     await expect(p.getByText(/of the \$80,000 FDV milestone/)).toBeVisible();
-    await expect(p.getByText("Holder rewards 70% · Recipient wallet 30%")).toBeVisible();
+    await expect(p.getByText("Holder rewards 70% · Recipient 30%")).toBeVisible();
     await ctx.close();
   });
 
@@ -175,7 +175,7 @@ test.describe.serial("wizard metadata, presets and revenue share", () => {
       expect((await r.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     }
     await cont(p).click();
-    await p.getByRole("checkbox", { name: "Recipient wallet" }).check();
+    await p.getByRole("checkbox", { name: "Recipient", exact: true }).check();
     await p.getByLabel("Creator wallet, % of your share").fill("90");
     for (const c of await p.getByRole("checkbox").all()) {
       expect((await c.locator("xpath=ancestor::label").boundingBox())!.height).toBeGreaterThanOrEqual(44);

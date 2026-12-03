@@ -26,6 +26,7 @@ export default function Footer() {
             ["/explore", "Explore launches"],
             ["/create", "Create a launch"],
             ["/portfolio", "Portfolio"],
+            ["/claim", "Claim social fees"],
             ["/terms", "Terms"],
             ["/privacy", "Privacy"],
           ].map(([href, label]) => (

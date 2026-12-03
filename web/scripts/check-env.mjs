@@ -6,6 +6,7 @@
 //   --offline   skip the network checks
 import { existsSync, readFileSync } from "node:fs";
 import { getAddress, keccak256 } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
 
 const files = [".env.production.local", ".env.local", ".env.production", ".env"];
 const env = {};
@@ -80,6 +81,29 @@ for (const k of ["NEXT_PUBLIC_PRIVY_APP_ID", "NEXT_PUBLIC_PRIVY_CLIENT_ID", "NEX
   if (env[k]) notes.push(`${k} is set but unused (Privy was removed): delete it.`);
 }
 
+// Social fee claims (server-only, all optional): without them /claim says claims aren't open yet. Values are never
+// printed; for the attester only its public address is.
+const secretEnv = (k) => process.env[k] ?? env[k];
+const sessionSecret = secretEnv("SOCIAL_SESSION_SECRET");
+const attesterKey = secretEnv("ATTESTER_PRIVATE_KEY");
+let attesterAddress;
+if (sessionSecret && sessionSecret.length < 32) errors.push("SOCIAL_SESSION_SECRET must be at least 32 random characters.");
+if (attesterKey) {
+  if (!/^0x[0-9a-fA-F]{64}$/.test(attesterKey)) errors.push("ATTESTER_PRIVATE_KEY must be a 0x-prefixed 32-byte hex key.");
+  else attesterAddress = privateKeyToAccount(attesterKey).address;
+}
+for (const [id, secret] of [["GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET"], ["X_CLIENT_ID", "X_CLIENT_SECRET"]]) {
+  if (!!secretEnv(id) !== !!secretEnv(secret)) errors.push(`${id} and ${secret} must be set together.`);
+}
+const socialAny = ["SOCIAL_SESSION_SECRET", "ATTESTER_PRIVATE_KEY", "GITHUB_CLIENT_ID", "X_CLIENT_ID"].some((k) => secretEnv(k));
+if (socialAny && !(sessionSecret && attesterKey)) errors.push("Social claims need both SOCIAL_SESSION_SECRET and ATTESTER_PRIVATE_KEY.");
+if (!socialAny) notes.push("social fee claims are off (no SOCIAL_SESSION_SECRET / ATTESTER_PRIVATE_KEY).");
+else {
+  if (!secretEnv("GITHUB_CLIENT_ID") && !secretEnv("X_CLIENT_ID")) notes.push("social claims: no GitHub or X OAuth app configured, so nobody can sign in.");
+  if (!secretEnv("X_BEARER_TOKEN")) notes.push("X_BEARER_TOKEN is unset: the launch form can't look up X accounts.");
+  if (attesterAddress) notes.push(`attester address ${attesterAddress}.`);
+}
+
 // The site may only point at a deployment that script/Verify.s.sol checked on chain and recorded (deployments/99901.json,
 // committed after section C of docs/DEPLOYMENT.md). MOPSY_RECORD overrides the path (fork rehearsals).
 let record;
@@ -91,6 +115,8 @@ if (factory && !prelaunch) {
     if (record.chainId !== 99901) errors.push(`${path} is for chain ${record.chainId}, not 99901.`);
     if (/^0x[0-9a-fA-F]{40}$/.test(factory) && getAddress(record.factory) !== getAddress(factory))
       errors.push(`NEXT_PUBLIC_FACTORY is not the verified factory in ${path} (${record.factory}).`);
+    if (attesterAddress && record.attester && getAddress(record.attester) !== attesterAddress)
+      errors.push(`ATTESTER_PRIVATE_KEY is not the attester recorded in ${path}: the vault would refuse its signatures.`);
   }
 }
 

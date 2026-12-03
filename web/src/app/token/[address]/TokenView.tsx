@@ -9,7 +9,7 @@ import { formatUnits, getAddress, isAddress, type Address } from "viem";
 import { useAccount, useReadContracts } from "wagmi";
 import { PriceChart } from "@/components/PriceChart";
 import { Addr, Exact, Figure, NotDeployed, Notice, Skeleton, TxButton, Words } from "@/components/ui";
-import { fairLaunchHookAbi, launchTokenAbi, permanentLPLockerAbi, vestingVaultAbi } from "@/lib/abi";
+import { fairLaunchHookAbi, launchTokenAbi, protocolLPLockerAbi, vestingVaultAbi } from "@/lib/abi";
 import { FACTORY, V4, chain, explorer } from "@/lib/chain";
 import { positionManagerAbi, stateViewAbi } from "@/lib/external";
 import { collectibleFees, positionSalt, positionTicks, sci } from "@/lib/lp";
@@ -21,6 +21,7 @@ import { strictReads, useLaunchIdOf, useLaunchRows, useChainNow, useProtocol, ty
 import { date, fmt, fmtNum, pct } from "@/lib/mopsy";
 import { RewardRules } from "@/components/RewardRules";
 import { DESTINATION_LABEL, routeOf } from "@/lib/economics";
+import { accountLabel } from "@/lib/social";
 import Trade from "./Trade";
 
 type Schedule = { token: Address; beneficiary: Address; total: bigint; released: bigint; start: bigint; cliff: bigint; end: bigint };
@@ -92,7 +93,7 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
       { address: hook, abi: fairLaunchHookAbi, functionName: "pendingHolderFees", args: [l.poolId] },
       { address: l.token, abi: launchTokenAbi, functionName: "totalRewardsReceived" },
       { address: l.token, abi: launchTokenAbi, functionName: "eligibleSupply" },
-      { address: locker, abi: permanentLPLockerAbi, functionName: "lockedLiquidity", args: [l.positionId] },
+      { address: locker, abi: protocolLPLockerAbi, functionName: "lockedLiquidity", args: [l.positionId] },
       { address: V4.positionManager, abi: positionManagerAbi, functionName: "getPositionLiquidity", args: [l.positionId] },
       { address: vault, abi: vestingVaultAbi, functionName: "scheduleCount" },
     ],
@@ -132,7 +133,6 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
     const tokenIs0 = getAddress(pos[0].currency0) === getAddress(l.token);
     return { token: tokenIs0 ? fee0 : fee1, quote: tokenIs0 ? fee1 : fee0 };
   })();
-  const nothingToCollect = lpFees !== undefined && lpFees.token === 0n && lpFees.quote === 0n;
   const [bal, claimable] = (mine.data?.map((r) => r.result) ?? []) as (bigint | undefined)[];
 
   // The creator's launch lock, if any: one vault schedule, recorded in the launch.
@@ -193,7 +193,7 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
             fig
             label="Buy / sell fee"
             value={`${pct(l.buyFeeBps)} / ${pct(l.sellFeeBps)}`}
-            note={`+1% pool fee · 0.4% to MOPSY · the rest: ${routeOf(l.rewardBps, l.shareBps).map((x) => `${DESTINATION_LABEL[x.destination].toLowerCase()} ${pct(x.bps)}`).join(", ")}`}
+            note={`+1% pool fee to MOPSY · 0.4% to MOPSY · the rest: ${routeOf(l.rewardBps, l.shareBps).map((x) => `${DESTINATION_LABEL[x.destination].toLowerCase()} ${pct(x.bps)}`).join(", ")}`}
           />
           <Figure fig label="Liquidity" value={pct(l.liquidityBps)} note="of supply, locked forever" />
           {grad && (
@@ -216,8 +216,9 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
           <Panel kicker="Permanent lock" title="The liquidity cannot leave.">
             <p className="max-w-[60ch] text-[14.5px] text-text-2">
               The launch position is Uniswap v4 position <span className="num text-text">#{l.positionId.toString()}</span>, held by the
-              MOPSY locker. The locker has no withdraw, transfer or approve function and no owner. Collecting fees is a
-              zero-liquidity decrease, so it cannot touch principal.
+              MOPSY locker. The locker has no withdraw, transfer or approve function. Its owner, the MOPSY Safe, can only change
+              which wallet may collect the position&apos;s fees and which wallet receives them. Collecting fees is a zero-liquidity
+              decrease, so it cannot touch principal.
             </p>
             <dl className="mt-6 grid gap-6 sm:grid-cols-3">
               <Figure label="Liquidity at launch" value={lockedLiq === undefined ? "…" : <Exact shown={sci(lockedLiq)} exact={lockedLiq.toString()} label="liquidity at launch" />} note="v4 liquidity units, not tokens" />
@@ -235,14 +236,15 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
 
           <Panel kicker="Fees" title="Where the trading fees go.">
             <p className="max-w-[60ch] text-[14.5px] text-text-2">
-              Trading fees wait in the Uniswap PoolManager until anyone sends them on. The LP fee builds up inside the locked
-              position and anyone can collect it, always to the same recipient: <Addr a={l.feeRecipient} />.
+              Trading fees wait in the Uniswap PoolManager until anyone sends them on, by this launch&apos;s fee split. The 1% pool
+              fee is separate: it builds up inside the locked position and belongs to the MOPSY protocol, which collects it to its
+              own recipient wallet. The creator does not receive it.
             </p>
             <dl className="mt-6 grid gap-6 sm:grid-cols-2">
               <Figure label={`Waiting · ${row.quoteSymbol}`} value={fmt(pending, qd, 6)} note={`${fmt(pendingHolders, qd, 6)} already owed to holders`} />
               <Figure label={`Credited to holders · ${row.quoteSymbol}`} value={fmt(rewardsTotal, qd, 6)} note={`${fmt(eligible, 18, 0)} tokens earning`} />
               <div className="sm:col-span-2">
-                <dt className="label">LP fees ready to collect</dt>
+                <dt className="label">Pool fees earned by the locked position</dt>
                 {lpFees === undefined ? (
                   <dd className="mt-2 text-[13px] text-text-3">{lpRead.isError || posInfo.isError ? "Couldn't read the position's fees right now." : "Reading the position…"}</dd>
                 ) : (
@@ -252,7 +254,8 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
                       <Exact shown={`${fmt(lpFees.quote, qd, 6)} ${row.quoteSymbol}`} exact={formatUnits(lpFees.quote, qd)} label={`collectible ${row.quoteSymbol}`} />
                     </dd>
                     <dd className="mt-1 text-[12.5px] text-text-3">
-                      Earned by the locked position since its last collection, read live. Separate from the liquidity, which never moves.
+                      Since the protocol&apos;s last collection, read live. Protocol revenue, not payable to the creator or holders. Separate
+                      from the liquidity, which never moves.
                     </dd>
                   </>
                 )}
@@ -267,13 +270,6 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
                 send={() => writeContractAsync({ chainId: chain.id, address: hook, abi: fairLaunchHookAbi, functionName: "distribute", args: [l.poolId] })}
                 onDone={all}
               />
-              <TxButton
-                label="Collect LP fees"
-                // Exact preview at 0 for both tokens: a collection would transfer nothing and only cost gas.
-                disabled={nothingToCollect}
-                send={() => writeContractAsync({ chainId: chain.id, address: locker, abi: permanentLPLockerAbi, functionName: "collectFees", args: [l.positionId] })}
-                onDone={all}
-              />
             </div>
           </Panel>
 
@@ -285,7 +281,7 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
               </p>
               <p className="mt-2 text-[13px] text-text-3">
                 The buy paid the full trading and pool fees, but apart from the 0.4% protocol share, the rest went by this launch&apos;s fee split, with any
-                holder part going to the creator wallet (nobody else held tokens yet), as did the pool fee.
+                holder part going to the creator wallet (nobody else held tokens yet). The 1% pool fee went to the locked position, as on every trade.
               </p>
               {l.lockedTokens > 0n && (
                 <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-center">
@@ -312,7 +308,19 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
                   ["Fee split (after 0.4% to MOPSY)", routeOf(l.rewardBps, l.shareBps).map((x) => `${DESTINATION_LABEL[x.destination]} ${pct(x.bps)}`).join(" · ")],
                   ["Creator wallet", <Addr key="f" a={l.feeRecipient} full />],
                   ...(l.shareBps > 0
-                    ? ([["Recipient wallet", <Addr key="s" a={l.shareRecipient} full />]] as const)
+                    ? l.shareKind > 0
+                      ? ([
+                          [
+                            "Recipient account",
+                            <span key="s">
+                              {accountLabel(l.shareKind, l.shareSocialId)}, paid through the MOPSY social vault.{" "}
+                              <Link className="link text-text" href="/claim">
+                                Claim
+                              </Link>
+                            </span>,
+                          ],
+                        ] as const)
+                      : ([["Recipient wallet", <Addr key="s" a={l.shareRecipient} full />]] as const)
                     : []),
                   ["Quote asset", <Addr key="q" a={l.quote} href={explorer("token", l.quote)} full />],
                   ["Pool id", <span key="p" className="num break-all text-text-2">{l.poolId}</span>],

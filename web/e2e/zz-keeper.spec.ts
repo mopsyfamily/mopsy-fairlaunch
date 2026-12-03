@@ -69,6 +69,8 @@ test.describe.serial("keeper on the fork", () => {
       feeRecipient: CREATOR,
       shareRecipient: PARTNER,
       shareBps: 3_000,
+      shareKind: 0,
+      shareSocialId: 0n,
       lockBps: 0,
       lockDuration: 0,
       minTokensOut: 0n,
@@ -225,7 +227,7 @@ test.describe.serial("keeper on the fork", () => {
 
   test("a launch with no holder allocation: fees distributed, nothing indexed, no payout transactions", async () => {
     const w = createWalletClient({ account: CREATOR, transport: forkTransport() });
-    const params = { name: "NoHolders", symbol: "NOH", totalSupply: 10n ** 27n, quote: WHYPE, startTick: -184_200, buyFeeBps: 200, sellFeeBps: 200, rewardBps: 0, feeRecipient: CREATOR, shareRecipient: PARTNER, shareBps: 5_000, lockBps: 0, lockDuration: 0, minTokensOut: 0n } as const;
+    const params = { name: "NoHolders", symbol: "NOH", totalSupply: 10n ** 27n, quote: WHYPE, startTick: -184_200, buyFeeBps: 200, sellFeeBps: 200, rewardBps: 0, feeRecipient: CREATOR, shareRecipient: PARTNER, shareBps: 5_000, shareKind: 0, shareSocialId: 0n, lockBps: 0, lockDuration: 0, minTokensOut: 0n } as const;
     const { request, result } = await rpc.simulateContract({ account: CREATOR, address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "launch", args: [params] });
     await rpc.waitForTransactionReceipt({ hash: await w.writeContract({ ...request, chain: null }) });
     const [nid, ntoken] = result;

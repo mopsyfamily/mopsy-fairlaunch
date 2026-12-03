@@ -75,8 +75,8 @@ export default function MyLaunches() {
         )}
         {created.length > 0 && (
           <p className="max-w-[62ch] text-[13.5px] text-text-3">
-            Trading fees and LP fees are collected from each token&apos;s page. Both actions are open to anyone and always pay the
-            wallets recorded at launch.
+            Trading fees are sent on from each token&apos;s page: anyone can do it, and it always pays the destinations recorded at
+            launch. The 1% pool fee is MOPSY&apos;s and is not paid to creators.
           </p>
         )}
       </div>

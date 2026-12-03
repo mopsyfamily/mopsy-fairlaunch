@@ -5,12 +5,13 @@ export const metadata: Metadata = { title: "Privacy" };
 
 export default function Privacy() {
   return (
-    <LegalPage kicker="Privacy" title="Privacy policy" updated="3 December 2026">
+    <LegalPage kicker="Privacy" title="Privacy policy" updated="4 December 2026">
       <section>
         <h2>The short version</h2>
         <p>
-          MOPSY is a website for launching and trading tokens on the Elysium blockchain. It has no accounts, no sign-up,
-          no cookies of its own and no analytics or advertising trackers. It never receives your private keys or seed
+          MOPSY is a website for launching and trading tokens on the Elysium blockchain. It has no accounts, no sign-up
+          and no analytics or advertising trackers. It sets cookies only if you sign in with GitHub or X to claim social
+          fees (section 9). It never receives your private keys or seed
           phrase. What you do on chain is public by design, and some services the site depends on see your IP address.
           This page lists each of them.
         </p>
@@ -98,7 +99,32 @@ export default function Privacy() {
       </section>
 
       <section>
-        <h2>9. Changes</h2>
+        <h2>9. Social fee recipients (GitHub and X)</h2>
+        <p>Only if you name a GitHub or X account as a launch recipient, or sign in to claim:</p>
+        <ul>
+          <li>
+            <strong>Looking an account up.</strong> The handle you type in the launch form is sent from MOPSY&rsquo;s server to
+            GitHub&rsquo;s or X&rsquo;s API to find the account&rsquo;s numeric id. The launch then records that id on chain,
+            publicly and permanently.
+          </li>
+          <li>
+            <strong>Signing in.</strong> GitHub or X tells MOPSY&rsquo;s server your account&rsquo;s numeric id and current
+            handle. MOPSY asks only for public profile access, uses the access token once to read them, and doesn&rsquo;t keep it.
+          </li>
+          <li>
+            <strong>Cookies.</strong> A sign-in cookie (10 minutes, protects the sign-in against forgery) and a session cookie
+            (1 hour) holding your provider, id and handle, signed so they can&rsquo;t be altered. Both are HttpOnly, used only
+            for claiming, and removed when you sign out or they expire.
+          </li>
+          <li>
+            <strong>Claiming.</strong> You sign a message with your wallet; the server checks it and discards it. The claim
+            itself is a public transaction that links the account&rsquo;s id to the wallet you claim to.
+          </li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>10. Changes</h2>
         <p>If the site&rsquo;s data handling changes, this page will be updated and the date above will change.</p>
       </section>
     </LegalPage>

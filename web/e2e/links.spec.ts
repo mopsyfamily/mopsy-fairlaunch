@@ -205,6 +205,8 @@ test.describe.serial("token links", () => {
           feeRecipient: HOLDER,
           shareRecipient: zeroAddress,
           shareBps: 0,
+          shareKind: 0,
+          shareSocialId: 0n,
           lockBps: 0,
           lockDuration: 0,
           minTokensOut: 0n,

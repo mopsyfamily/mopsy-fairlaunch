@@ -187,6 +187,16 @@ library DeployChecks {
         require(social.hook() == address(hook), "social vault: hook");
         require(address(social.whype()) == Elysium.WHYPE, "social vault: whype");
         require(social.MAX_AUTH_TTL() == 15 minutes, "social vault: auth TTL");
+        {
+            // The claim domain the web attester signs for (web/src/lib/server/claimAuth.ts).
+            (, string memory dName, string memory dVersion, uint256 dChain, address dVault,,) = social.eip712Domain();
+            require(
+                keccak256(bytes(dName)) == keccak256("MOPSY Social Fees")
+                    && keccak256(bytes(dVersion)) == keccak256("1") && dChain == block.chainid
+                    && dVault == address(social),
+                "social vault: EIP-712 domain"
+            );
+        }
 
         // Ownership: the owner is set directly, with no transfer pending.
         require(factory.owner() == owner, "owner: factory owner is not OWNER");
