@@ -1,5 +1,7 @@
 # What the owner configures by hand
 
+> Superseded for the post-deployment steps by [GO-LIVE-REMAINING.md](GO-LIVE-REMAINING.md) (2026-12-03).
+
 Everything the code can't do for you, in order. Nothing here may be done before the step it depends on. Commands and
 the reasons behind each gate are in [DEPLOYMENT.md](DEPLOYMENT.md). The rehearsed, ordered procedure is [GO-LIVE.md](GO-LIVE.md).
 
