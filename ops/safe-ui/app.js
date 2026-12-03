@@ -1,4 +1,5 @@
-// Owner or Treasury Safe creation only. Every value is fixed; server.mjs refuses to start unless both payloads equal the runbook's.
+// MOPSY Safes on Elysium: create each Safe, then run its harmless 2-of-3 test transaction. Every value is fixed;
+// server.mjs refuses to start unless every payload below equals docs/WALLET-SETUP-99901.md byte for byte.
 "use strict";
 const { ethers } = window;
 const CHAIN_ID = 99901n;
@@ -13,32 +14,45 @@ const CODEHASH = {
   [FALLBACK]: "0x7c6007a5d711cea8dfd5d91f5940ec29c7f200fe511eb1fc1397b367af3c42f9",
 };
 const NAMES = { [FACTORY]: "SafeProxyFactory", [SINGLETON]: "SafeL2 1.4.1", [FALLBACK]: "CompatibilityFallbackHandler" };
-// The two audited CREATE payloads (server.mjs checks both against the runbook). Choose with ?safe=owner|treasury.
-const SAFES = {
-  owner: {
-    label: "Owner Safe", signerLabel: "owner signer 1", salt: 1n,
-    signer: "0x1923Cc2D10457e08584Ae7aB3fB528304Cdb6268",
-    owners: ["0x1923Cc2D10457e08584Ae7aB3fB528304Cdb6268", "0x900C4dd49334548e63F5C7Ddfb7F57D1fD97558B", "0xd0f35c420121aa22b462FF0e291BFb11bb6DC07b"],
-    safe: "0x13734839c1EBbBe483cF725328517C3613260218",
-    payloadHash: "0x33de27641f975591d1bb7e113dc8ee97b64a886d5dd1f4e86bf16a5952f9e3e7",
-    payload:
-      "0x1688f0b900000000000000000000000029fcb43b46531bca003ddc8fcb67ffe91900c7620000000000000000000000000000000000000000000000000000000000000060000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000001a4b63e800d0000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000180000000000000000000000000fd0732dc9e303f09fcef3a7388ad10a83459ec9900000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000030000000000000000000000001923cc2d10457e08584ae7ab3fb528304cdb6268000000000000000000000000900c4dd49334548e63f5c7ddfb7f57d1fd97558b000000000000000000000000d0f35c420121aa22b462ff0e291bfb11bb6dc07b000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
-  },
-  treasury: {
-    label: "Treasury Safe", signerLabel: "treasury signer 1", salt: 2n,
-    signer: "0xb45E91CB00fFcDe7de1242C2aB22E39258e4BB54",
-    owners: ["0xb45E91CB00fFcDe7de1242C2aB22E39258e4BB54", "0x02C91AcF61007656B09E0f2b4457FEf6a7185B19", "0x12Ade295315E1F0b5D86cf0eD4E40c5B86CEA1e6"],
-    safe: "0xe6F196fB4f618eB9F951c9E60Edf8662c2Ead843",
-    payloadHash: "0x09d29d060fa39527a140bca343709abed0a73ee3d04ca87240426eb727d06200",
-    payload:
-      "0x1688f0b900000000000000000000000029fcb43b46531bca003ddc8fcb67ffe91900c7620000000000000000000000000000000000000000000000000000000000000060000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000001a4b63e800d0000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000180000000000000000000000000fd0732dc9e303f09fcef3a7388ad10a83459ec990000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003000000000000000000000000b45e91cb00ffcde7de1242c2ab22e39258e4bb5400000000000000000000000002c91acf61007656b09e0f2b4457fef6a7185b1900000000000000000000000012ade295315e1f0b5d86cf0ed4e40c5b86cea1e6000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
-  },
-};
-const KIND = new URLSearchParams(location.search).get("safe") === "treasury" ? "treasury" : "owner";
-const { label: LABEL, signerLabel: SIGNER_LABEL, salt: SALT, signer: SIGNER, owners: OWNERS, safe: SAFE, payloadHash: PAYLOAD_HASH, payload: PAYLOAD } = SAFES[KIND];
 const EXPLORER = "https://elysium.kinetiq.xyz";
 const ELYSIUM = { chainId: "0x1863d", chainName: "Elysium", rpcUrls: ["https://rpc.elysium.kinetiq.xyz"],
   nativeCurrency: { name: "HYPE", symbol: "HYPE", decimals: 18 }, blockExplorerUrls: [EXPLORER] };
+
+// The audited payloads. Choose with ?safe=owner|treasury&step=create|approve1|approve2|execute.
+const SAFES = {
+  owner: {
+    label: "Owner Safe", salt: 1n,
+    owners: ["0x1923Cc2D10457e08584Ae7aB3fB528304Cdb6268", "0x900C4dd49334548e63F5C7Ddfb7F57D1fD97558B", "0xd0f35c420121aa22b462FF0e291BFb11bb6DC07b"],
+    safe: "0x13734839c1EBbBe483cF725328517C3613260218",
+    payloadHash: "0x33de27641f975591d1bb7e113dc8ee97b64a886d5dd1f4e86bf16a5952f9e3e7",
+    safeTxHash: "0x604df38d27fcad776801328f57611d5b5eb9e8a26ff3ba733a85c21358303b75",
+    payload:
+      "0x1688f0b900000000000000000000000029fcb43b46531bca003ddc8fcb67ffe91900c7620000000000000000000000000000000000000000000000000000000000000060000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000001a4b63e800d0000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000180000000000000000000000000fd0732dc9e303f09fcef3a7388ad10a83459ec9900000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000030000000000000000000000001923cc2d10457e08584ae7ab3fb528304cdb6268000000000000000000000000900c4dd49334548e63f5c7ddfb7f57d1fd97558b000000000000000000000000d0f35c420121aa22b462ff0e291bfb11bb6dc07b000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    approveData:
+      "0xd4d9bdcd604df38d27fcad776801328f57611d5b5eb9e8a26ff3ba733a85c21358303b75",
+    execData:
+      "0x6a76120200000000000000000000000013734839c1ebbbe483cf725328517c3613260218000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000160000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000820000000000000000000000001923cc2d10457e08584ae7ab3fb528304cdb6268000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000900c4dd49334548e63f5c7ddfb7f57d1fd97558b000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000",
+  },
+  treasury: {
+    label: "Treasury Safe", salt: 2n,
+    owners: ["0xb45E91CB00fFcDe7de1242C2aB22E39258e4BB54", "0x02C91AcF61007656B09E0f2b4457FEf6a7185B19", "0x12Ade295315E1F0b5D86cf0eD4E40c5B86CEA1e6"],
+    safe: "0xe6F196fB4f618eB9F951c9E60Edf8662c2Ead843",
+    payloadHash: "0x09d29d060fa39527a140bca343709abed0a73ee3d04ca87240426eb727d06200",
+    safeTxHash: "0xfacae9e3470755d2cc6c45eb8868208627004fe6841154e749b78997ac88874c",
+    payload:
+      "0x1688f0b900000000000000000000000029fcb43b46531bca003ddc8fcb67ffe91900c7620000000000000000000000000000000000000000000000000000000000000060000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000001a4b63e800d0000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000180000000000000000000000000fd0732dc9e303f09fcef3a7388ad10a83459ec990000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003000000000000000000000000b45e91cb00ffcde7de1242c2ab22e39258e4bb5400000000000000000000000002c91acf61007656b09e0f2b4457fef6a7185b1900000000000000000000000012ade295315e1f0b5d86cf0ed4e40c5b86cea1e6000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    approveData:
+      "0xd4d9bdcdfacae9e3470755d2cc6c45eb8868208627004fe6841154e749b78997ac88874c",
+    execData:
+      "0x6a761202000000000000000000000000e6f196fb4f618eb9f951c9e60edf8662c2ead8430000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000014000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001600000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000008200000000000000000000000002c91acf61007656b09e0f2b4457fef6a7185b19000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000b45e91cb00ffcde7de1242c2ab22e39258e4bb54000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000",
+  },
+};
+const q = new URLSearchParams(location.search);
+const KIND = q.get("safe") === "treasury" ? "treasury" : "owner";
+const STEP = ["approve1", "approve2", "execute"].includes(q.get("step")) ? q.get("step") : "create";
+const C = SAFES[KIND];
+const { label: LABEL, owners: OWNERS, safe: SAFE } = C;
+const kindName = KIND === "owner" ? "owner" : "treasury";
 
 const factoryIface = new ethers.Interface([
   "function createProxyWithNonce(address _singleton, bytes initializer, uint256 saltNonce) returns (address)",
@@ -50,13 +64,40 @@ const safeIface = new ethers.Interface([
   "function getThreshold() view returns (uint256)",
   "function nonce() view returns (uint256)",
   "function getModulesPaginated(address start, uint256 pageSize) view returns (address[] array, address next)",
+  "function approveHash(bytes32 hashToApprove)",
+  "function approvedHashes(address owner, bytes32 hash) view returns (uint256)",
+  "function execTransaction(address to, uint256 value, bytes data, uint8 operation, uint256 safeTxGas, uint256 baseGas, uint256 gasPrice, address gasToken, address refundReceiver, bytes signatures) payable returns (bool success)",
+  "function getTransactionHash(address to, uint256 value, bytes data, uint8 operation, uint256 safeTxGas, uint256 baseGas, uint256 _gasPrice, address gasToken, address refundReceiver, uint256 _nonce) view returns (bytes32)",
+  "event ExecutionSuccess(bytes32 indexed txHash, uint256 payment)",
+  "event ExecutionFailure(bytes32 indexed txHash, uint256 payment)",
 ]);
 const GUARD_SLOT = "0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8";
 const FALLBACK_SLOT = "0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5";
 const SINGLETON_SLOT = "0x0000000000000000000000000000000000000000000000000000000000000000";
+// The test transaction: a call from the Safe to itself with no value and no data, at Safe nonce 0.
+const TEST_TX = { to: SAFE, value: 0n, data: "0x", operation: 0, safeTxGas: 0n, baseGas: 0n, gasPrice: 0n, gasToken: ZERO, refundReceiver: ZERO, nonce: 0n };
+const SAFE_TX_TYPES = { SafeTx: [
+  { name: "to", type: "address" }, { name: "value", type: "uint256" }, { name: "data", type: "bytes" },
+  { name: "operation", type: "uint8" }, { name: "safeTxGas", type: "uint256" }, { name: "baseGas", type: "uint256" },
+  { name: "gasPrice", type: "uint256" }, { name: "gasToken", type: "address" }, { name: "refundReceiver", type: "address" },
+  { name: "nonce", type: "uint256" }] };
 
 const $ = (id) => document.getElementById(id);
 const same = (a, b) => ethers.getAddress(a) === ethers.getAddress(b);
+// Approved-hash signature for an owner: r = owner, s = 0, v = 1; sorted by owner address ascending.
+const approvedSig = (o) => ethers.concat([ethers.zeroPadValue(o, 32), ethers.ZeroHash, "0x01"]);
+const SIGNERS2 = [OWNERS[0], OWNERS[1]];
+const EXPECTED_SIGS = ethers.concat([...SIGNERS2].sort((a, b) => (BigInt(a) < BigInt(b) ? -1 : 1)).map(approvedSig));
+
+const STEPS = {
+  create: { title: "Create the " + LABEL, signer: OWNERS[0], signerLabel: kindName + " signer 1", to: FACTORY, data: C.payload },
+  approve1: { title: LABEL + " test, step 1 of 3: signer 1 approves", signer: OWNERS[0], signerLabel: kindName + " signer 1", to: SAFE, data: C.approveData },
+  approve2: { title: LABEL + " test, step 2 of 3: signer 2 approves", signer: OWNERS[1], signerLabel: kindName + " signer 2", to: SAFE, data: C.approveData },
+  execute: { title: LABEL + " test, step 3 of 3: signer 1 executes", signer: OWNERS[0], signerLabel: kindName + " signer 1", to: SAFE, data: C.execData },
+};
+const S = STEPS[STEP];
+const SIGNER = S.signer;
+
 let provider, account, simulated = null, sent = false;
 
 function rows(table, list) {
@@ -70,34 +111,56 @@ function rows(table, list) {
   }));
 }
 const link = (path, text) => { const a = document.createElement("a"); a.href = EXPLORER + path; a.target = "_blank"; a.rel = "noopener noreferrer"; a.textContent = text; return a; };
+const localSafeTxHash = () => ethers.TypedDataEncoder.hash({ chainId: CHAIN_ID, verifyingContract: SAFE }, SAFE_TX_TYPES, TEST_TX);
 
-// 1. Offline: decode the payload and check every field; re-encode and compare byte for byte.
-function checkPayload() {
-  const out = [];
-  const hashOk = ethers.keccak256(PAYLOAD) === PAYLOAD_HASH;
-  out.push(["Payload keccak256", PAYLOAD_HASH, hashOk]);
-  const c = factoryIface.decodeFunctionData("createProxyWithNonce", PAYLOAD);
+// 1. Offline: decode the transaction data, check every field, re-encode and compare byte for byte.
+function checkCreate() {
+  const c = factoryIface.decodeFunctionData("createProxyWithNonce", C.payload);
   const s = safeIface.decodeFunctionData("setup", c.initializer);
-  const checks = [
-    ["Function", "createProxyWithNonce (0x1688f0b9)", PAYLOAD.startsWith("0x1688f0b9")],
+  const reenc = factoryIface.encodeFunctionData("createProxyWithNonce", [SINGLETON,
+    safeIface.encodeFunctionData("setup", [OWNERS, 2n, ZERO, "0x", FALLBACK, ZERO, 0n, ZERO]), C.salt]);
+  return [
+    ["Payload keccak256", C.payloadHash, ethers.keccak256(C.payload) === C.payloadHash],
+    ["Function", "createProxyWithNonce (0x1688f0b9)", C.payload.startsWith("0x1688f0b9")],
     ["Singleton", c._singleton, same(c._singleton, SINGLETON)],
-    ["Salt nonce", c.saltNonce.toString(), c.saltNonce === SALT],
+    ["Salt nonce", c.saltNonce.toString(), c.saltNonce === C.salt],
     ["setup: owners", s._owners.join("\n"), s._owners.length === 3 && s._owners.every((o, i) => same(o, OWNERS[i]))],
     ["setup: threshold", s._threshold.toString() + " of " + s._owners.length, s._threshold === 2n],
     ["setup: delegate call to / data", s.to + " / " + s.data + " (none)", s.to === ZERO && s.data === "0x"],
     ["setup: fallback handler", s.fallbackHandler, same(s.fallbackHandler, FALLBACK)],
     ["setup: payment token / amount / receiver", s.paymentToken + " / " + s.payment + " / " + s.paymentReceiver + " (none)", s.paymentToken === ZERO && s.payment === 0n && s.paymentReceiver === ZERO],
+    ["Re-encoded from the expected values", "byte-identical: " + (reenc === C.payload), reenc === C.payload],
+    ["Expected " + LABEL, SAFE],
   ];
-  const reenc = factoryIface.encodeFunctionData("createProxyWithNonce", [SINGLETON,
-    safeIface.encodeFunctionData("setup", [OWNERS, 2n, ZERO, "0x", FALLBACK, ZERO, 0n, ZERO]), SALT]);
-  checks.push(["Re-encoded from the expected values", "byte-identical: " + (reenc === PAYLOAD), reenc === PAYLOAD]);
-  out.push(...checks,
-    ["Transaction: to", FACTORY + " (SafeProxyFactory)"],
-    ["Transaction: value", "0 HYPE"],
-    ["Expected " + LABEL, SAFE]);
-  rows($("decoded"), out);
-  $("payload").value = PAYLOAD;
-  return out.every((r) => r[2] !== false);
+}
+function checkTestTx() {
+  const h = localSafeTxHash();
+  const out = [
+    ["Safe transaction", "call " + TEST_TX.to + " (the Safe itself), value 0, data 0x (empty), operation 0 = CALL (not delegatecall)"],
+    ["Gas / refund fields", "safeTxGas 0, baseGas 0, gasPrice 0, gasToken none, refundReceiver none (no refund)"],
+    ["Safe nonce of the test", "0"],
+    ["Safe transaction hash (EIP-712, computed here)", h, h === C.safeTxHash],
+  ];
+  if (STEP === "execute") {
+    const d = safeIface.decodeFunctionData("execTransaction", C.execData);
+    const reenc = safeIface.encodeFunctionData("execTransaction", [TEST_TX.to, 0n, "0x", 0, 0n, 0n, 0n, ZERO, ZERO, EXPECTED_SIGS]);
+    out.push(
+      ["Function", "execTransaction (0x6a761202)", C.execData.startsWith("0x6a761202")],
+      ["to / value / data", d.to + " / " + d.value + " / " + d.data, same(d.to, SAFE) && d.value === 0n && d.data === "0x"],
+      ["operation", d.operation + " (CALL)", d.operation === 0n],
+      ["safeTxGas / baseGas / gasPrice", d.safeTxGas + " / " + d.baseGas + " / " + d.gasPrice, d.safeTxGas === 0n && d.baseGas === 0n && d.gasPrice === 0n],
+      ["gasToken / refundReceiver", d.gasToken + " / " + d.refundReceiver, d.gasToken === ZERO && d.refundReceiver === ZERO],
+      ["Signatures (2, approved-hash type v = 1, sorted)", d.signatures.slice(2).match(/.{1,130}/g).map((x) => "0x" + x).join("\n"), d.signatures === EXPECTED_SIGS],
+      ["Re-encoded from the expected values", "byte-identical: " + (reenc === C.execData), reenc === C.execData]);
+  } else {
+    const d = safeIface.decodeFunctionData("approveHash", C.approveData);
+    const reenc = safeIface.encodeFunctionData("approveHash", [C.safeTxHash]);
+    out.push(
+      ["Function", "approveHash (0xd4d9bdcd)", C.approveData.startsWith("0xd4d9bdcd")],
+      ["Hash being approved", d.hashToApprove, d.hashToApprove === C.safeTxHash],
+      ["Re-encoded from the expected values", "byte-identical: " + (reenc === C.approveData), reenc === C.approveData]);
+  }
+  return out;
 }
 
 function resetSimulation(reason) {
@@ -117,34 +180,76 @@ async function walletState() {
   rows($("wallet"), [
     ["Network (chain ID)", chain.toString() + (chainOk ? " (Elysium)" : " (wrong network: need 99901)"), chainOk],
     ["Selected account", account ?? "(none)", acctOk],
-    ["Required signer", SIGNER + " (" + SIGNER_LABEL + ")", acctOk],
+    ["Required signer", SIGNER + " (" + S.signerLabel + ")", acctOk],
   ]);
   $("switch").disabled = chainOk;
   $("simulate").disabled = !(chainOk && acctOk) || sent;
   return chainOk && acctOk;
 }
 
+const safeCall = (fn, args = []) => provider.call({ to: SAFE, data: safeIface.encodeFunctionData(fn, args) }).then((d) => safeIface.decodeFunctionResult(fn, d)[0]);
+const approved = (o) => safeCall("approvedHashes", [o, C.safeTxHash]);
+// The Safe's configuration; used before every test step and after every transaction (it must never change).
+async function safeState(expectNonce) {
+  const slot = async (s) => ethers.getAddress(ethers.dataSlice(await provider.getStorage(SAFE, s), 12));
+  const owners = await safeCall("getOwners");
+  const threshold = await safeCall("getThreshold");
+  const modules = (await provider.call({ to: SAFE, data: safeIface.encodeFunctionData("getModulesPaginated", ["0x0000000000000000000000000000000000000001", 10n]) }).then((d) => safeIface.decodeFunctionResult("getModulesPaginated", d)))[0];
+  const nonce = await safeCall("nonce");
+  const singleton = await slot(SINGLETON_SLOT), guard = await slot(GUARD_SLOT), fallback = await slot(FALLBACK_SLOT);
+  return [
+    [LABEL + " has code", link("/address/" + SAFE, SAFE), (await provider.getCode(SAFE)) !== "0x"],
+    ["Singleton", singleton, same(singleton, SINGLETON)],
+    ["Owners", owners.join("\n"), owners.length === 3 && OWNERS.every((o) => owners.some((x) => same(x, o)))],
+    ["Threshold", threshold + " of " + owners.length, threshold === 2n],
+    ["Modules", modules.length ? modules.join("\n") : "none", modules.length === 0],
+    ["Guard", guard, guard === ZERO],
+    ["Fallback handler", fallback, same(fallback, FALLBACK)],
+    ["Safe nonce", nonce.toString(), nonce === expectNonce],
+    ["Safe HYPE balance", ethers.formatEther(await provider.getBalance(SAFE))],
+  ];
+}
+
 // 3. Read-only checks through MetaMask's connection to Elysium, ending in an eth_call of the exact transaction.
 async function simulate() {
   resetSimulation("running…");
-  if (!(await walletState())) return resetSimulation("Connect " + SIGNER_LABEL + " on Elysium first.");
+  if (!(await walletState())) return resetSimulation("Connect " + S.signerLabel + " on Elysium first.");
   const out = [];
   try {
     for (const a of [FACTORY, SINGLETON, FALLBACK]) {
       const h = ethers.keccak256(await provider.getCode(a));
       out.push([NAMES[a] + " code hash = Safe registry", a + "\n" + h, h === CODEHASH[a]]);
     }
-    const existing = await provider.getCode(SAFE);
-    out.push([LABEL + " address is still empty", SAFE + " code: " + (existing === "0x" ? "none" : existing.length / 2 - 1 + " bytes"), existing === "0x"]);
-    const creation = factoryIface.decodeFunctionResult("proxyCreationCode", await provider.call({ to: FACTORY, data: factoryIface.encodeFunctionData("proxyCreationCode") }))[0];
-    const { initializer } = factoryIface.decodeFunctionData("createProxyWithNonce", PAYLOAD);
-    const salt = ethers.solidityPackedKeccak256(["bytes32", "uint256"], [ethers.keccak256(initializer), SALT]);
-    const create2 = ethers.getCreate2Address(FACTORY, salt, ethers.keccak256(ethers.concat([creation, ethers.zeroPadValue(SINGLETON, 32)])));
-    out.push(["Predicted address (own CREATE2 calculation)", create2, same(create2, SAFE)]);
-    const ret = await provider.call({ from: SIGNER, to: FACTORY, data: PAYLOAD, value: 0n });
-    const simAddr = factoryIface.decodeFunctionResult("createProxyWithNonce", ret)[0];
-    out.push(["Simulation (eth_call from " + SIGNER_LABEL + ") creates", simAddr, same(simAddr, SAFE)]);
-    const gas = await provider.estimateGas({ from: SIGNER, to: FACTORY, data: PAYLOAD, value: 0n });
+    if (STEP === "create") {
+      const existing = await provider.getCode(SAFE);
+      out.push([LABEL + " address is still empty", SAFE + " code: " + (existing === "0x" ? "none" : existing.length / 2 - 1 + " bytes"), existing === "0x"]);
+      const creation = await provider.call({ to: FACTORY, data: factoryIface.encodeFunctionData("proxyCreationCode") }).then((d) => factoryIface.decodeFunctionResult("proxyCreationCode", d)[0]);
+      const { initializer } = factoryIface.decodeFunctionData("createProxyWithNonce", C.payload);
+      const salt = ethers.solidityPackedKeccak256(["bytes32", "uint256"], [ethers.keccak256(initializer), C.salt]);
+      const create2 = ethers.getCreate2Address(FACTORY, salt, ethers.keccak256(ethers.concat([creation, ethers.zeroPadValue(SINGLETON, 32)])));
+      out.push(["Predicted address (own CREATE2 calculation)", create2, same(create2, SAFE)]);
+      const ret = await provider.call({ from: SIGNER, to: FACTORY, data: C.payload, value: 0n });
+      const simAddr = factoryIface.decodeFunctionResult("createProxyWithNonce", ret)[0];
+      out.push(["Simulation (eth_call from " + S.signerLabel + ") creates", simAddr, same(simAddr, SAFE)]);
+    } else {
+      out.push(...(await safeState(0n)));
+      const onchain = await safeCall("getTransactionHash", [TEST_TX.to, 0n, "0x", 0, 0n, 0n, 0n, ZERO, ZERO, 0n]);
+      out.push(["Safe transaction hash (from the Safe itself)", onchain, onchain === C.safeTxHash]);
+      const a1 = await approved(OWNERS[0]), a2 = await approved(OWNERS[1]);
+      const mine = STEP === "approve2" ? a2 : a1;
+      if (STEP === "execute") {
+        out.push(["Approved by signer 1 " + OWNERS[0], a1.toString(), a1 === 1n], ["Approved by signer 2 " + OWNERS[1], a2.toString(), a2 === 1n]);
+      } else {
+        out.push(["Not yet approved by " + S.signerLabel, mine === 1n ? "already approved: nothing to do" : "not yet", mine === 0n]);
+        out.push(["Approvals so far", "signer 1: " + a1 + ", signer 2: " + a2]);
+      }
+      const ret = await provider.call({ from: SIGNER, to: SAFE, data: S.data, value: 0n });
+      if (STEP === "execute") {
+        const ok = safeIface.decodeFunctionResult("execTransaction", ret)[0];
+        out.push(["Simulation (eth_call from " + S.signerLabel + ") returns", String(ok), ok === true]);
+      } else out.push(["Simulation (eth_call from " + S.signerLabel + ")", "succeeds", true]);
+    }
+    const gas = await provider.estimateGas({ from: SIGNER, to: S.to, data: S.data, value: 0n });
     const fee = await provider.getFeeData();
     const price = fee.maxFeePerGas ?? fee.gasPrice;
     const limit = (gas * 12n) / 10n;
@@ -170,44 +275,49 @@ function updateSend() { $("send").disabled = !(simulated && $("ok1").checked && 
 async function send() {
   if (!simulated || sent) return;
   if (!(await walletState())) return resetSimulation("Wallet changed. Run the checks again.");
-  if ((await provider.getCode(SAFE)) !== "0x") return resetSimulation("The " + LABEL + " already exists. Nothing sent.");
+  if (STEP === "create" && (await provider.getCode(SAFE)) !== "0x") return resetSimulation("The " + LABEL + " already exists. Nothing sent.");
+  if (STEP !== "create" && (await safeCall("nonce")) !== 0n) return resetSimulation("The Safe nonce is no longer 0. Nothing sent.");
   sent = true; $("send").disabled = true; $("simulate").disabled = true;
   rows($("result"), [["Status", "Waiting for your approval in MetaMask…", null]]);
   let hash;
   try {
     hash = await window.ethereum.request({ method: "eth_sendTransaction", params: [{
-      from: SIGNER, to: FACTORY, value: "0x0", data: PAYLOAD, gas: ethers.toQuantity(simulated.limit) }] });
+      from: SIGNER, to: S.to, value: "0x0", data: S.data, gas: ethers.toQuantity(simulated.limit) }] });
   } catch (e) {
     sent = false; resetSimulation("Not sent (" + (e.message ?? e) + "). Run the checks again to retry.");
     return rows($("result"), [["Status", "Not sent: " + (e.message ?? e), false]]);
   }
   rows($("result"), [["Transaction hash", link("/tx/" + hash, hash), null], ["Status", "Waiting for confirmation…", null]]);
   const r = await provider.waitForTransaction(hash);
-  const safe = (fn, args = []) => provider.call({ to: SAFE, data: safeIface.encodeFunctionData(fn, args) }).then((d) => safeIface.decodeFunctionResult(fn, d));
-  const out = [["Transaction hash", link("/tx/" + hash, hash), true], ["Receipt status", r.status === 1 ? "success, block " + r.blockNumber : "REVERTED", r.status === 1]];
+  const out = [["Transaction hash", link("/tx/" + hash, hash), true], ["Receipt status", r.status === 1 ? "success, block " + r.blockNumber + ", gas " + r.gasUsed : "REVERTED", r.status === 1]];
   if (r.status === 1) {
-    const owners = (await safe("getOwners"))[0];
-    const threshold = (await safe("getThreshold"))[0];
-    const [modules] = await safe("getModulesPaginated", ["0x0000000000000000000000000000000000000001", 10n]);
-    const slot = async (s) => ethers.getAddress(ethers.dataSlice(await provider.getStorage(SAFE, s), 12));
-    out.push(
-      [LABEL + " has code", link("/address/" + SAFE, SAFE), (await provider.getCode(SAFE)) !== "0x"],
-      ["Singleton", await slot(SINGLETON_SLOT), same(await slot(SINGLETON_SLOT), SINGLETON)],
-      ["Owners", owners.join("\n"), owners.length === 3 && OWNERS.every((o) => owners.some((x) => same(x, o)))],
-      ["Threshold", threshold + " of " + owners.length, threshold === 2n],
-      ["Modules", modules.length ? modules.join("\n") : "none", modules.length === 0],
-      ["Guard", await slot(GUARD_SLOT), (await slot(GUARD_SLOT)) === ZERO],
-      ["Fallback handler", await slot(FALLBACK_SLOT), same(await slot(FALLBACK_SLOT), FALLBACK)],
-      ["Safe nonce", (await safe("nonce"))[0].toString(), (await safe("nonce"))[0] === 0n]);
+    if (STEP === "approve1" || STEP === "approve2") {
+      const who = STEP === "approve1" ? OWNERS[0] : OWNERS[1];
+      out.push(["approvedHashes(" + S.signerLabel + ", Safe tx hash)", (await approved(who)).toString(), (await approved(who)) === 1n]);
+    }
+    if (STEP === "execute") {
+      const events = r.logs.filter((l) => same(l.address, SAFE)).map((l) => { try { return safeIface.parseLog(l); } catch { return null; } }).filter(Boolean);
+      const success = events.find((e) => e.name === "ExecutionSuccess");
+      out.push(["ExecutionSuccess event for the Safe tx hash", success ? success.args.txHash : "missing", !!success && success.args.txHash === C.safeTxHash && success.args.payment === 0n]);
+      out.push(["No ExecutionFailure event", events.some((e) => e.name === "ExecutionFailure") ? "FAILURE EVENT FOUND" : "none", !events.some((e) => e.name === "ExecutionFailure")]);
+    }
+    out.push(...(await safeState(STEP === "execute" ? 1n : 0n)));
   }
   rows($("result"), out);
 }
 
-document.title = "MOPSY: create the " + LABEL + " (Elysium 99901)";
-for (const el of document.querySelectorAll("[data-label]")) el.textContent = LABEL;
-for (const el of document.querySelectorAll("[data-signer]")) el.textContent = SIGNER_LABEL;
-document.querySelector(`[data-pick="${KIND}"]`).setAttribute("aria-current", "page");
-if (!checkPayload()) { document.body.prepend(Object.assign(document.createElement("h2"), { className: "fail", textContent: "PAYLOAD CHECK FAILED: do not use this page." })); }
+document.title = "MOPSY: " + S.title + " (Elysium 99901)";
+$("title").textContent = S.title;
+for (const el of document.querySelectorAll("[data-signer]")) el.textContent = S.signerLabel;
+$("action").textContent = S.title.toLowerCase();
+for (const a of document.querySelectorAll("[data-pick]")) if (a.getAttribute("href") === location.pathname + location.search || (a.dataset.pick === KIND + ":" + STEP)) a.setAttribute("aria-current", "page");
+let offline;
+try { offline = STEP === "create" ? checkCreate() : checkTestTx(); } catch (e) { offline = [["Decode", e.message, false]]; }
+offline.push(["Transaction: from", SIGNER + " (" + S.signerLabel + ")"], ["Transaction: to", S.to + (S.to === FACTORY ? " (SafeProxyFactory)" : " (the " + LABEL + ")")], ["Transaction: value", "0 HYPE"]);
+rows($("decoded"), offline);
+$("payload").value = S.data;
+$("bytes").textContent = String((S.data.length - 2) / 2);
+if (!offline.every((r) => r[2] !== false)) { document.body.prepend(Object.assign(document.createElement("h2"), { className: "fail", textContent: "PAYLOAD CHECK FAILED: do not use this page." })); }
 else {
   $("connect").onclick = async () => {
     if (!window.ethereum) return rows($("wallet"), [["MetaMask", "not found in this browser", false]]);

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MOPSY: create the Owner Safe (Elysium 99901)</title>
+<title>MOPSY Safes (Elysium 99901)</title>
 <style>
   body { font: 15px/1.5 system-ui, sans-serif; max-width: 920px; margin: 2rem auto; padding: 0 1rem; color: #1a1a1a; background: #fafafa; }
   h1 { font-size: 1.4rem; margin-bottom: .25rem; }
@@ -23,18 +23,30 @@
   .box { background: #fff; border: 1px solid #ddd; padding: .75rem 1rem; }
   label { display: block; margin: .5rem 0; }
   .pick { margin-bottom: 1rem; }
+  .pick div { margin: .2rem 0; }
   .pick a[aria-current] { font-weight: 700; color: inherit; text-decoration: none; }
 </style>
 </head>
 <body>
-<nav class="pick">Create: <a href="/?safe=owner" data-pick="owner">Owner Safe</a> · <a href="/?safe=treasury" data-pick="treasury">Treasury Safe</a></nav>
-<h1>Create the MOPSY <span data-label>Owner Safe</span></h1>
+<nav class="pick">
+  <div>Owner Safe: <a href="/?safe=owner&amp;step=create" data-pick="owner:create">create</a> ·
+    <a href="/?safe=owner&amp;step=approve1" data-pick="owner:approve1">test 1: signer 1 approves</a> ·
+    <a href="/?safe=owner&amp;step=approve2" data-pick="owner:approve2">test 2: signer 2 approves</a> ·
+    <a href="/?safe=owner&amp;step=execute" data-pick="owner:execute">test 3: signer 1 executes</a></div>
+  <div>Treasury Safe: <a href="/?safe=treasury&amp;step=create" data-pick="treasury:create">create</a> ·
+    <a href="/?safe=treasury&amp;step=approve1" data-pick="treasury:approve1">test 1: signer 1 approves</a> ·
+    <a href="/?safe=treasury&amp;step=approve2" data-pick="treasury:approve2">test 2: signer 2 approves</a> ·
+    <a href="/?safe=treasury&amp;step=execute" data-pick="treasury:execute">test 3: signer 1 executes</a></div>
+</nav>
+<h1 id="title"></h1>
 <p class="note">Elysium mainnet (chain 99901), Safe 1.4.1, 2 of 3. This page never asks for a private key or seed phrase,
-and never sends anything on its own: MetaMask asks you to approve the single transaction.</p>
+and never sends anything on its own: MetaMask asks you to approve the single transaction. The test transaction is a
+call from the Safe to itself with no value and no data: it moves nothing and changes no setting, only the Safe nonce
+(0 to 1).</p>
 
-<h2>1. The audited payload (checked without a wallet)</h2>
+<h2>1. The audited transaction (checked without a wallet)</h2>
 <table id="decoded"></table>
-<p>Full transaction data (580 bytes, sent unchanged):</p>
+<p>Full transaction data (<span id="bytes"></span> bytes, sent unchanged):</p>
 <textarea id="payload" readonly></textarea>
 
 <h2>2. Connect MetaMask as <span data-signer>owner signer 1</span></h2>
@@ -49,7 +61,7 @@ and never sends anything on its own: MetaMask asks you to approve the single tra
 <h2>4. Send (only after every check passes)</h2>
 <div class="box">
   <label><input type="checkbox" id="ok1" disabled> I compared the signer, the factory address and the data above with the runbook.</label>
-  <label><input type="checkbox" id="ok2" disabled> I understand this creates the <span data-label>Owner Safe</span> on Elysium mainnet and costs about 0.0002 HYPE.</label>
+  <label><input type="checkbox" id="ok2" disabled> I understand this sends one transaction on Elysium mainnet (<span id="action"></span>) and costs under 0.0005 HYPE.</label>
   <button id="send" disabled>Open MetaMask to sign and send</button>
 </div>
 <table id="result"></table>
