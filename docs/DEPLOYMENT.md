@@ -126,8 +126,8 @@ WHYPE is the only quote asset of a V1 deployment. It is upgradeable, and its upg
    npm run build:production                    # check:env validates the env, then builds
    ```
    `check:env` checks the following:
-   - **Factory:** the address is the verified factory in `deployments/99901.json`, and on every configured RPC its code and hook still match that record.
-   - **RPCs:** each one is https and serves chain 99901.
+   - **Factory:** the address is the verified factory in `deployments/99901.json`, and on the build RPC its code, hook and owner still match that record.
+   - **RPCs:** each browser RPC (`NEXT_PUBLIC_RPC_URL`) is https; it is checked offline only, because an origin-restricted key refuses a server. The network checks (chain 99901, factory code, hook, owner) go to the server-only `BUILD_RPC_URL`, by default the public Elysium RPC.
    - **Pre-launch mode:** `MOPSY_PRELAUNCH=1` is allowed only while no factory is set; with a factory it is an error.
    - **Secrets:** no secret-looking `NEXT_PUBLIC_` variable.
 3. **Small real launch (SENDS; requires GO; spends a little real value).** Using a team wallet with a small amount:
