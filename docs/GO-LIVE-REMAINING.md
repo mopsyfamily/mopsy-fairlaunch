@@ -96,15 +96,15 @@ Re-check if any of these change:
 
 ## 5. Keeper (GO #4, after the site is live)
 
-- [ ] **VPS** with systemd 250+ and Node 24: `install.sh`, `systemd-analyze verify`, then a **first dry run on the
-      VPS**. Only syntax-checked on Windows so far.
-- [ ] **Keeper gas wallet:** a new low-value key, readable only by the service. The owner funds it (**GO**). Set
-      `KEEPER_MIN_BALANCE`.
-- [ ] **RPC:** a separate Alchemy app (`mopsy-keeper`) restricted to the VPS IP. The site's key is restricted by
-      Origin and refuses servers.
-- [ ] `ALERT_WEBHOOK_URL` (Slack or Discord), tested with a low-balance alert.
-- [ ] `keeper.env`: `FACTORY` and `RPC_URL`, with `KEEPER_MAINNET` still commented out. Do a dry run against
-      mainnet.
+- [x] **VPS** (the keeper host): installed from `e8850e8`, `systemd-analyze verify` clean, mainnet dry run
+      as the service user passed, sandbox check 4.3 "OK" (2026-12-03). Disabled and inactive.
+- [x] **Keeper gas wallet** `0x066CC352CcD16388744C70DAB2315a9a3034560f`: created on the VPS, root-only key file,
+      unused (0 HYPE, nonce 0). `KEEPER_MIN_BALANCE=0.05`.
+- [ ] **GO:** fund it with about 0.5 HYPE.
+- [x] **RPC:** the public Kinetiq RPC (no key). Optional later: an Alchemy pay-as-you-go app restricted to the VPS IP.
+      Alchemy's free tier is too small: 10 blocks per `eth_getLogs` (ops/keeper/GO4-PLAN.md).
+- [x] `ALERT_WEBHOOK_URL`: Discord #keeper-alerts, test alert delivered (HTTP 204, received).
+- [x] `keeper.env`: `FACTORY` and `RPC_URL` (public Kinetiq RPC), with `KEEPER_MAINNET` still commented out.
 - [ ] **GO:** set `KEEPER_MAINNET=enabled`, run `keeperctl.sh start`, and confirm the first pass and `status.json`.
 
 ## 6. Repository and housekeeping
