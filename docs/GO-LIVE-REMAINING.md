@@ -53,8 +53,8 @@ Re-check if any of these change:
 
 ## 3. Real-wallet QA
 
-- [x] **Fork run with the real extensions** (MetaMask 13.59, Rabby 0.94.18): the full lifecycle passes. Results
-      are in [GO3-CHECKLIST.md](GO3-CHECKLIST.md).
+- [x] **Fork run with the real extensions** (MetaMask 13, Rabby 0.94): the full lifecycle passes. Records are
+      kept locally in `qa-local/`, not in Git.
 - [ ] **Not yet covered on the fork:**
   - the unlock prompt;
   - an account switch made in the wallet;

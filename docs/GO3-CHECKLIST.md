@@ -29,50 +29,10 @@ pre-launch checks. The pre-launch checks were run separately against the pre-lau
 The run covered the contract and app behaviour of A3–A8, A5a–A5c, B1–B4, B6, C1–C7, D1–D3, E1–E7 (including
 graduation at 100%) and the phone layouts. The rows below check only what a scripted wallet can't.
 
-## Real-extension run on the fork (2026-12-03/04)
+## Real-wallet results
 
-The run drove the real MetaMask 13.59.0 and Rabby 0.94.18 extensions with Playwright in an isolated Chromium
-profile, with disposable accounts on the local fork. Every step was checked against receipts and on-chain state.
-
-| Area | MetaMask | Rabby |
-|---|---|---|
-| EIP-6963 chooser lists both; connect; reject connect (rows 2, 3) | PASS | PASS |
-| Session survives reload; disconnect sticks (rows 4, 12) | PASS | PASS |
-| Add or switch network (row 6), incl. a switch made in the wallet | PASS (fork RPC offered, after fix 1) | n/a: Elysium is built in (see WALLET-QA) |
-| Launch: reject, then approve; one tx to the factory with 1 HYPE; gas = estimate + 25% + 25k (rows 7, 8, 15) | PASS | PASS |
-| Launch with links: calldata and gas not rewritten (row 14) | not run | PASS |
-| First-time user, network added after connect (error 4100) | PASS after fix 2 (one extra "Connect" prompt) | n/a |
-| Creator buy + 50% lock for 1 day; exact amounts; Release disabled (A5b, A6b, E1) | PASS | n/a |
-| Wrap, Permit2 approvals, buy, sell (row 9, B1, E2) | PASS | PASS |
-| Fee conservation: protocol = amount × 40 / tier (B6) | PASS | PASS |
-| Send trading fees; creator paid; button greys out (B2, E3) | PASS | PASS |
-| Holder rewards claimed in Portfolio, exact amount; lock vault earns 0 (row 11, E4, C5) | PASS | PASS |
-| Keeper pays without signing, exact; rerun sends nothing (C2–C4) | PASS (paid to MetaMask) | PASS (paid to Rabby) |
-| Protocol fees swept and forwarded to the Treasury Safe (B3, B4, E7) | PASS (by the keeper) | — |
-| Release locked tokens after expiry, once, exact (E5, D3) | PASS | n/a |
-| Collect LP fees; liquidity unchanged; position stays in the locker (D1) | PASS | — |
-| Graduation to 100% through a real wallet; liquidity unchanged (E6) | PASS | PASS |
-| No console errors or CSP violations on any route (row 13) | PASS | PASS |
-
-Fixes made during the run (both have regression tests):
-1. On a fork build, "Switch to Elysium" offered wallets the **mainnet** RPC. It now offers the fork; production still
-   offers only the public RPC.
-2. MetaMask 13 refused every send (4100) on a network added after connecting. The app now asks for account access
-   again once and retries.
-
-Also fixed: "for 1 days" now reads "for 1 day".
-
-Not tested with the real extensions:
-- Row 1: the unlock prompt, which needs a wallet password.
-- Row 5: an account switch made inside the wallet.
-- Row 10: an RPC outage. Stopping anvil would wipe the fork. The scripted test passes.
-- Rows 16 and 18: reward-streaming edge cases. The scripted tests pass.
-- Row 14 with MetaMask.
-- Hardware wallets.
-- Phones.
-
-Rabby's pre-sign simulation runs on mainnet, so it reported "Simulation Failed" for every fork transaction. **Check
-Rabby's simulation and its decoding of the new token on mainnet.**
+Real-wallet QA records (test tokens, QA wallets, transaction hashes, screenshots) are kept only in the
+local, Git-ignored `qa-local/` folder, never in the repository.
 
 ## Part 1: MetaMask and Rabby on the fork ("MOPSY fork" profile, no real funds)
 
@@ -113,9 +73,7 @@ Part 2 starts only after Part 1 passes in both wallets.
 
 | Field | Value |
 |---|---|
-| Name | `MOPSY QA Test 1` |
-| Ticker | `MQA1` |
-| Description | `Test launch for MOPSY QA. Not an investment. Do not buy.` |
+| Name, ticker, description | chosen at run time; clearly a test (for example, says "Not an investment. Do not buy."); recorded only in `qa-local/` |
 | Image, links | none |
 | Pool | **Starter** preset, default supply |
 | Fees | buy 2%, sell 2% |
@@ -142,7 +100,7 @@ Funding: you fund the wallets yourself.
 - **C:** 0.06 HYPE, H 0.06, T 0.06; 0.18 HYPE in total.
 - **Gas headroom:** the launch's gas limit (estimate + 25%) at the wallet's maximum fee reserves about 0.0035 HYPE.
   0.06 covers that with room to spare.
-- **What is spent for good:** about 0.002 HYPE of gas in total, plus trading fees. The buys turn into MQA1 tokens and
+- **What is spent for good:** about 0.002 HYPE of gas in total, plus trading fees. The buys turn into test tokens and
   can be sold back, less the fees and any price moves.
 
 ### Safety checks before every confirm
@@ -156,7 +114,7 @@ Funding: you fund the wallets yourself.
   |---|---|
   | Launch | factory `0xbBc63EC1fd469FFa18551B68Ce5B876297013C8B` |
   | Trades | Universal Router `0x1B341FDD55d56F8E08409A2C25DDFad93Eb03C1a` |
-  | Approvals | Permit2 `0x000000000022D473030F116dDEE9F6B43aC78BA3`, or the MQA1 token |
+  | Approvals | Permit2 `0x000000000022D473030F116dDEE9F6B43aC78BA3`, or the test token |
   | Fees | hook `0x438FbA355c589619391D17d5d32E2Dc54b93A0Cc` |
   | Forward | fee vault `0x2c354090d175b35871d32545E629306D95240E7b` |
   | Collect | LP locker `0xBD6Cfe977F3C39d9Ef8035498f04089D246e454f` |

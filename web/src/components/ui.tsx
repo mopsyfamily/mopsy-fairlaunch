@@ -71,6 +71,30 @@ export function Figure({ label, value, note, tone, fig }: { label: string; value
   );
 }
 
+/** A long exact value shown short, with the exact value in a tooltip and a copy control (touch devices have no hover). */
+export function Exact({ shown, exact, label }: { shown: string; exact: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <span className="inline-flex max-w-full flex-wrap items-baseline gap-x-2">
+      <span title={exact} className="min-w-0 break-all">
+        {shown}
+      </span>
+      <button
+        type="button"
+        className="-my-3 inline-flex h-11 items-center px-1 font-sans text-[12px] text-text-3 hover:text-text"
+        aria-label={`Copy exact ${label}: ${exact}`}
+        onClick={async () => {
+          await navigator.clipboard.writeText(exact).catch(() => undefined);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1500);
+        }}
+      >
+        {copied ? "Copied" : "Copy"}
+      </button>
+    </span>
+  );
+}
+
 /** Empty, waiting and error states: say why, and what to do next. */
 /** A labelled form control with its error (or hint) underneath. */
 export function Field({ label, error, hint, children }: { label: string; error?: string; hint?: ReactNode; children: ReactNode }) {

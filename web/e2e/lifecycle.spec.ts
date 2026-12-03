@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { getAddress, parseEther, type Address } from "viem";
 import { fairLaunchFactoryAbi, fairLaunchHookAbi, launchTokenAbi } from "../src/lib/abi";
-import { HOLDER, TRADER, erc20, forkTransport, rpc, warp } from "./chain";
+import { HOLDER, TRADER, erc20, forkTransport, keeperState, rpc, warp } from "./chain";
 import { trade } from "./swap";
 import { injectWallet } from "./wallet";
 import { runKeeper } from "../scripts/keeper.mjs";
@@ -84,7 +84,7 @@ test.describe.serial("lifecycle", () => {
     expect(owed.every((o) => o > 0n)).toBe(true);
     expect(await rpc.readContract({ address: token, abi: launchTokenAbi, functionName: "claimable", args: [vault] })).toBe(0n);
     const before = await Promise.all([HOLDER, BUYER].map((h) => bal(WHYPE, h)));
-    const run = await runKeeper({ client: rpc, factory: FACTORY, account: KEEPER, transport: forkTransport(), minPayout: 1n, log: () => {} });
+    const run = await runKeeper({ client: rpc, factory: FACTORY, account: KEEPER, transport: forkTransport(), state: keeperState(), minPayout: 1n, log: () => {} });
     expect(run.errors).toEqual([]);
     expect(await bal(WHYPE, HOLDER)).toBe(before[0] + owed[0]);
     expect(await bal(WHYPE, BUYER)).toBe(before[1] + owed[1]);

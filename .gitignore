@@ -46,3 +46,6 @@ Thumbs.db
 # Deployment dry runs and local rehearsals (the mainnet record deployments/99901.json is committed)
 deployments/*.plan.json
 deployments/rehearsal-*.json
+
+# Local QA evidence: real-wallet runs, test tokens, QA wallets, transaction hashes, screenshots. Never commit.
+qa-local/

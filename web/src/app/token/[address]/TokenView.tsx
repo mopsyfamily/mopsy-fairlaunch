@@ -5,13 +5,14 @@ import { useParams } from "next/navigation";
 import { useRef } from "react";
 import gsap from "gsap";
 import { useGSAP } from "@gsap/react";
-import { getAddress, isAddress, type Address } from "viem";
+import { formatUnits, getAddress, isAddress, type Address } from "viem";
 import { useAccount, useReadContracts } from "wagmi";
 import { PriceChart } from "@/components/PriceChart";
-import { Addr, Figure, NotDeployed, Notice, Skeleton, TxButton, Words } from "@/components/ui";
+import { Addr, Exact, Figure, NotDeployed, Notice, Skeleton, TxButton, Words } from "@/components/ui";
 import { fairLaunchHookAbi, launchTokenAbi, permanentLPLockerAbi, vestingVaultAbi } from "@/lib/abi";
 import { FACTORY, V4, chain, explorer } from "@/lib/chain";
-import { positionManagerAbi } from "@/lib/external";
+import { positionManagerAbi, stateViewAbi } from "@/lib/external";
+import { collectibleFees, positionSalt, positionTicks, sci } from "@/lib/lp";
 import { usePriceHistory, useTokenLinks } from "@/lib/history";
 import { VerifiedImage } from "@/components/VerifiedImage";
 import { useHypeUsd } from "@/lib/price";
@@ -105,6 +106,33 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
     query: { enabled: !!address, select: strictReads },
   });
   const [pending, pendingHolders, rewardsTotal, eligible, lockedLiq, liveLiq] = (live.data?.map((r) => r.result) ?? []) as (bigint | undefined)[];
+
+  // Collectible LP fees, read-only: the position's tick range (fixed), then its fee growth now vs. at the last collect.
+  // Same formula the PoolManager applies when the locker collects, so the preview is exact at the block it was read.
+  const posInfo = useReadContracts({
+    contracts: [{ address: V4.positionManager, abi: positionManagerAbi, functionName: "getPoolAndPositionInfo", args: [l.positionId] }] as const,
+    query: { select: strictReads, staleTime: Infinity },
+  });
+  const pos = posInfo.data?.[0]?.result as readonly [{ currency0: Address }, bigint] | undefined;
+  const ticks = pos ? positionTicks(pos[1]) : undefined;
+  const lpRead = useReadContracts({
+    contracts: ticks
+      ? ([
+          { address: V4.stateView, abi: stateViewAbi, functionName: "getPositionInfo", args: [l.poolId, V4.positionManager, ticks.tickLower, ticks.tickUpper, positionSalt(l.positionId)] },
+          { address: V4.stateView, abi: stateViewAbi, functionName: "getFeeGrowthInside", args: [l.poolId, ticks.tickLower, ticks.tickUpper] },
+        ] as const)
+      : [],
+    query: { enabled: !!ticks, select: strictReads, refetchInterval: 15_000 },
+  });
+  const lpFees = (() => {
+    const [p, g] = (lpRead.data?.map((r) => r.result) ?? []) as [(readonly [bigint, bigint, bigint])?, (readonly [bigint, bigint])?];
+    if (!pos || !p || !g) return undefined;
+    const fee0 = collectibleFees(g[0], p[1], p[0]);
+    const fee1 = collectibleFees(g[1], p[2], p[0]);
+    const tokenIs0 = getAddress(pos[0].currency0) === getAddress(l.token);
+    return { token: tokenIs0 ? fee0 : fee1, quote: tokenIs0 ? fee1 : fee0 };
+  })();
+  const nothingToCollect = lpFees !== undefined && lpFees.token === 0n && lpFees.quote === 0n;
   const [bal, claimable] = (mine.data?.map((r) => r.result) ?? []) as (bigint | undefined)[];
 
   // The creator's launch lock, if any: one vault schedule, recorded in the launch.
@@ -118,6 +146,7 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
     live.refetch();
     mine.refetch();
     scheds.refetch();
+    lpRead.refetch();
     history.refetch();
     refetch();
   };
@@ -191,8 +220,12 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
               zero-liquidity decrease, so it cannot touch principal.
             </p>
             <dl className="mt-6 grid gap-6 sm:grid-cols-3">
-              <Figure label="Liquidity at launch" value={lockedLiq?.toString() ?? "…"} />
-              <Figure label="Liquidity now" value={liveLiq?.toString() ?? "…"} note={intact ? "intact, read live from the PositionManager" : undefined} />
+              <Figure label="Liquidity at launch" value={lockedLiq === undefined ? "…" : <Exact shown={sci(lockedLiq)} exact={lockedLiq.toString()} label="liquidity at launch" />} note="v4 liquidity units, not tokens" />
+              <Figure
+                label="Liquidity now"
+                value={liveLiq === undefined ? "…" : <Exact shown={sci(liveLiq)} exact={liveLiq.toString()} label="liquidity now" />}
+                note={intact ? "intact, read live from the PositionManager" : undefined}
+              />
               <Figure label="Tokens seeded" value={fmt(l.liquidityTokens, 18, 2)} note={`${l.burnedDust.toString()} wei rounding dust burned`} />
             </dl>
             <p className="mt-6 text-[13px] text-text-3">
@@ -208,6 +241,22 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
             <dl className="mt-6 grid gap-6 sm:grid-cols-2">
               <Figure label={`Waiting · ${row.quoteSymbol}`} value={fmt(pending, qd, 6)} note={`${fmt(pendingHolders, qd, 6)} already owed to holders`} />
               <Figure label={`Credited to holders · ${row.quoteSymbol}`} value={fmt(rewardsTotal, qd, 6)} note={`${fmt(eligible, 18, 0)} tokens earning`} />
+              <div className="sm:col-span-2">
+                <dt className="label">LP fees ready to collect</dt>
+                {lpFees === undefined ? (
+                  <dd className="mt-2 text-[13px] text-text-3">{lpRead.isError || posInfo.isError ? "Couldn't read the position's fees right now." : "Reading the position…"}</dd>
+                ) : (
+                  <>
+                    <dd className="num mt-2 flex flex-wrap gap-x-6 gap-y-1 text-[18px] leading-tight">
+                      <Exact shown={`${fmt(lpFees.token, 18, 4)} ${row.symbol ?? ""}`} exact={formatUnits(lpFees.token, 18)} label={`collectible ${row.symbol ?? "token"}`} />
+                      <Exact shown={`${fmt(lpFees.quote, qd, 6)} ${row.quoteSymbol}`} exact={formatUnits(lpFees.quote, qd)} label={`collectible ${row.quoteSymbol}`} />
+                    </dd>
+                    <dd className="mt-1 text-[12.5px] text-text-3">
+                      Earned by the locked position since its last collection, read live. Separate from the liquidity, which never moves.
+                    </dd>
+                  </>
+                )}
+              </div>
             </dl>
             {l.rewardBps > 0 && <RewardRules quote={row.quoteSymbol} />}
             <div className="mt-6 flex flex-wrap gap-4">
@@ -220,6 +269,8 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
               />
               <TxButton
                 label="Collect LP fees"
+                // Exact preview at 0 for both tokens: a collection would transfer nothing and only cost gas.
+                disabled={nothingToCollect}
                 send={() => writeContractAsync({ chainId: chain.id, address: locker, abi: permanentLPLockerAbi, functionName: "collectFees", args: [l.positionId] })}
                 onDone={all}
               />

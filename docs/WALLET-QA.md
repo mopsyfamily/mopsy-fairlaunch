@@ -16,7 +16,7 @@ In the wallet, use a **separate browser profile** with no real accounts in it:
    cast wallet private-key --mnemonic "test test test test test test test test test test test junk" --mnemonic-index 2
    ```
    On the fork each holds 10,000 HYPE; the app wraps HYPE into WHYPE when you buy.
-3. Wallet-specific setup, learned in the 2026-12-03 real-wallet run (MetaMask 13.59.0, Rabby 0.94.18):
+3. Wallet-specific setup (MetaMask 13, Rabby 0.94):
    - **Rabby already knows Elysium (99901) and uses its own mainnet node for it**, ignoring the site's suggested
      network. Before signing anything on the fork, set Rabby → Settings → Modify RPC URL → Elysium →
      `http://127.0.0.1:8545`, then check that Rabby shows the fork balance (10,000 HYPE), not your mainnet balance.
@@ -64,7 +64,7 @@ These follow from how the features work. They need checking in real wallets beca
 - **Smart-contract wallets.** Safe, ERC-4337 accounts and EIP-7702 batches call the factory from a contract. The launch works, but the app does not show its links: links count only for a direct call from the recorded creator. Documented in `docs/TOKEN-LINKS.md`.
 - **Gas edits.** A user who lowers the suggested gas limit can make a swap run out of gas. Settling the reward stream costs about 12k more gas once time has passed since the last settlement. Third-party frontends and bots that send a raw estimate with no margin have the same risk.
 - **MetaMask 13 and a network added after connecting.** If Elysium is added through "Switch to Elysium" after the
-  site connected, MetaMask 13.59 lists it as permitted but refuses every send with error 4100 (traced: the request
+  site connected, MetaMask 13 lists it as permitted but refuses every send with error 4100 (traced: the request
   reaches MetaMask's own provider with correct fields; Rabby, wagmi and the app are not involved). The app recovers:
   on 4100 it asks MetaMask for account access again (one extra "Connect this website" prompt) and retries once;
   4100 means nothing was sent, so nothing is sent twice. If that fails too, it says to disconnect and reconnect.

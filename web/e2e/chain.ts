@@ -19,6 +19,14 @@ export const forkTransport = () => http(FORK_RPC, { timeout: 60_000 });
 export const rpc = createPublicClient({ chain, transport: forkTransport() });
 export const anvil = createTestClient({ chain, mode: "anvil", transport: forkTransport() });
 
+/**
+ * Keeper state for a fresh pass on a fork of mainnet: the factory scan starts at its deployment block (15,923,190),
+ * as a real keeper's saved state would, not at block 0, which would relay ~16M blocks of log queries to the public
+ * RPC. Factories deployed later (DeployLocal) are found too: the scan just starts earlier than needed.
+ */
+export const FACTORY_DEPLOY_BLOCK = 15_923_190n;
+export const keeperState = () => ({ version: 1, factoryScannedTo: FACTORY_DEPLOY_BLOCK - 1n, launchBlocks: {}, tokens: {} });
+
 // anvil's public test accounts (unlocked on the fork).
 export const TRADER: Address = getAddress("0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc"); // #2
 export const HOLDER: Address = getAddress("0x90f79bf6eb2c4f870365e785982e1f101e93b906"); // #3

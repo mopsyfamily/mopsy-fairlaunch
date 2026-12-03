@@ -1,7 +1,7 @@
 import { expect, test, type BrowserContext, type Page, type Request } from "@playwright/test";
 import { createWalletClient, getAddress, parseEther, parseAbi, type Address } from "viem";
 import { fairLaunchFactoryAbi, fairLaunchHookAbi, launchTokenAbi, protocolFeeVaultAbi, vestingVaultAbi } from "../src/lib/abi";
-import { HOLDER, TRADER, erc20, forkTransport, rpc, txDiagnostics, warp } from "./chain";
+import { HOLDER, TRADER, erc20, forkTransport, keeperState, rpc, txDiagnostics, warp } from "./chain";
 import { injectWallet, permissionRequests, rejectNextTx, sendLog, sentCount, unauthorizeSends } from "./wallet";
 import { runKeeper } from "../scripts/keeper.mjs";
 
@@ -24,6 +24,7 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
   let A: Page; // TRADER: creator, trader, holder
   const errorsA: string[] = [];
   let fair: Address;
+  let fairId: bigint; // not 0 on a fork of mainnet once real launches exist
   let flex: Address;
 
   test.beforeAll(async ({ browser }) => {
@@ -97,6 +98,7 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     await A.waitForURL(/\/token\/0x[0-9a-fA-F]{40}$/);
     expect(await permissionRequests(A)).toBe(asked + 1);
     fair = getAddress(A.url().split("/token/")[1]);
+    fairId = before;
     expect(await launchCount()).toBe(before + 1n);
     const l = await getLaunch(before);
     expect(l.token).toBe(fair);
@@ -265,7 +267,7 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     expect(owed).toBeGreaterThan(0n);
     // Claiming pulls pending fees out of the PoolManager (hook.distribute), which also pays the fee recipient's
     // share. A is this launch's fee recipient, so A gains its holder rewards plus that pending recipient share.
-    const l = await getLaunch(0n);
+    const l = await getLaunch(fairId);
     const hook = await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "hook" });
     const pending = await rpc.readContract({ address: hook, abi: fairLaunchHookAbi, functionName: "pendingFees", args: [l.poolId] });
     const toHolders = await rpc.readContract({ address: hook, abi: fairLaunchHookAbi, functionName: "pendingHolderFees", args: [l.poolId] });
@@ -282,7 +284,7 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
   });
 
   test("fees move out and the LP lock holds: distribute, collect, principal unchanged", async () => {
-    const l = await getLaunch(0n);
+    const l = await getLaunch(fairId);
     const hook = await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "hook" });
     const liq0 = await rpc.readContract({ address: POSM, abi: posmAbi, functionName: "getPositionLiquidity", args: [l.positionId] });
     await A.goto(`/token/${fair}`);
@@ -292,10 +294,22 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
       await A.getByRole("button", { name: "Send trading fees" }).click();
       await expect.poll(() => rpc.readContract({ address: hook, abi: fairLaunchHookAbi, functionName: "pendingFees", args: [l.poolId] })).toBeLessThanOrEqual(1n);
     }
-    const w0 = await bal(WHYPE, TRADER);
+    // The page previews the collectible LP fees read-only; a collect must transfer exactly that, then show 0 and disable.
+    await A.reload();
+    const exact = async (sym: string) =>
+      (await A.getByRole("button", { name: new RegExp(`^Copy exact collectible ${sym}: `) }).getAttribute("aria-label"))!.split(": ")[1];
+    const [wantToken, wantQuote] = [await exact("FFAIR"), await exact("WHYPE")];
+    expect(parseEther(wantToken) + parseEther(wantQuote)).toBeGreaterThan(0n);
+    const [w0, f0] = [await bal(WHYPE, TRADER), await bal(fair, TRADER)];
     await A.getByRole("button", { name: "Collect LP fees" }).click();
     await expect.poll(() => bal(WHYPE, TRADER)).toBeGreaterThan(w0); // 1% LP fee on the quote side, to the recipient
+    expect((await bal(WHYPE, TRADER)) - w0).toBe(parseEther(wantQuote)); // exactly the preview, to the wei
+    expect((await bal(fair, TRADER)) - f0).toBe(parseEther(wantToken));
     expect(await rpc.readContract({ address: POSM, abi: posmAbi, functionName: "getPositionLiquidity", args: [l.positionId] })).toBe(liq0);
+    // Nothing left to collect: the preview reads 0 for both tokens and the button is off (a second collect would only cost gas).
+    await expect.poll(() => exact("WHYPE")).toBe("0");
+    expect(await exact("FFAIR")).toBe("0");
+    await expect(A.getByRole("button", { name: "Collect LP fees" })).toBeDisabled();
     // The protocol's 0.4% waited apart from the creator's fees. Anyone can sweep it to the fee vault, and anyone can
     // forward the vault's balance, which only ever goes to the treasury Safe, in WHYPE.
     const vault = await rpc.readContract({ address: hook, abi: fairLaunchHookAbi, functionName: "protocolVault" });
@@ -324,14 +338,14 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     const w0 = await bal(WHYPE, HOLDER);
     const keeper = KEEPER; // an unlocked anvil account; it only pays gas
     const k0 = await bal(WHYPE, keeper);
-    const { plan, sent } = await runKeeper({ client: rpc, factory: FACTORY, account: keeper, transport: forkTransport(), minPayout: 1n, log: () => {} });
+    const { plan, sent } = await runKeeper({ client: rpc, factory: FACTORY, account: keeper, transport: forkTransport(), state: keeperState(), minPayout: 1n, log: () => {} });
     expect(sent.some((s) => s.fn === "payout")).toBe(true);
-    expect(plan.launches[0].payable).toBeGreaterThan(0);
+    expect(plan.launches.find((e: { id: bigint }) => e.id === fairId)!.payable).toBeGreaterThan(0); // mainnet's own launches come first on a fork
     expect(await bal(WHYPE, HOLDER)).toBeGreaterThanOrEqual(w0 + owed); // straight into B's wallet
     expect(await rpc.readContract({ address: fair, abi: launchTokenAbi, functionName: "claimable", args: [HOLDER] })).toBe(0n);
     expect(await bal(WHYPE, keeper)).toBe(k0); // the keeper receives nothing
     // A second pass right away finds nothing left to push.
-    const again = await runKeeper({ client: rpc, factory: FACTORY, account: keeper, transport: forkTransport(), minPayout: 1n, log: () => {} });
+    const again = await runKeeper({ client: rpc, factory: FACTORY, account: keeper, transport: forkTransport(), state: keeperState(), minPayout: 1n, log: () => {} });
     expect(again.sent.filter((s) => s.fn === "payout")).toHaveLength(0);
   });
 
@@ -356,7 +370,8 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     await A.getByRole("button", { name: "Launch on Elysium" }).click();
     await A.waitForURL(/\/token\/0x[0-9a-fA-F]{40}$/);
     flex = getAddress(A.url().split("/token/")[1]);
-    const l = await getLaunch(1n);
+    // Its id from the token (a mainnet fork already holds real launches before the test's own).
+    const l = await getLaunch((await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "launchIdOf", args: [flex] })) - 1n);
     expect(l.pureFair).toBe(true);
     expect(l.liquidityBps).toBe(10_000);
     expect(l.initialBuyQuote).toBe(parseEther("0.5"));
@@ -379,10 +394,11 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
   });
 
   test("discovery reads both launches: Explore search and My launches", async () => {
+    const n = await launchCount(); // ours plus any real launches already on the forked chain
     await A.getByRole("link", { name: "Explore" }).first().click();
-    await expect(A.getByText("2 of 2 launches")).toBeVisible();
+    await expect(A.getByText(`${n} of ${n} launches`)).toBeVisible();
     await A.getByLabel("Search").fill("FFLEX");
-    await expect(A.getByText("1 of 2 launches")).toBeVisible();
+    await expect(A.getByText(`1 of ${n} launches`)).toBeVisible();
     await expect(A.getByText("Fork Flex").first()).toBeVisible();
     await A.getByRole("link", { name: "My launches" }).first().click();
     await expect(A.getByText("Created by you · 2")).toBeVisible();

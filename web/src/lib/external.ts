@@ -17,6 +17,8 @@ export const whypeAbi = parseAbi(["function deposit() payable", "function withdr
 export const stateViewAbi = parseAbi([
   "function getSlot0(bytes32 poolId) view returns (uint160 sqrtPriceX96, int24 tick, uint24 protocolFee, uint24 lpFee)",
   "function getLiquidity(bytes32 poolId) view returns (uint128)",
+  "function getPositionInfo(bytes32 poolId, address owner, int24 tickLower, int24 tickUpper, bytes32 salt) view returns (uint128 liquidity, uint256 feeGrowthInside0LastX128, uint256 feeGrowthInside1LastX128)",
+  "function getFeeGrowthInside(bytes32 poolId, int24 tickLower, int24 tickUpper) view returns (uint256 feeGrowthInside0X128, uint256 feeGrowthInside1X128)",
 ]);
 
 export const permit2Abi = parseAbi([
@@ -33,4 +35,7 @@ export const universalRouterAbi = parseAbi([
   "function execute(bytes commands, bytes[] inputs, uint256 deadline) payable",
 ]);
 
-export const positionManagerAbi = parseAbi(["function getPositionLiquidity(uint256 tokenId) view returns (uint128)"]);
+export const positionManagerAbi = parseAbi([
+  "function getPositionLiquidity(uint256 tokenId) view returns (uint128)",
+  `function getPoolAndPositionInfo(uint256 tokenId) view returns (${poolKey} poolKey, uint256 info)`,
+]);

@@ -1,12 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createWalletClient, getAddress, parseEther, type Address } from "viem";
 import { fairLaunchFactoryAbi, fairLaunchHookAbi, launchTokenAbi, protocolFeeVaultAbi } from "../src/lib/abi";
 import { WHYPE } from "../src/lib/chain";
 import { erc20Abi } from "../src/lib/external";
-import { anvil, forkTransport, rpc, warp } from "./chain";
+import { anvil, forkTransport, keeperState, rpc, warp } from "./chain";
 import { trade } from "./swap";
 import { loadState, runKeeper, saveState } from "../scripts/keeper.mjs";
 
@@ -33,7 +33,8 @@ const dir = mkdtempSync(join(tmpdir(), "mopsy-keeper-e2e-"));
 const statePath = join(dir, "state.json");
 const alerts: { level: string; msg: string }[] = [];
 const run = (extra: Record<string, unknown> = {}) => {
-  const state = loadState(statePath); // every pass starts from what the last one saved, as after a restart
+  // Every pass starts from what the last one saved, as after a restart; the first from the factory's deploy block.
+  const state = existsSync(statePath) ? loadState(statePath) : keeperState();
   return runKeeper({
     client: rpc,
     factory: FACTORY,
