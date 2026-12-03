@@ -22,7 +22,9 @@ const offline = process.argv.includes("--offline");
 
 // Anything NEXT_PUBLIC_ is shipped to every browser: no secrets, ever.
 for (const k of Object.keys(env)) {
-  if (k.startsWith("NEXT_PUBLIC_") && /SECRET|PRIVATE|MNEMONIC|PASSWORD|_KEY$/.test(k) && env[k]) {
+  // By name, and by value: a JWT (such as the Pinata key) is a secret whatever the variable is called.
+  const jwt = /^eyJ[\w-]+\.[\w-]+\.[\w-]+$/.test(String(env[k] ?? "").trim());
+  if (k.startsWith("NEXT_PUBLIC_") && env[k] && (/SECRET|PRIVATE|MNEMONIC|PASSWORD|JWT|TOKEN|_KEY$/.test(k) || jwt)) {
     errors.push(`${k} looks like a secret and would be published to every visitor. Remove it.`);
   }
 }
