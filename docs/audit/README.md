@@ -3,7 +3,10 @@
 **Commit to audit:** `89b3ab637a674df60b4f09ceb1cca03b6437ee03` (annotated tag `v1-audit`), the head of `feat/fee-destinations` (PR #18). It
 contains every stacked change from PR #7 through #18 on top of `main` (`5e1e58e`, the live pre-launch website). The
 handoff branch `audit/handoff` adds documentation only, plus one website metadata line; `src/`, `script/` and
-`test/` are byte-identical to the audit commit. Nothing in scope is deployed on mainnet.
+`test/` are byte-identical to the audit commit.
+
+> **Status 2026-12-03:** this exact source is now **deployed on Elysium mainnet** (immutable). The addresses, code
+> hashes and bytecode-match evidence are in [REQUEST.md](REQUEST.md). It was written before deployment.
 
 - **Chain:** Kinetiq Elysium mainnet, chain 99901.
 - **Toolchain:** solc 0.8.26, `via_ir`, optimizer 200 runs, EVM `cancun`, Foundry 1.10.
