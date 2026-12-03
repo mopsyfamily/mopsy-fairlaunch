@@ -1,6 +1,8 @@
 // Production environment check for the MOPSY web build. Run: npm run check:env  (reads .env.production.local,
 // .env.local, then the process environment, like Next.js). Fails with every problem listed; prints no values except
-// public identifiers. Network checks (chain id, factory code) need the RPCs to answer.
+// public identifiers. Network checks (chain id, factory code, hook, owner) go to BUILD_RPC_URL, a server-only
+// endpoint (default: the public Elysium RPC); the browser RPCs in NEXT_PUBLIC_RPC_URL are checked offline only and
+// never contacted here, because an origin-restricted key rightly refuses a server without a browser Origin.
 //   --offline   skip the network checks
 import { existsSync, readFileSync } from "node:fs";
 import { getAddress, keccak256 } from "viem";
@@ -15,6 +17,7 @@ for (const f of files.slice().reverse()) {
   }
 }
 Object.assign(env, Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("NEXT_PUBLIC_"))));
+const PUBLIC_RPC = "https://rpc.elysium.kinetiq.xyz";
 
 const errors = [];
 const notes = [];
@@ -38,7 +41,7 @@ else if (prelaunch) notes.push("pre-launch build: no factory, every page says MO
 else if (!/^0x[0-9a-fA-F]{40}$/.test(factory))
   errors.push("NEXT_PUBLIC_FACTORY must be the deployed factory address (deployments/99901.json). Before deployment, set MOPSY_PRELAUNCH=1 instead.");
 
-const rpcs = (env.NEXT_PUBLIC_RPC_URL || "https://rpc.elysium.kinetiq.xyz").split(",").map((s) => s.trim()).filter(Boolean);
+const rpcs = (env.NEXT_PUBLIC_RPC_URL || PUBLIC_RPC).split(",").map((s) => s.trim()).filter(Boolean);
 for (const u of rpcs) {
   let url;
   try {
@@ -53,6 +56,24 @@ for (const u of rpcs) {
   }
 }
 if (!env.NEXT_PUBLIC_RPC_URL) notes.push("NEXT_PUBLIC_RPC_URL is unset: the public, rate-limited Elysium RPC will serve every visitor.");
+
+// The build's own RPC: server-only (no NEXT_PUBLIC_ prefix, never referenced by app code, so never in a bundle).
+// https, except a loopback address for a local fork. Only its host is ever printed.
+if (env.NEXT_PUBLIC_BUILD_RPC_URL) errors.push("NEXT_PUBLIC_BUILD_RPC_URL would publish the build RPC to every visitor. Use BUILD_RPC_URL.");
+const buildRpcs = [];
+for (const u of (process.env.BUILD_RPC_URL || env.BUILD_RPC_URL || PUBLIC_RPC).split(",").map((s) => s.trim()).filter(Boolean)) {
+  let url;
+  try {
+    url = new URL(u);
+  } catch {
+    errors.push("BUILD_RPC_URL entry is not a URL.");
+    continue;
+  }
+  const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) errors.push(`BUILD_RPC_URL ${url.host} must use https.`);
+  else buildRpcs.push(u);
+}
+notes.push(`build checks via ${buildRpcs.map((u) => new URL(u).host).join(", ") || "(none)"}; browser RPCs are not contacted at build time.`);
 
 // Wallet connection is browser wallets only; leftover Privy/WalletConnect ids would do nothing.
 for (const k of ["NEXT_PUBLIC_PRIVY_APP_ID", "NEXT_PUBLIC_PRIVY_CLIENT_ID", "NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID"]) {
@@ -81,7 +102,7 @@ async function rpc(url, method, params = []) {
 }
 
 if (!offline) {
-  for (const u of rpcs) {
+  for (const u of buildRpcs) {
     const host = (() => {
       try {
         return new URL(u).host;
@@ -98,7 +119,7 @@ if (!offline) {
         else {
           // A MOPSY factory answers hook() with a non-zero address and launchCount() with a number.
           const call = (data) => rpc(u, "eth_call", [{ to: factory, data }, "latest"]).catch(() => "0x");
-          const [hook, count] = await Promise.all([call("0x7f5a7c7b"), call("0x27cca59f")]);
+          const [hook, count, owner] = await Promise.all([call("0x7f5a7c7b"), call("0x27cca59f"), call("0x8da5cb5b")]);
           if (hook.length !== 66 || /^0x0*$/.test(hook) || count.length !== 66) {
             errors.push(`NEXT_PUBLIC_FACTORY on ${host} is not a MOPSY factory (no hook() / launchCount()).`);
           } else notes.push(`factory hook 0x${hook.slice(26)}, ${BigInt(count)} launch(es).`);
@@ -106,6 +127,9 @@ if (!offline) {
           if (record && keccak256(code) !== record.factoryCodehash) errors.push(`Factory code on ${host} differs from the verified record.`);
           if (record && hook.length === 66 && getAddress(`0x${hook.slice(26)}`) !== getAddress(record.hook))
             errors.push(`Factory on ${host} points at hook 0x${hook.slice(26)}, not the verified ${record.hook}.`);
+          // Ownership: still the owner Safe recorded at verification.
+          if (record && (owner.length !== 66 || getAddress(`0x${owner.slice(26)}`) !== getAddress(record.owner)))
+            errors.push(`Factory owner on ${host} is ${owner.length === 66 ? `0x${owner.slice(26)}` : "unreadable"}, not the verified ${record.owner}.`);
         }
       }
     } catch (e) {

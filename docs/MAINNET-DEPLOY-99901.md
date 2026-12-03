@@ -138,7 +138,8 @@ Vercel project `modesenyapszn` (team `gonzlabs`, root directory `web`). It is **
 | Production variable | Value | Notes |
 |---|---|---|
 | `NEXT_PUBLIC_FACTORY` | `0xbBc63EC1fd469FFa18551B68Ce5B876297013C8B` | must equal `deployments/99901.json`; the build refuses anything else |
-| `NEXT_PUBLIC_RPC_URL` | your dedicated `https://` Elysium endpoint | public by design; restrict its key to `https://modesenyapszn.vercel.app` at the provider |
+| `NEXT_PUBLIC_RPC_URL` | your dedicated `https://` Elysium endpoint | public by design; restrict its key to `https://modesenyapszn.vercel.app` at the provider. The build never contacts it |
+| `BUILD_RPC_URL` | leave unset (default `https://rpc.elysium.kinetiq.xyz`) | server-only; the build's chain, factory code, hook and owner checks use it. Only set it to an endpoint that answers servers |
 | `PINATA_JWT` | Pinata scoped JWT, `pinFileToIPFS` only ([PINATA.md](PINATA.md)) | **server only, sensitive**; never `NEXT_PUBLIC_` (the build refuses it) |
 | `MOPSY_PRELAUNCH` | **delete from Production** | keep it on Preview so previews stay "not live" |
 | `NEXT_PUBLIC_IPFS_GATEWAY`, `UPLOAD_LIMIT_PER_HOUR`, `UPLOAD_LIMIT_TOTAL_PER_HOUR` | optional | defaults: `https://ipfs.io`, 10, 300 |
