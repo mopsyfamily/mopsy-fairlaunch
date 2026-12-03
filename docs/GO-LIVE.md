@@ -73,7 +73,7 @@ From a clean export of that commit, so that no local files are uploaded:
 
 ```powershell
 New-Item -ItemType Directory -Force $env:TEMP\mopsy-release | Out-Null
-git archive --format=tar <commit> | tar -x -C $env:TEMP\mopsy-release; cd $env:TEMP\mopsy-release
+git archive --format=tar -o $env:TEMP\mopsy-release.tar <commit>; tar -xf $env:TEMP\mopsy-release.tar -C $env:TEMP\mopsy-release; cd $env:TEMP\mopsy-release
 vercel link --project modesenyapszn --scope gonzlabs; vercel deploy --prod   # the build runs check:env and refuses any mismatch
 ```
 

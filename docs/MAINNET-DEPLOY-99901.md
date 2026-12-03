@@ -147,7 +147,7 @@ Commands (run by you, after GO #2). Each `env add` prompts for the value, so no 
 
 ```powershell
 New-Item -ItemType Directory -Force $env:TEMP\mopsy-release | Out-Null
-git archive --format=tar main | tar -x -C $env:TEMP\mopsy-release; cd $env:TEMP\mopsy-release\web
+git archive --format=tar -o $env:TEMP\mopsy-release.tar main; tar -xf $env:TEMP\mopsy-release.tar -C $env:TEMP\mopsy-release; cd $env:TEMP\mopsy-release   # repo root: the projects Root Directory is web
 npx vercel link --yes --project modesenyapszn --scope gonzlabs
 npx vercel env add NEXT_PUBLIC_FACTORY --environment production --no-sensitive
 npx vercel env add NEXT_PUBLIC_RPC_URL --environment production --no-sensitive
