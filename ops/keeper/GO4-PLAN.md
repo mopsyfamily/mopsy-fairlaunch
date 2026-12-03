@@ -22,10 +22,34 @@ Still to verify, on the VPS itself:
 - that the hardened unit actually starts;
 - a dry run as the service user.
 
+## VPS preflight (2026-12-03, read-only)
+
+The VPS was reached over SSH with key authentication, and its host key matched the operator's `known_hosts` entry.
+Host address, provider, login and key details are kept out of this repository.
+
+| Check | Result |
+|---|---|
+| OS, systemd | Ubuntu LTS with systemd |
+| Node | 24.22.1 at `/usr/bin/node`; npm, rsync, git and curl present. The other projects use the same Node, so don't upgrade it as part of MOPSY |
+| Resources | 4 vCPU, 8 GB RAM (6.7 GB available), no swap, disk 81% used with 31 GB free |
+| Clock | NTP synced |
+| Name and path conflicts | none: no `mopsy-keeper` user, `/opt/mopsy`, `/etc/mopsy-keeper` or `mopsy*` units |
+| Elysium RPC from the VPS | reachable (`eth_chainId` = `0x1863d`) |
+| Other projects | Other services share the host (Node, nginx, database). Don't change them as part of MOPSY |
+
+**Getting the code there:** the repository is private, so the VPS gets no GitHub credentials. Copy a `git archive` of
+the reviewed commit over SSH:
+
+```
+git archive --format=tar <commit> | ssh <admin>@<keeper-host> 'mkdir -p <src-dir> && tar -x -C <src-dir>'
+```
+
+`install.sh` then runs from `<src-dir>`. It fetches the npm packages itself, which needs outbound HTTPS to the
+npm registry.
+
 ## Blockers and decisions
 
-1. **VPS access:** this machine has no SSH host configured for it. Give the host and user, and approve the
-   read-only preflight below.
+1. **VPS access:** resolved. The preflight passed (above).
 2. **The keeper's RPC:**
    - **Alchemy's free tier can't serve the keeper.** It allows 10 blocks per `eth_getLogs`, and a 15-minute pass on
      Elysium covers about 8,600 blocks per scanned contract.
@@ -71,7 +95,7 @@ Leave `MIN_PAYOUT_WEI` unset. It then defaults to 10× one holder's gas, about 0
 | # | Step | Who | Approval |
 |---|---|---|---|
 | 1 | **Read-only preflight** (below): OS, systemd version, `/usr/bin/node` ≥ 24, npm, rsync, disk, memory, running services, existing `/opt/mopsy` or `mopsy-keeper` user, clock sync, outbound HTTPS to the RPC | me, over SSH | **yes** (SSH access) |
-| 2 | `git clone` the repository to `<src-dir>` and check out the reviewed commit | me | **yes** |
+| 2 | Copy a `git archive` of the reviewed commit to `<src-dir>` (no credentials on the VPS) | me | **yes** |
 | 3 | `sudo ops/keeper/install.sh`. It creates the system user `mopsy-keeper`, `/opt/mopsy` (code and production dependencies, about 300 MB), `/etc/mopsy-keeper` (env from the example) and 3 unit files, then runs `systemctl daemon-reload` and `systemd-analyze verify`. It **doesn't** enable or start anything, and touches no other service | me | **yes** (root changes) |
 | 4 | Fill `keeper.env` as above, without `KEEPER_MAINNET` | me (no secrets) | with 3 |
 | 5 | `sudo ops/keeper/keeperctl.sh dry-run` as the service user: a mainnet read with nothing sent | me | with 3 |
