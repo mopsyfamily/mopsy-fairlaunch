@@ -60,7 +60,7 @@ Use the production site, a real wallet, and no transactions (D3 covers the one r
 
 ### What needs a person, and what is already automated
 
-The browser suite (`web/e2e`, 35 tests) drives the same flows with a scripted EIP-1193 wallet: connect, reject, network switch, account switch, launch (both modes, with links and custom supply), buy, sell, claim, release, RPC outage, double-click and reload recovery. It cannot check what only real wallet software shows or does:
+The browser suite (`web/e2e`) drives the same flows with a scripted EIP-1193 wallet: connect, reject, network switch, account switch, launch (both modes, with links and custom supply), buy, sell, claim, release, RPC outage, double-click and reload recovery. It cannot check what only real wallet software shows or does:
 - the wallet's own prompts: unlock, connect, network add/switch, and the transaction confirm screens (rows 1, 2, 6, 14, 15);
 - that MetaMask and Rabby side by side both answer EIP-6963 and both connect (row 3);
 - session restore and disconnect persistence inside the real extension (rows 4, 12);
@@ -69,11 +69,3 @@ The browser suite (`web/e2e`, 35 tests) drives the same flows with a scripted EI
 - phone in-app browsers (Part 2).
 
 Record for each row: wallet name and version, browser, pass/fail, and a screenshot of any confirm screen.
-
-## Part 2: production URL (after deployment)
-
-Use the production site, a real wallet, and no transactions (D3 covers the one real launch):
-- Steps 1–6, 12 and 13 above, on desktop MetaMask and Rabby.
-- On a phone: open `https://modesenyapszn.vercel.app` in the MetaMask or Rabby app's built-in browser. Connect, check the network prompt, and browse Explore, a token page and Portfolio.
-- In a phone's normal browser (no wallet), "Connect wallet" should say to open the page in a wallet app's built-in browser.
-- If the wallet does not know Elysium yet, step 6 must add it with the public RPC `https://rpc.elysium.kinetiq.xyz`, never the site's dedicated endpoint.
