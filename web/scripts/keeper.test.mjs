@@ -72,3 +72,17 @@ test("EIP-7702 delegated wallets are people, not contracts", async () => {
   assert.equal(isContract("0xef010039dd11c243ac4ac250980fa3aea016f73c509f37"), false, "7702 delegation designator");
   assert.equal(isContract("0x6080604052"), true);
 });
+
+test("health check: healthy, held, failing, stale, low balance, missing", async () => {
+  const { health } = await import("./keeper-health.mjs");
+  const now = Date.parse("2026-12-02T12:00:00Z");
+  const ok = { lastSuccess: "2026-12-02T11:50:00Z", consecutiveFailures: 0, sending: true, balanceWei: "100000000000000000", held: null };
+  assert.equal(health(ok, { now }).level, 0);
+  assert.equal(health({ ...ok, held: "gas price above cap" }, { now }).level, 1);
+  assert.equal(health({ ...ok, consecutiveFailures: 1 }, { now }).level, 1);
+  assert.equal(health({ ...ok, consecutiveFailures: 3 }, { now }).level, 2);
+  assert.equal(health({ ...ok, lastSuccess: "2026-12-02T10:00:00Z" }, { now }).level, 2, "older than 3 intervals");
+  assert.equal(health({ ...ok, balanceWei: "1000" }, { now }).level, 2, "gas wallet low");
+  assert.equal(health({ ...ok, sending: false, balanceWei: null }, { now }).level, 0, "dry run: no balance to check");
+  assert.equal(health(undefined, { now }).level, 2);
+});

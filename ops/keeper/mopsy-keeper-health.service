@@ -1,0 +1,19 @@
+# Health check for the MOPSY keeper; run every 5 minutes by mopsy-keeper-health.timer. Reads status.json only.
+[Unit]
+Description=MOPSY keeper health check
+
+[Service]
+Type=oneshot
+User=mopsy-keeper
+Group=mopsy-keeper
+WorkingDirectory=/opt/mopsy/web
+EnvironmentFile=/etc/mopsy-keeper/keeper.env
+Environment=KEEPER_DIR=/var/lib/mopsy-keeper
+ExecStart=/usr/bin/node scripts/keeper-health.mjs --alert
+# A warning or critical result exits 1 or 2: visible in `systemctl status`, and alerted to ALERT_WEBHOOK_URL.
+SuccessExitStatus=0
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadOnlyPaths=/var/lib/mopsy-keeper

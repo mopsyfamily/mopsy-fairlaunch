@@ -162,9 +162,20 @@ export async function runKeeper(opts) {
         const fresh = [];
         for (const ev of await logs(client, { address: l.token, event: TRANSFER }, start, head, chunk)) {
           const to = getAddress(ev.args.to);
-          if (!seen.has(to)) (seen.add(to), fresh.push(to));
+          if (!seen.has(to)) {
+            seen.add(to);
+            fresh.push(to);
+          }
         }
-        for (const h of fresh) if (isContract(await client.getCode({ address: h }))) t.contracts.push(h);
+        // In parallel chunks: one request per holder, sequentially, took minutes at 10k holders (stress test).
+        // With a batching transport (keeper.mjs) each chunk is a single HTTP request.
+        for (let i = 0; i < fresh.length; i += 100) {
+          const part = fresh.slice(i, i + 100);
+          const codes = await Promise.all(part.map((h) => client.getCode({ address: h })));
+          part.forEach((h, k) => {
+            if (isContract(codes[k])) t.contracts.push(h);
+          });
+        }
         t.holders.push(...fresh);
         t.scannedTo = head;
       }

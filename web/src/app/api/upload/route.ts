@@ -7,7 +7,13 @@
  */
 import { RateLimiter, checkUpload } from "@/lib/image";
 
-const PINATA = "https://api.pinata.cloud/pinning/pinFileToIPFS";
+// Overridable only to point tests at a local mock (scripts/upload-check.mjs); anything else must be https.
+const PINATA = (() => {
+  const u = process.env.PINATA_API_URL;
+  if (!u) return "https://api.pinata.cloud/pinning/pinFileToIPFS";
+  const url = new URL(u);
+  return url.protocol === "https:" || ["127.0.0.1", "localhost"].includes(url.hostname) ? u : "https://api.pinata.cloud/pinning/pinFileToIPFS";
+})();
 const limiter = new RateLimiter(Number(process.env.UPLOAD_LIMIT_PER_HOUR ?? 10), Number(process.env.UPLOAD_LIMIT_TOTAL_PER_HOUR ?? 300), 3_600_000);
 
 const json = (status: number, body: object, extra: Record<string, string> = {}) =>

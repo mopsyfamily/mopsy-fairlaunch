@@ -43,6 +43,7 @@ next-env.d.ts
 
 # E2E build against a local Elysium fork, and Playwright output
 /.next-e2e*/
+/.next-upload/
 /test-results/
 /playwright-report/
 /e2e/.snapshot

@@ -279,6 +279,8 @@ To use the official logo, request written permission from Hyper Foundation (noti
 
 ## Image uploads
 
+Step-by-step setup (restricted key, Vercel secret, firewall rule): [PINATA.md](PINATA.md).
+
 `/api/upload` pins token images to IPFS through Pinata. It is off until `PINATA_JWT` is set, and it's always off on
 the pre-launch site.
 

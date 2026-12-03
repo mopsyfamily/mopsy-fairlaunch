@@ -91,7 +91,9 @@ async function main() {
   if (!factory) throw new Error("FACTORY is required");
   const rpcUrl = env.RPC_URL ?? "https://rpc.elysium.kinetiq.xyz";
   const loop = process.argv.includes("--loop");
-  const gate = sendAllowed({ rpcUrl, send: process.argv.includes("--send"), key: env.KEEPER_PRIVATE_KEY, mainnetFlag: env.KEEPER_MAINNET });
+  // The key: KEEPER_PRIVATE_KEY_FILE (a systemd credential, ops/keeper) or KEEPER_PRIVATE_KEY. Never logged.
+  const key = env.KEEPER_PRIVATE_KEY_FILE ? readFileSync(env.KEEPER_PRIVATE_KEY_FILE, "utf8").trim() : env.KEEPER_PRIVATE_KEY;
+  const gate = sendAllowed({ rpcUrl, send: process.argv.includes("--send"), key, mainnetFlag: env.KEEPER_MAINNET });
   if (process.argv.includes("--send") && !gate.ok) throw new Error(gate.why);
   const interval = Number(env.KEEPER_INTERVAL_SEC ?? 900) * 1000;
   const dir = env.KEEPER_DIR ?? ".keeper";
@@ -100,8 +102,9 @@ async function main() {
   const release = acquireLock(env.KEEPER_LOCK ?? `${dir}/keeper.lock`, Math.max(interval * 2, 30 * 60_000));
   if (!release) throw new Error("another keeper holds the lock; exiting");
   const alert = alerter(env.ALERT_WEBHOOK_URL);
-  const client = createPublicClient({ transport: http(rpcUrl, { timeout: 60_000, retryCount: 3 }) });
-  const account = gate.ok ? privateKeyToAccount(env.KEEPER_PRIVATE_KEY) : undefined;
+  // JSON-RPC batching: parallel reads (holder code checks) go out as one HTTP request per batch.
+  const client = createPublicClient({ transport: http(rpcUrl, { timeout: 60_000, retryCount: 3, batch: { batchSize: 100 } }) });
+  const account = gate.ok ? privateKeyToAccount(/** @type {`0x${string}`} */ (key)) : undefined;
   let stop = false;
   for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => ((stop = true), console.log(`[keeper] ${sig}: finishing this pass`)));
 
