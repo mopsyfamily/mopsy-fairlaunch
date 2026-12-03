@@ -79,7 +79,9 @@ export function alerter(webhook, log = console.error) {
     log(`[keeper ${level}] ${msg}`);
     if (!webhook) return;
     const text = `MOPSY keeper ${level.toUpperCase()}: ${msg}`;
-    await fetch(webhook, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, content: text, level, data }) }).catch(
+    // A refused webhook (wrong or deleted URL, rate limit) must show in the journal, not fail silently.
+    await fetch(webhook, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, content: text, level, data }) }).then(
+      (r) => r.ok || log(`[keeper] alert webhook refused: HTTP ${r.status}`),
       (e) => log(`[keeper] alert webhook failed: ${e.message}`),
     );
   };

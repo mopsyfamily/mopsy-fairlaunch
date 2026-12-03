@@ -65,6 +65,15 @@ test("alerts reach the webhook", async () => {
   assert.equal(got[0].content, got[0].text, "Discord reads `content`, Slack reads `text`");
 });
 
+test("a webhook that refuses the alert is logged, not silent", async () => {
+  const server = createServer((req, res) => req.on("data", () => {}).on("end", () => ((res.statusCode = 404), res.end())));
+  await new Promise((r) => server.listen(0, r));
+  const lines = [];
+  await alerter(`http://127.0.0.1:${server.address().port}/hook`, (l) => lines.push(l))("warn", "test");
+  server.close();
+  assert.ok(lines.some((l) => /alert webhook refused: HTTP 404/.test(l)), lines.join(" | "));
+});
+
 test("EIP-7702 delegated wallets are people, not contracts", async () => {
   const { isContract } = await import("../keeper/core.mjs");
   assert.equal(isContract(undefined), false);
