@@ -3,7 +3,6 @@ pragma solidity 0.8.26;
 
 import "./Base.t.sol";
 import {PoolId} from "@uniswap/v4-core/src/types/PoolId.sol";
-import {PermanentLPLocker} from "../src/PermanentLPLocker.sol";
 import {VestingVault} from "../src/VestingVault.sol";
 import {IERC721} from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 
@@ -32,7 +31,6 @@ contract IntegrationLinksRewardsForkTest is ForkBase {
         (uint256 id, LaunchToken t) = _launchWithLinks(p);
         FairLaunchFactory.Launch memory l = factory.getLaunch(id);
         PoolId pid = l.poolId;
-        PermanentLPLocker locker = factory.locker();
 
         // Swaps: alice and bob buy, bob sells part; holder shares stream, nothing is credited instantly.
         _fundWhype(alice, 10 ether);
@@ -53,11 +51,10 @@ contract IntegrationLinksRewardsForkTest is ForkBase {
         assertEq(IERC20(Elysium.WHYPE).balanceOf(alice) - w0, owedAlice, "claim paid in WHYPE");
         assertLe(t.claimable(alice) + t.claimedRewards(alice) + t.claimable(bob), t.totalRewardsReceived(), "conserved");
 
-        // LP: fees collect to the recipient, principal stays locked forever.
-        uint256 r0 = IERC20(Elysium.WHYPE).balanceOf(feeRecipient);
-        vm.prank(eve);
-        locker.collectFees(l.positionId);
-        assertGt(IERC20(Elysium.WHYPE).balanceOf(feeRecipient), r0, "LP fees collected");
+        // LP: fees collect to the protocol's Recipient Wallet, principal stays locked forever.
+        uint256 r0 = IERC20(Elysium.WHYPE).balanceOf(lpRecipient);
+        _collect(l.positionId);
+        assertGt(IERC20(Elysium.WHYPE).balanceOf(lpRecipient), r0, "LP fees collected");
         assertEq(posm.getPositionLiquidity(l.positionId), l.liquidity, "principal untouched");
         assertEq(IERC721(address(posm)).ownerOf(l.positionId), address(locker), "position still locked");
 

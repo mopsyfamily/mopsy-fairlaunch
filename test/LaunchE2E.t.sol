@@ -17,7 +17,7 @@ import {Actions} from "@uniswap/v4-periphery/src/libraries/Actions.sol";
 import {FairLaunchFactory} from "../src/FairLaunchFactory.sol";
 import {FairLaunchHook} from "../src/FairLaunchHook.sol";
 import {LaunchToken} from "../src/LaunchToken.sol";
-import {PermanentLPLocker} from "../src/PermanentLPLocker.sol";
+import {ProtocolLPLocker} from "../src/ProtocolLPLocker.sol";
 import {VestingVault} from "../src/VestingVault.sol";
 import {Elysium} from "../src/Elysium.sol";
 
@@ -42,11 +42,10 @@ contract LaunchE2ETest is ForkBase {
         assertEq(t.balanceOf(address(factory)), 0);
         assertEq(t.balanceOf(creator), 0, "creator gets nothing in Pure Fair");
 
-        PermanentLPLocker locker = factory.locker();
         assertEq(IERC721(address(posm)).ownerOf(l.positionId), address(locker), "locker owns the position");
         assertEq(posm.getPositionLiquidity(l.positionId), l.liquidity);
         assertEq(locker.lockedLiquidity(l.positionId), l.liquidity);
-        assertEq(locker.feeRecipient(l.positionId), feeRecipient);
+        assertEq(locker.feeRecipient(), lpRecipient, "LP fees go to the protocol");
 
         (, int24 tick,,) = pm.getSlot0(l.poolId);
         assertEq(tick, l.token < l.quote ? START_TICK : -START_TICK, "opens at the configured price");
@@ -236,19 +235,20 @@ contract LaunchE2ETest is ForkBase {
     function test_lp_feeCollectionKeepsPrincipal() public {
         (uint256 id, LaunchToken t) = _launch(_params(WHYPE));
         FairLaunchFactory.Launch memory l = factory.getLaunch(id);
-        PermanentLPLocker locker = factory.locker();
         _fundWhype(alice, 5 ether);
         _swap(alice, id, true, -5 ether);
         _swap(alice, id, false, -int256(t.balanceOf(alice) / 3));
 
-        uint256 w0 = IERC20(WHYPE).balanceOf(feeRecipient);
-        uint256 t0 = t.balanceOf(feeRecipient);
-        vm.prank(eve); // anyone may trigger; proceeds go to the fixed recipient
-        locker.collectFees(l.positionId);
-        uint256 lpFeeQuote = IERC20(WHYPE).balanceOf(feeRecipient) - w0;
+        uint256 w0 = IERC20(WHYPE).balanceOf(lpRecipient);
+        uint256 t0 = t.balanceOf(lpRecipient);
+        uint256 creatorW = IERC20(WHYPE).balanceOf(feeRecipient);
+        _collect(l.positionId);
+        uint256 lpFeeQuote = IERC20(WHYPE).balanceOf(lpRecipient) - w0;
         // 1% LP fee on the 4.9 WHYPE that reached the pool (after the 2% hook fee), rounding down.
         assertApproxEqAbs(lpFeeQuote, 4.9 ether / 100, 1e6);
-        assertGt(t.balanceOf(feeRecipient), t0, "token-side LP fees from the sell");
+        assertGt(t.balanceOf(lpRecipient), t0, "token-side LP fees from the sell");
+        assertEq(IERC20(WHYPE).balanceOf(feeRecipient), creatorW, "creator receives no LP fee");
+        assertEq(IERC20(WHYPE).balanceOf(lpCollector), 0, "the caller receives nothing");
         assertEq(posm.getPositionLiquidity(l.positionId), l.liquidity, "principal untouched");
         assertEq(IERC721(address(posm)).ownerOf(l.positionId), address(locker));
         assertEq(IERC20(WHYPE).balanceOf(address(locker)), 0);
@@ -257,9 +257,8 @@ contract LaunchE2ETest is ForkBase {
     function test_lp_noRemovalTransferOrBypass() public {
         (uint256 id,) = _launch(_params(WHYPE));
         FairLaunchFactory.Launch memory l = factory.getLaunch(id);
-        PermanentLPLocker locker = factory.locker();
         PoolKey memory key = _key(id);
-        address[4] memory actors = [creator, owner, feeRecipient, eve];
+        address[6] memory actors = [creator, owner, feeRecipient, eve, lpCollector, lpRecipient];
         for (uint256 i; i < actors.length; ++i) {
             vm.startPrank(actors[i]);
             vm.expectRevert();
@@ -283,8 +282,8 @@ contract LaunchE2ETest is ForkBase {
         }
         // register is factory-only and one-shot.
         vm.prank(eve);
-        vm.expectRevert(PermanentLPLocker.OnlyFactory.selector);
-        locker.register(l.positionId, eve);
+        vm.expectRevert(ProtocolLPLocker.OnlyFactory.selector);
+        locker.register(l.positionId);
         // Factory owner powers never reach a launched position.
         vm.startPrank(owner);
         factory.setQuoteAsset(WHYPE, false);
@@ -293,7 +292,7 @@ contract LaunchE2ETest is ForkBase {
         vm.warp(vm.getBlockTimestamp() + 3650 days);
         assertEq(IERC721(address(posm)).ownerOf(l.positionId), address(locker));
         assertEq(posm.getPositionLiquidity(l.positionId), l.liquidity);
-        assertEq(locker.feeRecipient(l.positionId), feeRecipient);
+        assertEq(locker.feeRecipient(), lpRecipient);
     }
 
     // ───────────────────────── validation & atomicity ─────────────────────────

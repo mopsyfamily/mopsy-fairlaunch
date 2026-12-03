@@ -7,7 +7,6 @@ import {IERC721} from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 import {PoolId} from "@uniswap/v4-core/src/types/PoolId.sol";
 import {FairLaunchFactory} from "../src/FairLaunchFactory.sol";
 import {LaunchToken} from "../src/LaunchToken.sol";
-import {PermanentLPLocker} from "../src/PermanentLPLocker.sol";
 import {Elysium} from "../src/Elysium.sol";
 
 /// Final review (PR #7 through #16): how the creator's launch buy interacts with fee routing, revenue share, holder
@@ -36,18 +35,18 @@ contract FinalReviewForkTest is ForkBase {
     }
 
     /// The LP position is untouched by the launch buy: same liquidity, still in the locker; its 1% LP fee on the buy
-    /// is collectable to the fee recipient without touching principal.
+    /// is collectable to the protocol's LP Recipient Wallet without touching principal.
     function test_launchBuy_leavesLpPrincipalLocked() public {
         (uint256 id,,) = _launchBuy(_params(WHYPE), 1 ether);
         FairLaunchFactory.Launch memory l = factory.getLaunch(id);
-        PermanentLPLocker locker = factory.locker();
         assertEq(IERC721(address(posm)).ownerOf(l.positionId), address(locker));
         assertEq(posm.getPositionLiquidity(l.positionId), l.liquidity);
-        uint256 r0 = IERC20(WHYPE).balanceOf(feeRecipient);
-        vm.prank(eve);
-        locker.collectFees(l.positionId);
+        uint256 r0 = IERC20(WHYPE).balanceOf(lpRecipient);
+        uint256 c0 = IERC20(WHYPE).balanceOf(feeRecipient);
+        _collect(l.positionId);
         // 1% of what reached the pool after the 2% hook fee: 0.0098 HYPE (v4 rounds fees down by at most a wei).
-        assertApproxEqAbs(IERC20(WHYPE).balanceOf(feeRecipient) - r0, 0.0098 ether, 2);
+        assertApproxEqAbs(IERC20(WHYPE).balanceOf(lpRecipient) - r0, 0.0098 ether, 2);
+        assertEq(IERC20(WHYPE).balanceOf(feeRecipient), c0, "the creator gets no LP fee");
         assertEq(posm.getPositionLiquidity(l.positionId), l.liquidity, "principal unchanged");
     }
 

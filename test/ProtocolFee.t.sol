@@ -255,7 +255,7 @@ contract ProtocolFeeForkTest is ForkBase {
     // ───────────────────────── worked example ─────────────────────────
 
     /// The design's example at the 2% tier, holder share 0%: a 100 WHYPE buy, then a sell. Hook fee and LP fee are
-    /// separate; the treasury gets 0.4% of each trade's gross quote; the LP fee reaches the recipient via the locker.
+    /// separate; the treasury gets 0.4% of each trade's gross quote; the LP fee reaches the protocol LP recipient via the locker.
     function test_workedExample_2pctTier() public {
         FairLaunchFactory.LaunchParams memory p = _params(WHYPE);
         p.buyFeeBps = 200;
@@ -272,19 +272,19 @@ contract ProtocolFeeForkTest is ForkBase {
         assertEq(hook.pendingProtocol(), 0.4 ether);
         assertEq(hook.pendingFees(pid), 1.6 ether);
         uint256 posId = factory.getLaunch(id).positionId;
-        factory.locker().collectFees(posId);
-        assertApproxEqAbs(IERC20(WHYPE).balanceOf(feeRecipient), 0.98 ether, 1e6, "LP fee: 1% of 98");
+        _collect(posId);
+        assertApproxEqAbs(IERC20(WHYPE).balanceOf(lpRecipient), 0.98 ether, 1e6, "LP fee: 1% of 98");
 
         // Sell everything: LP fee in tokens (1% of the tokens sold), hook fee 2% of the pool's WHYPE output.
         uint256 sold = t.balanceOf(alice);
-        uint256 tokBefore = t.balanceOf(feeRecipient);
+        uint256 tokBefore = t.balanceOf(lpRecipient);
         BalanceDelta d = _swap(alice, id, false, -int256(sold));
         uint256 received = uint256(uint128(_q(d, address(t))));
         uint256 sellFee = hook.pendingProtocol() - 0.4 ether + hook.pendingFees(pid) - 1.6 ether;
         assertEq(sellFee, (received + sellFee) * 200 / 10_000, "2% of the gross output");
         assertApproxEqAbs(hook.pendingProtocol() - 0.4 ether, (received + sellFee) * 40 / 10_000, 1);
-        factory.locker().collectFees(posId);
-        assertApproxEqAbs(t.balanceOf(feeRecipient) - tokBefore, sold / 100, 1e6, "LP fee: 1% of tokens sold");
+        _collect(posId);
+        assertApproxEqAbs(t.balanceOf(lpRecipient) - tokBefore, sold / 100, 1e6, "LP fee: 1% of tokens sold");
 
         hook.sweepProtocol();
         assertApproxEqAbs(IERC20(WHYPE).balanceOf(address(feeVault)), 0.4 ether + (received + sellFee) * 40 / 10_000, 1);

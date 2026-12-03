@@ -19,6 +19,8 @@ import {IAllowanceTransfer} from "permit2/src/interfaces/IAllowanceTransfer.sol"
 import {FairLaunchFactory} from "../src/FairLaunchFactory.sol";
 import {FairLaunchHook} from "../src/FairLaunchHook.sol";
 import {ProtocolFeeVault} from "../src/ProtocolFeeVault.sol";
+import {ProtocolLPLocker} from "../src/ProtocolLPLocker.sol";
+import {SocialFeeVault} from "../src/SocialFeeVault.sol";
 import {LaunchToken} from "../src/LaunchToken.sol";
 import {Elysium} from "../src/Elysium.sol";
 
@@ -39,6 +41,8 @@ abstract contract ForkBase is Test {
     FairLaunchFactory factory;
     FairLaunchHook hook;
     ProtocolFeeVault feeVault;
+    SocialFeeVault social;
+    ProtocolLPLocker locker;
     PoolSwapTest router;
 
     address owner = makeAddr("owner");
@@ -48,6 +52,11 @@ abstract contract ForkBase is Test {
     address alice = makeAddr("alice");
     address bob = makeAddr("bob");
     address eve = makeAddr("eve");
+    // v2 roles (placeholders): the LP Admin Wallet, the LP Recipient Wallet, and the social-claim attester key.
+    address lpCollector = makeAddr("lpCollector");
+    address lpRecipient = makeAddr("lpRecipient");
+    uint256 attesterKey = 0xA77E57;
+    address attester = vm.addr(attesterKey);
 
     function setUp() public virtual {
         // FORK_LATEST=true revalidates everything against current mainnet state instead of the pinned block.
@@ -56,17 +65,30 @@ abstract contract ForkBase is Test {
         assertEq(block.chainid, Elysium.CHAIN_ID);
         feeVault = new ProtocolFeeVault(IERC20(Elysium.WHYPE), treasury);
         uint64 nonce = vm.getNonce(address(this));
-        address predicted = vm.computeCreateAddress(address(this), nonce + 1); // hook CREATE2 bumps nonce once
+        // social vault (nonce), hook CREATE2 (nonce + 1), factory (nonce + 2)
+        address predicted = vm.computeCreateAddress(address(this), nonce + 2);
         bytes32 initHash = keccak256(
             abi.encodePacked(
                 type(FairLaunchHook).creationCode, abi.encode(address(pm), predicted, Elysium.WHYPE, address(feeVault))
             )
         );
-        (bytes32 salt,) = Elysium.mineSalt(address(this), initHash);
+        (bytes32 salt, address hookAddr) = Elysium.mineSalt(address(this), initHash);
+        social = new SocialFeeVault(IERC20(Elysium.WHYPE), predicted, hookAddr, owner, attester);
         hook = new FairLaunchHook{salt: salt}(pm, predicted, Elysium.WHYPE, address(feeVault));
-        factory =
-            new FairLaunchFactory(owner, pm, posm, IAllowanceTransfer(Elysium.PERMIT2), hook, Elysium.quoteAssets());
+        assertEq(address(hook), hookAddr);
+        factory = new FairLaunchFactory(
+            owner,
+            pm,
+            posm,
+            IAllowanceTransfer(Elysium.PERMIT2),
+            hook,
+            Elysium.quoteAssets(),
+            social,
+            lpCollector,
+            lpRecipient
+        );
         assertEq(address(factory), predicted);
+        locker = factory.locker();
         router = new PoolSwapTest(pm);
     }
 
@@ -117,6 +139,14 @@ abstract contract ForkBase is Test {
             factory.TICK_SPACING(),
             IHooks(address(hook))
         );
+    }
+
+    /// The Admin Wallet collects one launch's LP fees; they go to the Recipient Wallet.
+    function _collect(uint256 positionId) internal {
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = positionId;
+        vm.prank(lpCollector);
+        locker.collectFees(ids);
     }
 
     function _fundWhype(address to, uint256 amount) internal {
