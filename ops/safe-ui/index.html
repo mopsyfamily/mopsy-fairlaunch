@@ -22,10 +22,13 @@
   #send { background: #b3261e; color: #fff; border: 0; border-radius: 4px; }
   .box { background: #fff; border: 1px solid #ddd; padding: .75rem 1rem; }
   label { display: block; margin: .5rem 0; }
+  .pick { margin-bottom: 1rem; }
+  .pick a[aria-current] { font-weight: 700; color: inherit; text-decoration: none; }
 </style>
 </head>
 <body>
-<h1>Create the MOPSY Owner Safe</h1>
+<nav class="pick">Create: <a href="/?safe=owner" data-pick="owner">Owner Safe</a> · <a href="/?safe=treasury" data-pick="treasury">Treasury Safe</a></nav>
+<h1>Create the MOPSY <span data-label>Owner Safe</span></h1>
 <p class="note">Elysium mainnet (chain 99901), Safe 1.4.1, 2 of 3. This page never asks for a private key or seed phrase,
 and never sends anything on its own: MetaMask asks you to approve the single transaction.</p>
 
@@ -34,7 +37,7 @@ and never sends anything on its own: MetaMask asks you to approve the single tra
 <p>Full transaction data (580 bytes, sent unchanged):</p>
 <textarea id="payload" readonly></textarea>
 
-<h2>2. Connect MetaMask as owner signer 1</h2>
+<h2>2. Connect MetaMask as <span data-signer>owner signer 1</span></h2>
 <button id="connect">Connect MetaMask</button>
 <button id="switch" disabled>Switch to Elysium</button>
 <table id="wallet"></table>
@@ -46,7 +49,7 @@ and never sends anything on its own: MetaMask asks you to approve the single tra
 <h2>4. Send (only after every check passes)</h2>
 <div class="box">
   <label><input type="checkbox" id="ok1" disabled> I compared the signer, the factory address and the data above with the runbook.</label>
-  <label><input type="checkbox" id="ok2" disabled> I understand this creates the Owner Safe on Elysium mainnet and costs about 0.0002 HYPE.</label>
+  <label><input type="checkbox" id="ok2" disabled> I understand this creates the <span data-label>Owner Safe</span> on Elysium mainnet and costs about 0.0002 HYPE.</label>
   <button id="send" disabled>Open MetaMask to sign and send</button>
 </div>
 <table id="result"></table>

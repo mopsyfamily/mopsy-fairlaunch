@@ -1,4 +1,4 @@
-// Local-only server for the Owner Safe creation page. Binds to 127.0.0.1 and serves exactly three files.
+// Local-only server for the Owner/Treasury Safe creation page. Binds to 127.0.0.1 and serves exactly three files.
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -6,15 +6,17 @@ import { fileURLToPath } from "node:url";
 const here = (p) => fileURLToPath(new URL(p, import.meta.url));
 const PORT = Number(process.env.PORT ?? 8787);
 
-// Refuse to start unless the payload in app.js is byte-identical to the audited one in the runbook.
+// Refuse to start unless each payload in app.js is byte-identical to the audited one in the runbook.
 const doc = readFileSync(here("../../docs/WALLET-SETUP-99901.md"), "utf8").replace(/\r/g, "");
-const ownerSection = doc.split(/^## owner Safe /m)[1]?.split(/^## /m)[0] ?? "";
-const docPayload = ownerSection.match(/^```\n(0x1688f0b9[0-9a-f]+)\n```/m)?.[1];
-const app = readFileSync(here("app.js"), "utf8");
-const appPayload = app.match(/const PAYLOAD =\s*"(0x[0-9a-f]+)"/)?.[1];
-if (!docPayload || docPayload !== appPayload) {
-  console.error("REFUSING TO START: app.js payload differs from docs/WALLET-SETUP-99901.md (owner Safe CREATE).");
-  process.exit(1);
+const app = readFileSync(here("app.js"), "utf8").replace(/\r/g, "");
+for (const kind of ["owner", "treasury"]) {
+  const section = doc.split(new RegExp(`^## ${kind} Safe `, "m"))[1]?.split(/^## /m)[0] ?? "";
+  const docPayload = section.match(/^```\n(0x1688f0b9[0-9a-f]+)\n```/m)?.[1];
+  const appPayload = app.split(`\n  ${kind}: {`)[1]?.match(/payload:\s*"(0x[0-9a-f]+)"/)?.[1];
+  if (!docPayload || docPayload !== appPayload) {
+    console.error(`REFUSING TO START: app.js ${kind} payload differs from docs/WALLET-SETUP-99901.md (${kind} Safe CREATE).`);
+    process.exit(1);
+  }
 }
 
 const files = {
@@ -34,5 +36,5 @@ createServer((req, res) => {
   if (!f || req.method !== "GET") return res.writeHead(404, headers).end("not found");
   res.writeHead(200, { ...headers, "Content-Type": f[1] }).end(readFileSync(here(f[0])));
 }).listen(PORT, "127.0.0.1", () => {
-  console.log(`Owner Safe page (payload matches the runbook): http://localhost:${PORT}/`);
+  console.log(`Safe creation page (both payloads match the runbook): http://127.0.0.1:${PORT}/?safe=treasury`);
 });
