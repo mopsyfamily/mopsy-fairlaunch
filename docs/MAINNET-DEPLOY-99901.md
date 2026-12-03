@@ -128,3 +128,39 @@ PROOF-3 (`execTransaction`), to the Owner Safe, from owner signer 1:
 ```
 0x6a761202000000000000000000000000bbc63ec1fd469ffa18551b68ce5b876297013c8b0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000014000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001c0000000000000000000000000000000000000000000000000000000000000004426347c04000000000000000000000000ba876237b0f021a6c6d852d6c26e107997cc5e8100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000820000000000000000000000001923cc2d10457e08584ae7ab3fb528304cdb6268000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000900c4dd49334548e63f5c7ddfb7f57d1fd97558b000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000
 ```
+
+## Website on Elysium mainnet (prepared; GO #2 not given)
+
+Vercel project `modesenyapszn` (team `gonzlabs`, root directory `web`). It is **not connected to git**: merging to
+`main` deploys nothing; production changes only through `vercel deploy --prod`. Today Production and Preview hold only
+`MOPSY_PRELAUNCH`, so the live site is the "not live yet" build.
+
+| Production variable | Value | Notes |
+|---|---|---|
+| `NEXT_PUBLIC_FACTORY` | `0xbBc63EC1fd469FFa18551B68Ce5B876297013C8B` | must equal `deployments/99901.json`; the build refuses anything else |
+| `NEXT_PUBLIC_RPC_URL` | your dedicated `https://` Elysium endpoint | public by design; restrict its key to `https://modesenyapszn.vercel.app` at the provider |
+| `PINATA_JWT` | Pinata scoped JWT, `pinFileToIPFS` only ([PINATA.md](PINATA.md)) | **server only, sensitive**; never `NEXT_PUBLIC_` (the build refuses it) |
+| `MOPSY_PRELAUNCH` | **delete from Production** | keep it on Preview so previews stay "not live" |
+| `NEXT_PUBLIC_IPFS_GATEWAY`, `UPLOAD_LIMIT_PER_HOUR`, `UPLOAD_LIMIT_TOTAL_PER_HOUR` | optional | defaults: `https://ipfs.io`, 10, 300 |
+
+Commands (run by you, after GO #2). Each `env add` prompts for the value, so no secret lands in shell history.
+
+```powershell
+New-Item -ItemType Directory -Force $env:TEMP\mopsy-release | Out-Null
+git archive --format=tar main | tar -x -C $env:TEMP\mopsy-release; cd $env:TEMP\mopsy-release\web
+npx vercel link --yes --project modesenyapszn --scope gonzlabs
+npx vercel env add NEXT_PUBLIC_FACTORY --environment production --no-sensitive
+npx vercel env add NEXT_PUBLIC_RPC_URL --environment production --no-sensitive
+npx vercel env add PINATA_JWT --environment production --sensitive
+npx vercel env rm MOPSY_PRELAUNCH production --yes
+npx vercel deploy --prod
+```
+
+`vercel.json` builds with `npm run build:production`, so `check:env` runs on Vercel and refuses the deploy on any
+mismatch (factory, RPC, a public secret, or `MOPSY_PRELAUNCH` left next to the factory). After it is live:
+- add the `/api/upload` rate-limit rule ([PINATA.md](PINATA.md) section 3);
+- `curl -sI https://modesenyapszn.vercel.app/` must show `content-security-policy` and `strict-transport-security`;
+- then real-wallet QA ([WALLET-QA-V1.md](WALLET-QA-V1.md) A–E, GO #3) before any public announcement.
+
+**Rollback:** `npx vercel rollback` to the previous (pre-launch) deployment, or set `MOPSY_PRELAUNCH=1`, remove
+`NEXT_PUBLIC_FACTORY` and redeploy.
