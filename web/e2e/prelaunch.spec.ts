@@ -10,7 +10,8 @@ import { injectWallet } from "./wallet";
  */
 test.skip(!process.env.E2E_PRELAUNCH, "only against a pre-launch build (E2E_PRELAUNCH=1)");
 
-const ROUTES = ["/", "/explore", "/create", "/launches", "/portfolio", "/token/0xbA876237B0F021A6c6D852d6c26E107997cC5E81"];
+const LEGAL = ["/terms", "/privacy"];
+const ROUTES = ["/", "/explore", "/create", "/launches", "/portfolio", "/terms", "/privacy", "/token/0xbA876237B0F021A6c6D852d6c26E107997cC5E81"];
 const SIZES = [
   { name: "phone", width: 375, height: 812 },
   { name: "tablet", width: 768, height: 1024 },
@@ -34,8 +35,11 @@ for (const size of SIZES) {
     for (const path of ROUTES) {
       const res = await p.goto(path);
       expect(res?.status(), path).toBe(200);
-      await expect(p.getByText("MOPSY is not live on Elysium yet.").first(), path).toBeVisible();
-      await expect(p.getByText("Nothing here is simulated", { exact: false }).first(), path).toBeVisible();
+      // The legal pages are plain text; every app page says plainly that MOPSY isn't live.
+      if (!LEGAL.includes(path)) {
+        await expect(p.getByText("MOPSY is not live on Elysium yet.").first(), path).toBeVisible();
+        await expect(p.getByText("Nothing here is simulated", { exact: false }).first(), path).toBeVisible();
+      }
       // Every transaction in the app is sent by a TxButton (marked data-tx). Create lets visitors draft terms, so it
       // has inputs, but its launch button stays disabled; every other page has no transaction button and no input.
       const tx = p.locator("[data-tx]");

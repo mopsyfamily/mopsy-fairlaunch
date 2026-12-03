@@ -37,7 +37,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <Atmosphere />
         <Providers>
           <Nav />
-          <main className="relative z-[2] mx-auto w-full max-w-[1360px] px-5 sm:px-8 lg:px-12">{children}</main>
+          <main className="relative z-[3] mx-auto w-full max-w-[1360px] px-5 sm:px-8 lg:px-12">{children}</main>
           <Footer />
           <RecoveredTxs />
           <RecoverReads />

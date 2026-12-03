@@ -392,7 +392,7 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
   test("every route fits a phone screen with no horizontal overflow", async ({ browser }) => {
     const ctx = await browser.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
     const p = await ctx.newPage();
-    for (const path of ["/", "/explore", "/create", "/launches", "/portfolio", `/token/${fair}`]) {
+    for (const path of ["/", "/explore", "/create", "/launches", "/portfolio", "/terms", "/privacy", `/token/${fair}`]) {
       await p.goto(path);
       await p.waitForLoadState("networkidle");
       const overflow = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);

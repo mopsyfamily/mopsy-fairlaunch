@@ -26,6 +26,8 @@ export default function Footer() {
             ["/explore", "Explore launches"],
             ["/create", "Create a launch"],
             ["/portfolio", "Portfolio"],
+            ["/terms", "Terms"],
+            ["/privacy", "Privacy"],
           ].map(([href, label]) => (
             <Link key={href} href={href} className="link w-fit py-1.5 text-text-2 hover:text-text">
               {label}

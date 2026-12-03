@@ -12,14 +12,61 @@ const connected = (p: Page) => p.getByRole("button", { name: /Connected to Elysi
 const cspErrors: string[] = [];
 const watch = (p: Page) => p.on("console", (m: ConsoleMessage) => /Content.Security.Policy/i.test(m.text()) && cspErrors.push(m.text()));
 
-test("no wallet installed: says so plainly", async ({ browser }) => {
+test("no wallet installed: official install links and a reload, until closed", async ({ browser }) => {
   const ctx = await browser.newContext();
   await injectWallet(ctx, TRADER, 99901, { none: true });
   const p = await ctx.newPage();
   watch(p);
   await p.goto("/explore");
   await p.getByRole("button", { name: "Connect wallet" }).first().click();
-  await expect(p.getByRole("alert").filter({ hasText: "No browser wallet found" })).toBeVisible();
+  const help = p.getByRole("dialog", { name: "No browser wallet found" });
+  await expect(help).toBeVisible();
+  await expect(help.getByRole("link", { name: /MetaMask/ })).toHaveAttribute("href", "https://metamask.io/download/");
+  await expect(help.getByRole("link", { name: /Rabby/ })).toHaveAttribute("href", "https://rabby.io/");
+  await expect(help.getByRole("button", { name: /reload/ })).toBeVisible();
+  await p.waitForTimeout(9000); // unlike a short note, the panel does not close by itself
+  await expect(help).toBeVisible();
+  await p.keyboard.press("Escape");
+  await expect(help).toHaveCount(0);
+  await ctx.close();
+});
+
+test("phone without a wallet: open MOPSY in MetaMask's browser, or copy the link for Rabby", async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
+  await injectWallet(ctx, TRADER, 99901, { none: true });
+  const p = await ctx.newPage();
+  await p.goto("/portfolio");
+  await p.getByRole("button", { name: "Connect wallet" }).last().click();
+  const help = p.getByRole("dialog", { name: "Open in a wallet app" });
+  await expect(help).toBeVisible();
+  const host = new URL(p.url()).host;
+  await expect(help.getByRole("link", { name: "Open in MetaMask" })).toHaveAttribute("href", `https://link.metamask.io/dapp/${host}/portfolio`);
+  await expect(help.getByRole("button", { name: "Copy this page's link" })).toBeVisible();
+  await expect(help.getByRole("link", { name: /Rabby/ })).toHaveAttribute("href", "https://rabby.io/");
+  const box = (await help.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(375);
+  await ctx.close();
+});
+
+test("Elysium network details on demand, and shown when the wallet can't add the network itself", async ({ browser }) => {
+  const ctx = await browser.newContext();
+  await injectWallet(ctx, TRADER, 1, { unknownChain: true });
+  const p = await ctx.newPage();
+  watch(p);
+  await p.goto("/explore");
+  await p.getByRole("button", { name: "Connect wallet" }).first().click();
+  await p.getByRole("button", { name: "Elysium network details" }).first().click();
+  const details = p.getByRole("dialog", { name: "Elysium network" });
+  await expect(details).toContainText("99901");
+  await expect(details).toContainText(FORK_RPC); // a fork build gives the fork's RPC, never mainnet's
+  await expect(details.getByRole("button", { name: "Copy Chain ID" })).toBeVisible();
+  await details.getByRole("button", { name: "Close" }).click();
+  await expect(details).toHaveCount(0);
+
+  await p.evaluate(() => ((window as unknown as { __wallet: { failAdd: boolean } }).__wallet.failAdd = true));
+  await p.getByRole("button", { name: "Switch to Elysium" }).first().click();
+  await expect(details).toBeVisible();
   await ctx.close();
 });
 

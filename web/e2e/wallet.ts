@@ -20,6 +20,7 @@ type Opts = {
  * no private keys in the test. Test hooks on window.__wallet:
  *   rejectNext = true        -> the next eth_sendTransaction fails like a user rejection (4001)
  *   authorized = false       -> every send fails with 4100 until wallet_requestPermissions (MetaMask 13)
+ *   failAdd = true           -> wallet_addEthereumChain fails (a wallet that can't add networks from a site)
  *   rejectConnect = true     -> the next eth_requestAccounts fails the same way
  *   setAccount(a) / setChain(id) -> the wallet switches account or network itself, emitting the events
  */
@@ -38,6 +39,7 @@ function provider({ account, startChainId, rpc, announce, none, unknownChain }: 
     rejectConnect: false,
     sent: [] as string[],
     known: !unknownChain,
+    failAdd: false,
     added: [] as unknown[],
     setAccount(a: string) {
       state.account = a;
@@ -83,6 +85,7 @@ function provider({ account, startChainId, rpc, announce, none, unknownChain }: 
         case "net_version":
           return String(state.chainId);
         case "wallet_addEthereumChain":
+          if (state.failAdd) throw Object.assign(new Error("Could not add the network"), { code: -32603 });
           // Like MetaMask and Rabby: adding the network also switches to it.
           state.added.push(params?.[0]);
           state.known = true;
