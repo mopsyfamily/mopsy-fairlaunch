@@ -95,12 +95,31 @@ if (attesterKey) {
 for (const [id, secret] of [["GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET"], ["X_CLIENT_ID", "X_CLIENT_SECRET"]]) {
   if (!!secretEnv(id) !== !!secretEnv(secret)) errors.push(`${id} and ${secret} must be set together.`);
 }
+// SOCIAL_SIGNIN_PREVIEW=1: sign-in testing on a pre-launch preview. Never in production; it needs no attester key,
+// because claims stay closed.
+const signinPreview = secretEnv("SOCIAL_SIGNIN_PREVIEW") === "1";
+if (signinPreview && secretEnv("VERCEL_ENV") === "production") errors.push("SOCIAL_SIGNIN_PREVIEW is for preview deployments only: remove it from Production.");
 const socialAny = ["SOCIAL_SESSION_SECRET", "ATTESTER_PRIVATE_KEY", "GITHUB_CLIENT_ID", "X_CLIENT_ID"].some((k) => secretEnv(k));
-if (socialAny && !(sessionSecret && attesterKey)) errors.push("Social claims need both SOCIAL_SESSION_SECRET and ATTESTER_PRIVATE_KEY.");
+if (socialAny && !(sessionSecret && (attesterKey || signinPreview)))
+  errors.push("Social claims need both SOCIAL_SESSION_SECRET and ATTESTER_PRIVATE_KEY (a sign-in preview needs only the secret).");
 if (!socialAny) notes.push("social fee claims are off (no SOCIAL_SESSION_SECRET / ATTESTER_PRIVATE_KEY).");
 else {
   // Rate limits and the sign-out denylist must be shared by every instance; Vercel runs many.
-  const redis = (secretEnv("UPSTASH_REDIS_REST_URL") || secretEnv("KV_REST_API_URL")) && (secretEnv("UPSTASH_REDIS_REST_TOKEN") || secretEnv("KV_REST_API_TOKEN"));
+  // Read the way the app reads them (store.ts cleanEnvValue): surrounding quotes and whitespace don't matter.
+  const clean = (v) => v?.trim().replace(/^(["'])(.*)\1$/, "$2").trim() || undefined;
+  const redisUrl = clean(secretEnv("UPSTASH_REDIS_REST_URL")) || clean(secretEnv("KV_REST_API_URL"));
+  const redisToken = clean(secretEnv("UPSTASH_REDIS_REST_TOKEN")) || clean(secretEnv("KV_REST_API_TOKEN"));
+  const redis = redisUrl && redisToken;
+  if (redisUrl) {
+    let ok = false;
+    try {
+      const u = new URL(redisUrl);
+      ok = u.protocol === "https:" && !u.username && !u.password;
+    } catch {}
+    if (!ok) errors.push("UPSTASH_REDIS_REST_URL (or KV_REST_API_URL) must be the database's https REST URL, like https://<name>.upstash.io.");
+  }
+  if (redisToken && !/^[A-Za-z0-9_=-]{20,}$/.test(redisToken))
+    errors.push("UPSTASH_REDIS_REST_TOKEN (or KV_REST_API_TOKEN) doesn't look like a REST token: paste the standard token, with no spaces or line breaks inside.");
   if (secretEnv("VERCEL") && !redis)
     errors.push("Social claims on Vercel need a shared store: set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN (or Vercel KV's KV_REST_API_URL and KV_REST_API_TOKEN).");
   if (!redis) notes.push("social claims: no shared store, so rate limits and sign-outs live in this one process's memory.");

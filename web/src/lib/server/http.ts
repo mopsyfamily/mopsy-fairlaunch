@@ -3,19 +3,36 @@ import { createPublicClient, fallback, http, type Address } from "viem";
 import { chain, FACTORY, RPCS } from "@/lib/chain";
 import { isProvider, type ProviderName } from "@/lib/social";
 import { cookieName, readCookie, SESSION_COOKIE, unseal, type OAuthConfig, type Session } from "./social";
-import { storeFromEnv } from "./store";
+import { storeErrorReason, storeFromEnv } from "./store";
 
 export const json = (status: number, body: object, extra: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...extra } });
 
 export const now = () => Math.floor(Date.now() / 1000);
 
-/** Off on the pre-launch site, and until the server has what it needs. Says which, never the values. */
-export function socialReady(): { ok: true } | { ok: false; error: string } {
-  if (process.env.MOPSY_PRELAUNCH === "1" || !FACTORY) return { ok: false, error: "Social fee claims open when MOPSY is live." };
+type Ready = { ok: true } | { ok: false; error: string };
+const live = () => process.env.MOPSY_PRELAUNCH !== "1" && !!FACTORY;
+
+/**
+ * Sign-in testing on a pre-launch preview: SOCIAL_SIGNIN_PREVIEW=1 opens sign-in, session and sign-out only. Never on
+ * Vercel production (check:env refuses it there too); claims stay closed until MOPSY is live.
+ */
+export const signinPreview = () => process.env.SOCIAL_SIGNIN_PREVIEW === "1" && process.env.VERCEL_ENV !== "production";
+
+function configured(): Ready {
   if ((process.env.SOCIAL_SESSION_SECRET ?? "").length < 32) return { ok: false, error: "Social sign-in isn't set up on this site yet." };
   if (!store) return { ok: false, error: "Social sign-in isn't set up on this site yet." }; // on Vercel: no shared store
   return { ok: true };
+}
+
+/** Claims (and everything else social): off on the pre-launch site and until the server has what it needs. */
+export function socialReady(): Ready {
+  return live() ? configured() : { ok: false, error: "Social fee claims open when MOPSY is live." };
+}
+
+/** Sign-in, session and sign-out: when claims are open, or on a sign-in preview. */
+export function signinReady(): Ready {
+  return live() || signinPreview() ? configured() : { ok: false, error: "Social fee claims open when MOPSY is live." };
 }
 
 export function oauthConfig(provider: ProviderName, origin: string): OAuthConfig | undefined {
@@ -75,6 +92,9 @@ export const server = createPublicClient({
 
 export const factoryAddress = FACTORY as Address | undefined;
 
+/** One server log line when the shared store fails: where, and a reason with no values in it (storeErrorReason). */
+export const logStoreError = (where: string, e: unknown) => console.error(`[social store] ${where} failed: ${storeErrorReason(e)}`);
+
 /** Shared by every instance on Vercel (Upstash / KV); undefined there without one. */
 export const store = storeFromEnv();
 
@@ -103,7 +123,8 @@ export async function limit(keys: [string, number][], message: string): Promise<
       if (!r.ok) return json(429, { error: message }, { "Retry-After": String(r.retryAfterSec) });
     }
     return undefined;
-  } catch {
+  } catch (e) {
+    logStoreError("rate limit", e);
     return json(503, { error: "This site's rate limiting is unavailable. Try again in a moment." });
   }
 }

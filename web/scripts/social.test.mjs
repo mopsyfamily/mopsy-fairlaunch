@@ -6,7 +6,7 @@ import { recoverTypedDataAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { claimProofMessage, normalizeHandle, parseUserId } from "../src/lib/social.ts";
 import { completeOAuth, cookie, cookieName, newSessionId, newState, authorizeUrl, readCookie, resolveHandle, seal, unseal } from "../src/lib/server/social.ts";
-import { memoryStore, redisStore, storeFromEnv } from "../src/lib/server/store.ts";
+import { cleanEnvValue, memoryStore, redisStore, storeErrorReason, storeFromEnv } from "../src/lib/server/store.ts";
 import { authorizeClaim, claimDomain, CLAIM_TYPES } from "../src/lib/server/claimAuth.ts";
 
 const SECRET = "s".repeat(32);
@@ -147,6 +147,30 @@ test("store (Redis REST): one pipeline per check, shared counter semantics, fail
   await assert.rejects(redisStore("https://kv.example", "t", async () => res(500, {})).hit("k", 1, 60));
   await assert.rejects(redisStore("https://kv.example", "t", async () => res(200, [{ error: "WRONGTYPE" }, { result: 1 }, { result: 1 }])).hit("k", 1, 60));
   await assert.rejects(redisStore("https://kv.example", "t", async () => { throw new TypeError("fetch failed"); }).revoked("s"));
+});
+
+test("store settings as pasted: quotes and whitespace ignored; failures logged without values", () => {
+  assert.equal(cleanEnvValue(' "https://db.upstash.io" '), "https://db.upstash.io");
+  assert.equal(cleanEnvValue("'tok'"), "tok");
+  assert.equal(cleanEnvValue("tok\r\n"), "tok");
+  assert.equal(cleanEnvValue('""'), undefined);
+  assert.equal(cleanEnvValue(undefined), undefined);
+  assert.ok(storeFromEnv({ UPSTASH_REDIS_REST_URL: '"https://u"', UPSTASH_REDIS_REST_TOKEN: " 't' ", VERCEL: "1" }), "quoted values still make a store");
+  assert.equal(storeFromEnv({ UPSTASH_REDIS_REST_URL: '""', UPSTASH_REDIS_REST_TOKEN: "t", VERCEL: "1" }), undefined, "an empty URL is no store");
+  const secret = "AXyzLongTokenValue1234567890abcdefGHIJ";
+  const reasons = [
+    new TypeError(`Headers.append: "Bearer ${secret}" is an invalid header value.`),
+    new TypeError('Failed to parse URL from "https://db-name.upstash.io/pipeline"'),
+    Object.assign(new TypeError("fetch failed"), { cause: new Error("getaddrinfo ENOTFOUND db-name.upstash.io") }),
+    new Error("rate-limit store failed (401)"),
+  ].map(storeErrorReason);
+  for (const r of reasons) {
+    assert.doesNotMatch(r, new RegExp(secret));
+    assert.doesNotMatch(r, /db-name/);
+  }
+  assert.equal(reasons[3], "Error: rate-limit store failed (401)", "an HTTP status is kept: it is the useful part");
+  assert.match(reasons[2], /fetch failed \(cause: Error\)/);
+  assert.equal(storeErrorReason("x"), "unknown error");
 });
 
 test("store choice: Redis when configured (Upstash or Vercel KV names); on Vercel never memory", () => {

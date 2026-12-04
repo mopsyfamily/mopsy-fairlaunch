@@ -9,6 +9,7 @@
     "lint": "eslint",
     "e2e": "playwright test",
     "check:env": "node scripts/check-env.mjs",
+    "check:store": "node scripts/check-store.mjs",
     "build:production": "node scripts/check-env.mjs && next build"
   },
   "dependencies": {

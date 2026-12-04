@@ -16,6 +16,7 @@ import { claimProofMessage, PROVIDER_LABEL, PROVIDERS, SIGNIN_ERRORS, type Provi
 
 type SessionInfo = {
   ready: boolean;
+  claims?: boolean; // false on a sign-in preview: sign-in works, claims don't
   notice?: string;
   providers: Record<ProviderName, boolean>;
   session: { provider: ProviderName; id: string; login: string } | null;
@@ -45,22 +46,17 @@ export default function ClaimView() {
     />
   );
 
+  const signOut = async () => {
+    await fetch("/api/social/session", { method: "DELETE" });
+    queries.invalidateQueries({ queryKey: ["social-session"] });
+  };
   let body: React.ReactNode;
-  if (!FACTORY) body = <NotDeployed />;
-  else if (info.isLoading) body = <Skeleton rows={2} />;
+  if (info.isLoading) body = <Skeleton rows={2} />;
   else if (info.error || !info.data) body = <Notice title="This site's server couldn't be reached." tone="error">Try again in a moment.</Notice>;
-  else if (!info.data.ready) body = <Notice title="Claims aren't open on this site yet.">{info.data.notice}</Notice>;
+  else if (!info.data.ready) body = FACTORY ? <Notice title="Claims aren't open on this site yet.">{info.data.notice}</Notice> : <NotDeployed />;
   else if (!s) body = <SignIn providers={info.data.providers} />;
-  else
-    body = (
-      <Account
-        session={s}
-        onSignOut={async () => {
-          await fetch("/api/social/session", { method: "DELETE" });
-          queries.invalidateQueries({ queryKey: ["social-session"] });
-        }}
-      />
-    );
+  else if (!info.data.claims || !FACTORY) body = <SignedInOnly session={s} onSignOut={signOut} />;
+  else body = <Account session={s} onSignOut={signOut} />;
 
   return (
     <>
@@ -98,6 +94,28 @@ function SignIn({ providers }: { providers: Record<ProviderName, boolean> }) {
             </span>
           ),
         )}
+      </div>
+    </section>
+  );
+}
+
+/** A sign-in preview: the account is real, but this site has no claims open. */
+function SignedInOnly({ session, onSignOut }: { session: NonNullable<SessionInfo["session"]>; onSignOut: () => void }) {
+  return (
+    <section className="glass max-w-2xl rounded-3xl p-6 md:p-8">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <p className="label">Signed in</p>
+          <p className="mt-2 text-[18px]">
+            {PROVIDER_LABEL[session.provider]} @{session.login} <span className="num text-[14px] text-text-3">· user id {session.id}</span>
+          </p>
+        </div>
+        <button type="button" className="btn" onClick={onSignOut}>
+          Sign out
+        </button>
+      </div>
+      <div className="mt-6">
+        <Notice title="Sign-in check only.">Claims aren&apos;t open on this site, so there is nothing to claim here.</Notice>
       </div>
     </section>
   );

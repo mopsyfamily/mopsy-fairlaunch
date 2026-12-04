@@ -3,10 +3,10 @@
  * then the browser goes to the provider. Only the public profile is requested; MOPSY never posts or reads messages.
  */
 import { authorizeUrl, cookie, newState, seal, STATE_COOKIE, STATE_SECONDS } from "@/lib/server/social";
-import { isHttps, json, now, oauthConfig, providerParam, socialReady } from "@/lib/server/http";
+import { isHttps, json, now, oauthConfig, providerParam, signinReady } from "@/lib/server/http";
 
 export async function GET(request: Request, ctx: { params: Promise<{ provider: string }> }) {
-  const ready = socialReady();
+  const ready = signinReady();
   if (!ready.ok) return json(503, { error: ready.error });
   const provider = providerParam((await ctx.params).provider);
   if (!provider) return json(404, { error: "Unknown provider." });

@@ -4,7 +4,7 @@
  * Either way the browser lands on /claim, with a plain-language error when something failed.
  */
 import { completeOAuth, cookie, cookieName, newSessionId, readCookie, seal, SESSION_COOKIE, SESSION_SECONDS, STATE_COOKIE, unseal } from "@/lib/server/social";
-import { isHttps, now, oauthConfig, providerParam, socialReady } from "@/lib/server/http";
+import { isHttps, now, oauthConfig, providerParam, signinReady } from "@/lib/server/http";
 import { SIGNIN_ERRORS } from "@/lib/social";
 
 /** A known message → its code; anything else → "failed". The page maps codes back to fixed text. */
@@ -25,7 +25,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ provider: s
     return new Response(null, { status: 302, headers });
   };
 
-  const ready = socialReady();
+  const ready = signinReady();
   if (!ready.ok) return back(SIGNIN_ERRORS.unavailable);
   const provider = providerParam((await ctx.params).provider);
   const cfg = provider && oauthConfig(provider, url.origin);

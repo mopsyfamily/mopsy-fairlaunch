@@ -117,6 +117,19 @@ payout transaction of 200), and runs on its own:
 $env:E2E_STRESS="1000"; npx playwright test stress-payouts
 ```
 
-**Skipped in a normal run (6, all on purpose):** `prelaunch.spec.ts` (4, needs `E2E_PRELAUNCH` and the pre-launch
+`social-hardening.spec.ts` attacks sign-in and claims:
+- forged and stale OAuth callbacks;
+- expired, tampered and revoked sessions;
+- requests from other sites;
+- a replayed authorization.
+
+Its store-outage test runs only against a second server whose Upstash URL points nowhere:
+
+```powershell
+$env:UPSTASH_REDIS_REST_URL="http://127.0.0.1:9"; $env:UPSTASH_REDIS_REST_TOKEN="x"; npx next start --port 3216
+$env:E2E_STORE_DOWN_BASE="http://localhost:3216"; npx playwright test social-hardening
+```
+
+**Skipped in a normal run (7, all on purpose):** the store-outage test (1, needs `E2E_STORE_DOWN_BASE`), `prelaunch.spec.ts` (4, needs `E2E_PRELAUNCH` and the pre-launch
 build), `discovery.spec.ts` (1, needs `E2E_STRESS=1` on a seeded fork) and `stress-payouts.spec.ts` (1, needs
 `E2E_STRESS=<holders>`).

@@ -8,7 +8,7 @@ import { isHex, type Address, type Hex } from "viem";
 import { chain } from "@/lib/chain";
 import { fairLaunchFactoryAbi, socialFeeVaultAbi } from "@/lib/abi";
 import { authorizeClaim, CLAIM_TYPES } from "@/lib/server/claimAuth";
-import { clientIp, factoryAddress, json, limit, LIMITS, now, sameOrigin, server, session, socialReady } from "@/lib/server/http";
+import { clientIp, factoryAddress, json, limit, LIMITS, logStoreError, now, sameOrigin, server, session, socialReady } from "@/lib/server/http";
 
 export async function POST(request: Request) {
   const ready = socialReady();
@@ -20,7 +20,8 @@ export async function POST(request: Request) {
   let who;
   try {
     who = await session(request);
-  } catch {
+  } catch (e) {
+    logStoreError("session check", e);
     return json(503, { error: "Sign-in can't be checked right now. Try again in a moment." });
   }
   if (!who) return json(401, { error: "Sign in with the account first." });
