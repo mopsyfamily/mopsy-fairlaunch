@@ -42,3 +42,30 @@ test("guards: zero amounts, nothing to sell back, nothing after graduation", () 
   assert.throws(() => sell(c, c.q0, c.t0, 1n), /sell too large/);
   assert.throws(() => buy(c, c.q0 * 5n, c.tGrad, 1n), /graduated/);
 });
+
+test("quoteBuy / quoteSell match BondingCurve's fee rules: fee on what is spent, refund past graduation", async () => {
+  const { quoteBuy, quoteSell, saleProgress, TRADING, GRADUATED } = await import("../src/lib/bonding.ts");
+  const c = init(S, 50n * 10n ** 18n);
+  const sale = { curve: c, q: c.q0, t: c.t0, supply: S, launchId: 0n, poolId: "0x", buyFeeBps: 200, sellFeeBps: 300, state: TRADING };
+  // An ordinary buy: 2% of the input is the fee, the rest moves the curve.
+  const a = quoteBuy(sale, 10n ** 18n);
+  assert.equal(a.fee, 2n * 10n ** 16n);
+  assert.equal(a.spent, 10n ** 18n);
+  assert.equal(a.out, buy(c, c.q0, c.t0, 10n ** 18n - a.fee).out);
+  assert.equal(a.graduates, false);
+  // The graduating buy: takes exactly what is left, the fee is grossed up on what it used, the rest is refunded.
+  const g = quoteBuy(sale, 10n ** 24n);
+  const used = buy(c, c.q0, c.t0, 10n ** 24n).used;
+  assert.equal(g.graduates, true);
+  assert.equal(g.out, c.t0 - c.tGrad);
+  assert.equal(g.fee, (used * 200n) / 9_800n);
+  assert.equal(g.spent, used + g.fee);
+  // A sell pays out the curve's quote less the sell fee.
+  const q1 = c.q0 + a.spent - a.fee;
+  const t1 = c.t0 - a.out;
+  const gross = sell(c, q1, t1, a.out);
+  assert.equal(quoteSell({ ...sale, q: q1, t: t1 }, a.out), gross - (gross * 300n) / 10_000n);
+  // Progress: 0 at the start, 1 once graduated.
+  assert.equal(saleProgress(sale), 0);
+  assert.equal(saleProgress({ ...sale, state: GRADUATED }), 1);
+});

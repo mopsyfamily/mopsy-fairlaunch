@@ -58,7 +58,10 @@ export default function AdminView() {
   const { address } = useAccount();
   const { locker } = useProtocol();
   const write = useWrite();
-  const { rows, deployed, isLoading, error } = useAllLaunches();
+  const launches = useAllLaunches();
+  const { deployed, isLoading, error } = launches;
+  // Only launches with a locked position: a bonding launch has none until it graduates.
+  const rows = launches.rows.filter((r) => r.launch.positionId > 0n);
   const roles = useReadContracts({
     contracts: locker
       ? ([

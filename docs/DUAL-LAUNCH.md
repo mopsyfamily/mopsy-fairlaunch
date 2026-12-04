@@ -1,7 +1,7 @@
 # MOPSY Dual Launch: Direct and Bonding
 
-Status: **Stage 2 of 4.** The curve math (Stage 1) and the contracts (Stage 2) are done and tested on an Elysium fork.
-Nothing is deployed, and the app doesn't use them yet (Stage 3).
+Status: **Stage 3 of 4.** The curve math (Stage 1), the contracts (Stage 2) and the app (Stage 3) are done and tested on
+an Elysium fork. Nothing is deployed.
 
 ## What the creator chooses
 
@@ -155,14 +155,56 @@ cap and the same lock options as Direct.
 - an invariant run (random native and WHYPE buys and sells by three traders, through graduation): reserves equal the
   curve's real quote, no fee stays in the curve, q·t never falls, every token is accounted for.
 
-## Direct mode (Stage 3)
+## The app (Stage 3)
 
-The current v2 launch, unchanged on chain: a single-sided v4 position from the opening price up, locked forever.
+**Create wizard** (`/create`, step 2 "The launch"):
+- **Direct or Bonding curve.** Direct is unchanged: the same presets, custom value and supply choices as before.
+- **Bonding:**
+  - the supply is fixed at 1B;
+  - the start market cap is read from the factory's `refStartMcap` and shown in HYPE, with its USD value at the
+    validated HYPE/USD price. The creator can't change it.
+  - The wizard refuses while the reference is unset or older than 7 days, and warns when it is more than 10% off
+    $3,000 at the live price.
+- **The creator's launch buy:** estimated with the contract's own quote rules, then simulated exactly
+  (`launchBonding`) before signing.
 
-**What changes is the interface:**
-- the opening price is always the $3,000 market cap, priced as above;
-- the tick is derived from it, and supply is fixed;
-- the $50,000 point stays a display milestone, because Direct pools have no curve and nothing migrates.
+**Token page:**
+- **Before graduation:**
+  - the curve panel: progress, HYPE raised (held for the pool), price now, and the graduation price and market cap;
+  - **curve trading** (`CurveTrade.tsx`): buy and sell in native HYPE or WHYPE. Quotes come from the contract's
+    `quoteBuy` and `quoteSell`, re-read every 4 s, and the signed minimum is the quote less the slippage limit;
+  - **deadlines:** every trade carries a 20-minute deadline;
+  - **the graduating buy:** the panel says it completes the curve, shows the refund, and keeps HYPE back for its gas.
+- **Pending graduation:** the panel switches to **Finish graduation**, a permissionless `graduate()` anyone can send.
+- **After graduation:** the page is the Direct page:
+  - Universal Router trading;
+  - the locked position and its LP fees;
+  - fee distribution.
+- **Price chart:** opens at the curve's start, then follows curve trades (`BondingCurve.Trade`) and pool swaps.
+- **Lists and admin:**
+  - Explore and the launch cards show "Curve x%", "Graduating" or "Graduated";
+  - the admin LP-fee page lists only launches that have a locked position.
+- **Keeper:** works unchanged. It indexes holders from token transfers and distributes the hook's pending fees.
+
+**Tests:**
+- `scripts/bonding.test.mjs`: the quote rules match the contract's, including the fee and refund on the graduating
+  buy.
+- `e2e/bonding.spec.ts`, on the local fork:
+  - the wizard launches at the reference;
+  - a native-HYPE curve buy books exactly the tier fee, with no pool fee;
+  - quotes refresh as the curve moves;
+  - a buy whose minimum no longer holds is refused before anything is sent;
+  - a native-HYPE sell;
+  - a graduation failed by fault injection stays pending with every reserve held, and is finished from the page;
+  - after graduation, trading goes through the Universal Router and the 1% pool fee starts;
+  - fee distribution;
+  - a GitHub recipient of a bonding launch claims.
+
+## Direct mode
+
+The v2 launch, unchanged on chain and in the app: a single-sided v4 position from the opening price up, locked
+forever. Its opening value comes from the USD presets (validated HYPE/USD) or a custom value in HYPE. A preset's
+graduation figure is only a display milestone: Direct pools have no curve and nothing migrates.
 
 ## What stays as v2
 
@@ -185,6 +227,6 @@ The current v2 launch, unchanged on chain: a single-sided v4 position from the o
 1. **Done:** the math, the app mirror, tests and this design.
 2. **Done:** the bonding contract (buy, sell, fees, graduation), the factory's bonding mode, the hook's curve-fee entry,
    and Foundry unit, fuzz, invariant and fork tests.
-3. **App:** the simplified wizard (mode, fixed pricing), curve trading with native HYPE, graduation, Direct
-   auto-pricing, and fork E2E.
+3. **Done:** the wizard's mode switch with fixed bonding pricing, curve trading with native HYPE, curve progress and
+   graduation, the pending-graduation recovery, and fork E2E.
 4. **Review:** an independent security review, fixes, and the full suites.

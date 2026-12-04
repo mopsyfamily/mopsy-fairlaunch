@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { parseAbiItem, type Log } from "viem";
 import { usePublicClient } from "wagmi";
 import { FACTORY, V4 } from "./chain";
+import { fairLaunchFactoryAbi } from "./abi";
 import type { LaunchRow } from "./hooks";
 import { priceFromSqrt } from "./mopsy";
 import { blockAt } from "./blockAt";
@@ -11,6 +12,10 @@ import { decodeLinks, type TokenLinks } from "./links";
 
 const SWAP = parseAbiItem(
   "event Swap(bytes32 indexed id, address indexed sender, int128 amount0, int128 amount1, uint160 sqrtPriceX96, uint128 liquidity, int24 tick, uint24 fee)",
+);
+// BondingCurve.Trade: a bonding launch's trades before graduation, with the curve's reserves after each one.
+const CURVE_TRADE = parseAbiItem(
+  "event Trade(address indexed token, address indexed trader, bool isBuy, uint256 quote, uint256 tokens, uint256 fee, uint256 q, uint256 t)",
 );
 const LAUNCHED = parseAbiItem(
   "event Launched(uint256 indexed id, address indexed token, address indexed creator, address quote, bytes32 poolId, uint256 positionId, uint256 totalSupply, uint256 liquidityTokens, int24 startTick, bool pureFair)",
@@ -55,8 +60,8 @@ async function logsIn<T extends Log>(get: (from: bigint, to: bigint) => Promise<
 export function usePriceHistory(row: LaunchRow | undefined) {
   const client = usePublicClient();
   return useQuery({
-    queryKey: ["history", row?.launch.poolId, row?.quoteDecimals],
-    enabled: !!client && !!row && row.quoteDecimals !== undefined && !!FACTORY,
+    queryKey: ["history", row?.launch.poolId, row?.quoteDecimals, !!row?.sale],
+    enabled: !!client && !!row && row.quoteDecimals !== undefined && !!FACTORY && (!row.launch.bonding || !!row.sale),
     staleTime: 30_000,
     refetchInterval: 30_000,
     queryFn: async (): Promise<PricePoint[]> => {
@@ -83,10 +88,33 @@ export function usePriceHistory(row: LaunchRow | undefined) {
         head.number,
       );
 
+      // A bonding launch opens on its curve (startTick 0 means nothing there) and trades there until it graduates.
+      const curveTrades = l.bonding
+        ? await (async () => {
+            const bonding = await client!.readContract({ address: FACTORY!, abi: fairLaunchFactoryAbi, functionName: "bonding" });
+            return logsIn(
+              (from, to) => client!.getLogs({ address: bonding, event: CURVE_TRADE, args: { token: l.token }, fromBlock: from, toBlock: to }),
+              launchBlock,
+              head.number,
+            );
+          })()
+        : [];
+
       const points: PricePoint[] = [];
-      if (opened) {
+      if (opened && !l.bonding) {
         const open = 1.0001 ** opened.args.startTick! * 10 ** (18 - qd);
         points.push({ block: launchBlock, t: launchTs, price: open, kind: "open" });
+      }
+      if (l.bonding && row!.sale) points.push({ block: launchBlock, t: launchTs, price: Number(row!.sale.curve.q0) / Number(row!.sale.curve.t0), kind: "open" });
+      for (const c of curveTrades) {
+        points.push({
+          block: c.blockNumber!,
+          t: timeOf(c.blockNumber!),
+          price: Number(c.args.q!) / Number(c.args.t!),
+          side: c.args.isBuy ? "buy" : "sell",
+          volume: Number(c.args.quote!) / 1e18,
+          kind: "swap",
+        });
       }
       for (const s of swaps) {
         const quoteDelta = tokenIs0 ? s.args.amount1! : s.args.amount0!;

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import type { LaunchRow } from "@/lib/hooks";
+import { liquidityText, type LaunchRow } from "@/lib/hooks";
 import { date, fmtNum, pct } from "@/lib/mopsy";
 
 /** Dense view: one row per launch, the deciding facts first. Scrolls sideways inside its glass on small screens. */
@@ -40,7 +40,7 @@ export function LaunchTable({ rows, caption }: { rows: LaunchRow[]; caption: str
               <td className="num px-4 py-4 text-right">
                 {pct(r.launch.buyFeeBps)} / {pct(r.launch.sellFeeBps)}
               </td>
-              <td className="num px-4 py-4 text-right">{pct(r.launch.liquidityBps)}</td>
+              <td className="num px-4 py-4 text-right">{liquidityText(r)}</td>
               <td className="num px-6 py-4 text-right text-text-2">{date(r.launch.launchedAt)}</td>
             </tr>
           ))}

@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import type { LaunchRow } from "@/lib/hooks";
+import { liquidityText, type LaunchRow } from "@/lib/hooks";
+import { GRADUATED } from "@/lib/bonding";
 import { date, fmtNum, pct } from "@/lib/mopsy";
 
 /** One launch as a glass card: identity first, then what it trades at and what it costs to trade. */
@@ -36,12 +37,12 @@ export function LaunchCard({ r }: { r: LaunchRow }) {
         <div>
           <dt className="text-text-3">Buy / sell fee</dt>
           <dd className="num mt-0.5">
-            {pct(r.launch.buyFeeBps)} / {pct(r.launch.sellFeeBps)} <span className="text-text-3">+1% pool</span>
+            {pct(r.launch.buyFeeBps)} / {pct(r.launch.sellFeeBps)} <span className="text-text-3">{r.launch.bonding && r.sale?.state !== GRADUATED ? "curve" : "+1% pool"}</span>
           </dd>
         </div>
         <div>
           <dt className="text-text-3">Liquidity locked</dt>
-          <dd className="num mt-0.5">{pct(r.launch.liquidityBps)}</dd>
+          <dd className="num mt-0.5">{liquidityText(r)}</dd>
         </div>
       </dl>
       <p className="mt-6 border-t border-line pt-4 text-[12.5px] text-text-3">

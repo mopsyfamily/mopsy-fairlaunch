@@ -74,3 +74,53 @@ export function startMcapQuote(quoteUsd: number | undefined, usd = START_MCAP_US
   const wei = exp >= 0 ? digits * 10n ** BigInt(exp) : digits / 10n ** BigInt(-exp);
   return wei > 0n ? wei : undefined;
 }
+
+// ── The deployed BondingCurve contract (Stage 3) ──
+
+/** FairLaunchFactory.BONDING_SUPPLY and REF_MAX_AGE; BondingCurve sale states. */
+export const BONDING_SUPPLY = 10n ** 27n;
+export const REF_MAX_AGE = 7 * 86_400;
+export const TRADING = 1;
+export const PENDING = 2;
+export const GRADUATED = 3;
+
+/** BondingCurve.saleOf(token). */
+export type Sale = {
+  curve: Curve;
+  q: bigint;
+  t: bigint;
+  supply: bigint;
+  launchId: bigint;
+  poolId: `0x${string}`;
+  buyFeeBps: number;
+  sellFeeBps: number;
+  state: number;
+};
+
+/** Quote per token on the curve now (18-decimal quote and token). */
+export const salePrice = (s: Pick<Sale, "q" | "t">) => Number(s.q) / Number(s.t);
+
+/** Share of the curve's tokens sold so far, 0..1: graduation at 1. */
+export function saleProgress(s: Sale): number {
+  const total = s.curve.t0 - s.curve.tGrad;
+  if (s.state !== TRADING || total <= 0n) return 1;
+  return Number(((s.curve.t0 - s.t) * 1_000_000n) / total) / 1_000_000;
+}
+
+/** BondingCurve.quoteBuy: tokens out and quote spent (fee included) for `amountIn` now. Same rounding as the contract. */
+export function quoteBuy(s: Sale, amountIn: bigint): { out: bigint; spent: bigint; fee: bigint; graduates: boolean } {
+  const bps = BigInt(s.buyFeeBps);
+  let fee = (amountIn * bps) / 10_000n;
+  const { out, used } = buy(s.curve, s.q, s.t, amountIn - fee);
+  if (used < amountIn - fee) {
+    const f = (used * bps) / (10_000n - bps);
+    fee = f < amountIn - used ? f : amountIn - used;
+  }
+  return { out, spent: used + fee, fee, graduates: s.t - out === s.curve.tGrad };
+}
+
+/** BondingCurve.quoteSell: quote out after the fee for `tokensIn` now. */
+export function quoteSell(s: Sale, tokensIn: bigint): bigint {
+  const gross = sell(s.curve, s.q, s.t, tokensIn);
+  return gross - (gross * BigInt(s.sellFeeBps)) / 10_000n;
+}

@@ -126,7 +126,9 @@ export function InitialBuyPanel({
   lockPct,
   lockDays,
   minTokensOut,
+  curve,
 }: {
+  curve?: boolean;
   hypeIn: number;
   estimate?: ReturnType<typeof initialBuyEstimate>;
   exactTokens?: bigint;
@@ -153,12 +155,16 @@ export function InitialBuyPanel({
         <Item
           label="Fees on this buy"
           value={estimate ? `${fmtNum(estimate.hookFee + estimate.lpFee, 4)} ${H}` : "—"}
-          note={`${pct(buyFeeBps)} trading fee (0.4% of it to MOPSY) + 1% pool fee, as on any buy. Nobody holds tokens yet, so any holder part goes to your creator wallet. The 1% pool fee and the 0.4% go to MOPSY.`}
+          note={
+            curve
+              ? `${pct(buyFeeBps)} trading fee (0.4% of it to MOPSY), as on any curve buy; no pool fee before graduation. Nobody holds tokens yet, so any holder part goes to your creator wallet.`
+              : `${pct(buyFeeBps)} trading fee (0.4% of it to MOPSY) + 1% pool fee, as on any buy. Nobody holds tokens yet, so any holder part goes to your creator wallet. The 1% pool fee and the 0.4% go to MOPSY.`
+          }
         />
         <Item
           label="Slippage guard"
           value={minTokensOut !== undefined ? `at least ${fmtTokens(minTokensOut).split(".")[0]} tokens` : "set when you launch"}
-          note="The pool is created in the same transaction, so nobody can trade before your buy."
+          note={curve ? "The curve opens in the same transaction, so nobody can trade before your buy." : "The pool is created in the same transaction, so nobody can trade before your buy."}
         />
         <Item
           wide

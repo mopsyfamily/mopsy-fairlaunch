@@ -61,14 +61,14 @@ test.describe.serial("token links", () => {
     await expect(p.getByRole("textbox", { name: /^Link( |$)/ })).toHaveValue("https://discord.gg/linked");
 
     await p.getByRole("button", { name: "Continue" }).click();
-    await expect(p.getByRole("heading", { name: "The pool", level: 2 })).toBeVisible();
+    await expect(p.getByRole("heading", { name: "The launch", level: 2 })).toBeVisible();
 
     // Removing a link and clearing the rest is allowed: every field is optional.
     await p.getByRole("button", { name: "Back" }).click();
     await p.getByRole("button", { name: /Remove additional link 1/ }).click();
     for (const l of ["Website", "X (Twitter)", "Telegram"]) await p.getByLabel(l).fill("");
     await p.getByRole("button", { name: "Continue" }).click();
-    await expect(p.getByRole("heading", { name: "The pool", level: 2 })).toBeVisible();
+    await expect(p.getByRole("heading", { name: "The launch", level: 2 })).toBeVisible();
     await ctx.close();
   });
 

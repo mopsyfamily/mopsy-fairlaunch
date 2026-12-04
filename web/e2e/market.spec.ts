@@ -22,7 +22,7 @@ async function toPool(p: Page) {
   await p.getByLabel("Name").fill("Market Check");
   await p.getByLabel("Symbol").fill("MKT");
   await p.getByRole("button", { name: "Continue" }).click();
-  await expect(p.getByRole("heading", { name: "The pool", level: 2 })).toBeVisible();
+  await expect(p.getByRole("heading", { name: "The launch", level: 2 })).toBeVisible();
 }
 
 async function setHypeAllowed(allowed: boolean) {
@@ -116,7 +116,7 @@ test.describe.serial("market (paired with)", () => {
       await p.getByLabel(/Opening fully diluted value/).fill("10");
       await p.getByRole("button", { name: "Continue" }).click();
       await expect(p.getByText("HYPE isn't enabled on the factory yet")).toBeVisible();
-      await expect(p.getByRole("heading", { name: "The pool", level: 2 })).toBeVisible();
+      await expect(p.getByRole("heading", { name: "The launch", level: 2 })).toBeVisible();
       await ctx.close();
     } finally {
       await setHypeAllowed(true);
