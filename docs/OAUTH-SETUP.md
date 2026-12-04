@@ -1,0 +1,138 @@
+# Real OAuth setup and checks (MOPSY v2, phase 3)
+
+Social sign-in has two parts:
+- **GitHub OAuth:** the real account behind a session.
+- **A shared Upstash Redis store:** rate limits and the sign-out denylist, the same on every Vercel instance.
+
+Testing these needs no contract, no factory and no trading. Production stays as it is.
+
+| Where | Purpose | Callback URL | Claims |
+|---|---|---|---|
+| Local (`next start` on port 3214, fork) | the full real flow: GitHub sign-in, then a wallet proof, a claim authorization and a claim on the fork | `http://localhost:3214/api/social/oauth/github/callback` | yes, on the fork only |
+| Vercel preview (pre-launch) | the real flow on Vercel: GitHub sign-in, Upstash-backed sessions and sign-out | `https://<preview alias>/api/social/oauth/github/callback` | no: `SOCIAL_SIGNIN_PREVIEW=1` opens sign-in only |
+
+A GitHub OAuth app accepts one callback host, so each place gets its own app. Production gets a third one later.
+
+## 1. GitHub OAuth apps (you)
+
+Go to github.com → Settings → Developer settings → OAuth Apps → **New OAuth App**. Use the account or organization
+that should own them. Create one app per row:
+
+| Field | Local app | Preview app |
+|---|---|---|
+| Application name | `MOPSY (local test)` | `MOPSY (preview)` |
+| Homepage URL | `http://localhost:3214` | `https://<preview alias>` |
+| Authorization callback URL | `http://localhost:3214/api/social/oauth/github/callback` | `https://<preview alias>/api/social/oauth/github/callback` |
+| Enable Device Flow | off | off |
+
+Then **Generate a new client secret**, and keep the client ID and secret. Never paste them into chat, an issue or a
+commit.
+
+**Scopes: none.** The app asks for no scope (public profile only) and uses PKCE (S256). The callback reads
+`GET /user` once for the numeric id, then revokes the token.
+
+**Preview alias.** A CLI preview deployment gets a new URL each time, so it is given a fixed alias, for example
+`mopsy-oauth-preview.vercel.app` (step 3). Use that alias in the preview app.
+
+## 2. Upstash Redis (you)
+
+Either:
+- **Vercel Marketplace:** Vercel → project `modesenyapszn` → Storage → Create → **Upstash for Redis**. Pick a free
+  plan and the region nearest the functions (Washington, D.C. `iad1` by default). Connect it to **Preview** only for
+  now. Vercel then sets `KV_REST_API_URL` and `KV_REST_API_TOKEN` itself; the app reads either naming.
+- **Upstash console** (console.upstash.com → Create database, Regional, same region): copy the REST URL and REST
+  token into `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`.
+
+Check it from your machine without printing the token:
+
+```powershell
+cd web
+node --env-file=.env.oauth-dev scripts/check-store.mjs
+```
+
+It counts against a test key until a third request is refused, then signs out a test session id and reads it back.
+Both test keys expire within a minute. It prints `shared store OK at <host>` or what failed.
+
+## 3. Preview deployment (you run these; they need your Vercel login)
+
+From the repository root, on the commit to test. Vercel's Root Directory is `web`, and the preview is built from a
+clean `git archive`, like production:
+
+```powershell
+npx vercel@latest login
+```
+
+```powershell
+New-Item -ItemType Directory -Force $env:TEMP\mopsy-preview | Out-Null; git archive --format=tar HEAD | tar -x -C $env:TEMP\mopsy-preview; cd $env:TEMP\mopsy-preview
+```
+
+```powershell
+npx vercel@latest link --project modesenyapszn
+```
+
+Set these for the **Preview** environment only. `vercel env add NAME preview` prompts for each value, so nothing is
+echoed:
+
+| Variable | Value |
+|---|---|
+| `MOPSY_PRELAUNCH` | `1` (already set for Preview) |
+| `SOCIAL_SIGNIN_PREVIEW` | `1` |
+| `SOCIAL_SESSION_SECRET` | 48 random bytes, e.g. from `node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"`, pasted straight into the prompt |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | from the **preview** OAuth app |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | only if you used the Upstash console; the Marketplace sets `KV_REST_API_*` itself |
+
+Leave unset:
+- `ATTESTER_PRIVATE_KEY`, because claims stay closed;
+- `NEXT_PUBLIC_FACTORY`, so there's no trading;
+- every `X_*` variable, because X is deferred.
+
+Then deploy the preview, which is never `--prod`, and give it the fixed alias:
+
+```powershell
+npx vercel@latest deploy
+```
+
+```powershell
+npx vercel@latest alias set <deployment URL printed above> mopsy-oauth-preview.vercel.app
+```
+
+**Safety checks:**
+- Deployment Protection (Vercel Authentication on Preview) keeps the preview behind a Vercel login.
+- `check:env` fails the build if `SOCIAL_SIGNIN_PREVIEW` is ever set for Production.
+- It also fails a Vercel build that has social settings but no shared store.
+
+## 4. Checks once a credential is in place
+
+**Local, full flow.** Put the local app's `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` in `web/.env.oauth-dev`.
+`.env*` is Git-ignored. Then:
+1. Start the fork and the app on port 3214 with that file (e2e/README.md).
+2. Launch on the fork a token whose creator side pays your real GitHub numeric id, trade it, and distribute.
+3. On `http://localhost:3214/claim`, **Sign in with GitHub**. You type your own password at github.com.
+4. Check:
+   - the page shows your handle and numeric id;
+   - a wallet proof from a fork test wallet gets an authorization for exactly that id and wallet;
+   - the claim pays it on the fork;
+   - signing out makes `/api/social/session` return no session, and `claim-auth` returns 401.
+
+**Preview.** On `https://mopsy-oauth-preview.vercel.app/claim`, after the Vercel login:
+1. Sign in with GitHub. The sign-in-only notice and your numeric id should show.
+2. Sign out. `/api/social/session` should then report no session.
+3. Check the site still says MOPSY isn't live.
+4. Check that `/api/social/claim-auth` and `/api/social/resolve` answer 503.
+
+**Automated (fork), `web/e2e/social-hardening.spec.ts`:**
+- **OAuth start:** PKCE S256, a fresh state, and `__Host-` Lax state cookie flags.
+- **Invalid callbacks:** a missing, mismatched, other-provider, expired or forged state; a cancel; an unknown
+  provider. None sets a session, and each clears the state cookie and shows fixed text.
+- **Sessions:** expired, tampered, missing an id, signed with another secret, unknown provider, other-site requests,
+  and a revoked cookie replayed.
+- **Replay:** an authorization pays once, to its wallet only, and a twin from another tab is refused.
+- **Store outage:** every session and claim route answers 503 and never fails open.
+
+## X (deferred)
+
+The X OAuth 2.0 (PKCE) code is unchanged and unit-tested. Live X testing waits for X API credentials:
+- `X_CLIENT_ID` and `X_CLIENT_SECRET` from a "Web App" (confidential client);
+- callback `https://<host>/api/social/oauth/x/callback`;
+- scopes `users.read tweet.read`;
+- `X_BEARER_TOKEN` on a plan that allows user lookups.

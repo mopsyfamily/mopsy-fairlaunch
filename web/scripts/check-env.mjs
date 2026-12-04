@@ -95,8 +95,13 @@ if (attesterKey) {
 for (const [id, secret] of [["GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET"], ["X_CLIENT_ID", "X_CLIENT_SECRET"]]) {
   if (!!secretEnv(id) !== !!secretEnv(secret)) errors.push(`${id} and ${secret} must be set together.`);
 }
+// SOCIAL_SIGNIN_PREVIEW=1: sign-in testing on a pre-launch preview. Never in production; it needs no attester key,
+// because claims stay closed.
+const signinPreview = secretEnv("SOCIAL_SIGNIN_PREVIEW") === "1";
+if (signinPreview && secretEnv("VERCEL_ENV") === "production") errors.push("SOCIAL_SIGNIN_PREVIEW is for preview deployments only: remove it from Production.");
 const socialAny = ["SOCIAL_SESSION_SECRET", "ATTESTER_PRIVATE_KEY", "GITHUB_CLIENT_ID", "X_CLIENT_ID"].some((k) => secretEnv(k));
-if (socialAny && !(sessionSecret && attesterKey)) errors.push("Social claims need both SOCIAL_SESSION_SECRET and ATTESTER_PRIVATE_KEY.");
+if (socialAny && !(sessionSecret && (attesterKey || signinPreview)))
+  errors.push("Social claims need both SOCIAL_SESSION_SECRET and ATTESTER_PRIVATE_KEY (a sign-in preview needs only the secret).");
 if (!socialAny) notes.push("social fee claims are off (no SOCIAL_SESSION_SECRET / ATTESTER_PRIVATE_KEY).");
 else {
   // Rate limits and the sign-out denylist must be shared by every instance; Vercel runs many.
