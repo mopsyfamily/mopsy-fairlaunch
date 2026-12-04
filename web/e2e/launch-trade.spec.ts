@@ -1,8 +1,9 @@
 import { expect, test, type BrowserContext, type Page, type Request } from "@playwright/test";
-import { createWalletClient, getAddress, parseEther, parseAbi, type Address } from "viem";
+import { createWalletClient, decodeAbiParameters, decodeFunctionData, getAddress, parseEther, parseAbi, type Address, type Hex } from "viem";
 import { fairLaunchFactoryAbi, fairLaunchHookAbi, launchTokenAbi, protocolFeeVaultAbi, protocolLPLockerAbi, vestingVaultAbi } from "../src/lib/abi";
 import { HOLDER, TRADER, anvil, erc20, forkTransport, keeperState, rpc, txDiagnostics, warp } from "./chain";
 import { V4 } from "../src/lib/chain";
+import { universalRouterAbi } from "../src/lib/external";
 import { injectWallet, permissionRequests, rejectNextTx, sendLog, sentCount, unauthorizeSends } from "./wallet";
 import { runKeeper } from "../scripts/keeper.mjs";
 
@@ -138,7 +139,7 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     expect(await bal(WHYPE, TRADER)).toBe(0n);
     expect(await bal(WHYPE, V4.universalRouter)).toBe(parseEther("2"));
     expect(await rpc.getBalance({ address: V4.universalRouter })).toBe(parseEther("3"));
-    await anvil.setBalance({ address: V4.universalRouter, value: 0n }); // the stray WHYPE goes to the next native sell
+    await anvil.setBalance({ address: V4.universalRouter, value: 0n }); // keep the 2 stray WHYPE for the sell test
   });
 
   test("WHYPE still trades as before: Permit2 approvals, then the swap", async () => {
@@ -163,7 +164,7 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     expect(await bal(WHYPE, TRADER)).toBe(parseEther("39"));
   });
 
-  test("sell for native HYPE (unwrapped in the same transaction), and for WHYPE", async () => {
+  test("sell for exactly the HYPE shown (exact-out, stray router WHYPE untouched), and for WHYPE", async () => {
     const t0 = await bal(fair, TRADER);
     const w0 = await bal(WHYPE, TRADER);
     await A.getByRole("radio", { name: "Sell" }).click();
@@ -181,15 +182,27 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     await p2.click();
     const sell = A.getByRole("button", { name: "Sell FFAIR" });
     await expect(sell).toBeEnabled();
-    const minShown = await A.getByText("You receive, at least").locator("xpath=following-sibling::p").innerText();
-    expect(minShown).toContain("HYPE");
+    const shown = await A.getByText("You receive, exactly").locator("xpath=following-sibling::p").innerText();
+    expect(shown).toContain("HYPE");
+    await expect(A.getByText("Tokens sold")).toBeVisible();
+    const strayBefore = (await bal(WHYPE, V4.universalRouter)) + (await rpc.getBalance({ address: V4.universalRouter }));
+    expect(strayBefore).toBe(parseEther("2")); // left by the buy test
     const h0 = await rpc.getBalance({ address: TRADER });
     await sell.click();
     await expect.poll(() => rpc.getBalance({ address: TRADER })).toBeGreaterThan(h0);
-    expect(await bal(fair, TRADER)).toBeLessThan(t0);
+    // The HYPE received is exactly the TRANSFER the transaction named (plus the gas it paid), nothing more.
+    const hash = (await sendLog(A)).at(-1)!.hash as Hex;
+    const [tx, receipt] = await Promise.all([rpc.getTransaction({ hash }), rpc.waitForTransactionReceipt({ hash })]);
+    const { args } = decodeFunctionData({ abi: universalRouterAbi, data: tx.input });
+    const [, , paid] = decodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint256" }], (args[1] as Hex[])[2]);
+    const got = (await rpc.getBalance({ address: TRADER })) - h0 + receipt.gasUsed * receipt.effectiveGasPrice;
+    expect(got).toBe(paid);
+    const sold = t0 - (await bal(fair, TRADER));
+    expect(sold).toBeGreaterThan(0n);
+    expect(sold).toBeLessThanOrEqual(parseEther(half)); // never more than entered
     expect(await bal(WHYPE, TRADER)).toBe(w0); // paid out as HYPE, not WHYPE
-    expect(await bal(WHYPE, V4.universalRouter)).toBe(0n);
-    expect(await rpc.getBalance({ address: V4.universalRouter })).toBe(0n);
+    const strayAfter = (await bal(WHYPE, V4.universalRouter)) + (await rpc.getBalance({ address: V4.universalRouter }));
+    expect(strayAfter).toBe(strayBefore); // the stray value stays in the router (as HYPE now)
 
     // Receive as WHYPE: the approvals above cover it, so it is one transaction.
     await A.getByRole("radio", { name: "WHYPE", exact: true }).click();

@@ -204,7 +204,7 @@ test("fee destinations: one at 100% or two with any split, matching the factory'
   assert.deepEqual(routeOf(0, 2_500), [{ destination: "creator", bps: 7_500 }, { destination: "recipient", bps: 2_500 }]);
 });
 
-test("native HYPE routes: buys wrap and settle exactly the amount (no whole-balance command); sells unwrap with the minimum", async () => {
+test("native HYPE routes: buys wrap and settle exactly the amount; sells are exact-out and pay exactly the HYPE out", async () => {
   const { decodeAbiParameters } = await import("viem");
   const { nativeBuySwap, nativeSellSwap, exactInSwap, gasReserve } = await import("../src/lib/mopsy.ts");
   const WH = "0xbA876237B0F021A6c6D852d6c26E107997cC5E81";
@@ -228,17 +228,28 @@ test("native HYPE routes: buys wrap and settle exactly the amount (no whole-bala
   // The swap itself is the same as the WHYPE route's.
   assert.equal(params[0], v4(exactInSwap(key, true, one, 123n).inputs[0])[1][0]);
 
-  const s = nativeSellSwap(key, false, WH, 5n * one, 77n);
-  assert.equal(s.commands, "0x100c", "V4_SWAP, UNWRAP_WETH");
+  // Sell for exactly 77 wei of HYPE, at most 5 tokens.
+  const s = nativeSellSwap(key, false, WH, 77n, 5n * one);
+  assert.equal(s.commands, "0x100c05", "V4_SWAP, UNWRAP_WETH, TRANSFER");
   const [sa, sp] = v4(s.inputs[0]);
-  assert.equal(sa, "0x060c0e", "SWAP_EXACT_IN_SINGLE, SETTLE_ALL, TAKE");
-  assert.deepEqual(ra(sp[1]), [TOKEN, 5n * one], "the seller pays the tokens (Permit2)");
+  assert.equal(sa, "0x080c0e", "SWAP_EXACT_OUT_SINGLE, SETTLE_ALL, TAKE");
+  const [single] = decodeAbiParameters(
+    [{ type: "tuple", components: [{ type: "tuple", components: [{ type: "address" }, { type: "address" }, { type: "uint24" }, { type: "int24" }, { type: "address" }] }, { type: "bool" }, { type: "uint128" }, { type: "uint128" }, { type: "uint256" }, { type: "bytes" }] }],
+    sp[0],
+  );
+  assert.deepEqual([single[2], single[3]], [77n, 5n * one], "amountOut, then amountInMaximum");
+  assert.deepEqual(ra(sp[1]), [TOKEN, 5n * one], "the seller pays at most the tokens entered (Permit2)");
   assert.deepEqual(
     decodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint256" }], sp[2]),
-    [WH, "0x0000000000000000000000000000000000000002", 0n],
-    "all the WHYPE out goes to the router",
+    [WH, "0x0000000000000000000000000000000000000002", 77n],
+    "exactly the HYPE out, as WHYPE, to the router",
   );
-  assert.deepEqual(ra(s.inputs[1]), ["0x0000000000000000000000000000000000000001", 77n], "unwrapped to the seller, minimum checked on the HYPE");
+  assert.deepEqual(ra(s.inputs[1]), ["0x0000000000000000000000000000000000000002", 77n], "unwrapped into the router itself");
+  assert.deepEqual(
+    decodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint256" }], s.inputs[2]),
+    ["0x0000000000000000000000000000000000000000", "0x0000000000000000000000000000000000000001", 77n],
+    "exactly the HYPE out to the seller: no whole-balance payout",
+  );
 
   assert.equal(gasReserve(10n ** 9n, 600_000n), 12n * 10n ** 14n, "2 x gas x price");
   assert.equal(gasReserve(undefined, 600_000n), 0n, "unknown price: no reserve rather than a blocked form");

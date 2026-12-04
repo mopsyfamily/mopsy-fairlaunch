@@ -75,6 +75,8 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
   // Spending HYPE: keep enough back to pay for the transaction itself.
   const reserve = native && side === "buy" ? gasReserve(gasPrice.data, SWAP_GAS) : 0n;
   const nativeIn = native && side === "buy";
+  // A HYPE sell is exact-out: the seller receives exactly the minimum below and sells at most the tokens entered.
+  const nativeOut = native && side === "sell";
   const balIn = (nativeIn ? (hype.data ? (hype.data.value > reserve ? hype.data.value - reserve : 0n) : undefined) : side === "buy" ? qBal : tBal) as
     | bigint
     | undefined;
@@ -108,6 +110,22 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
         : Number(formatUnits(out, decOut)) / Number(formatUnits(amountIn, decIn))
       : undefined;
   const impact = execPrice !== undefined && row.price ? (side === "buy" ? execPrice / row.price - 1 : 1 - execPrice / row.price) * 100 : undefined;
+
+  // HYPE sells: the tokens that exactly `minOut` HYPE takes at the live pool (display only; the cap is the amount entered).
+  const sold = useQuery({
+    queryKey: ["quote-out", l.poolId, zeroForOne, minOut?.toString()],
+    enabled: nativeOut && minOut !== undefined && minOut > 0n && !!client,
+    queryFn: async () => {
+      const { result } = await client!.simulateContract({
+        address: V4.quoter,
+        abi: quoterAbi,
+        functionName: "quoteExactOutputSingle",
+        args: [{ poolKey: key, zeroForOne, exactAmount: minOut!, hookData: "0x" }],
+      });
+      return result[0];
+    },
+    retry: (n, e) => n < 2 && !isRevert(e),
+  });
 
   // Chain time, not this computer's clock: the router deadline and Permit2 expiry are checked against blocks.
   const now = useChainNow();
@@ -150,7 +168,7 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
           ? exactInSwap(key, zeroForOne, amountIn, minOut!)
           : side === "buy"
             ? nativeBuySwap(key, zeroForOne, WHYPE, amountIn, minOut!)
-            : nativeSellSwap(key, zeroForOne, WHYPE, amountIn, minOut!);
+            : nativeSellSwap(key, zeroForOne, WHYPE, minOut!, amountIn);
         return writeContractAsync({
           chainId: chain.id,
           address: V4.universalRouter,
@@ -210,7 +228,7 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
 
       <div className={`${canNative ? "mt-3" : "mt-6"} rounded-2xl border border-line bg-white/[0.025] p-4 transition-colors focus-within:border-copper`}>
         <label htmlFor="pay" className="flex items-baseline justify-between text-[12.5px] text-text-3">
-          <span>You pay</span>
+          <span>{nativeOut ? "You pay, at most" : "You pay"}</span>
           {balIn !== undefined && (
             <button type="button" className="link num text-text-2 hover:text-text" onClick={() => setAmount(formatUnits(balIn, decIn))}>
               Balance {fmt(balIn, decIn)}
@@ -232,7 +250,7 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
       </div>
 
       <div className="mt-2 rounded-2xl border border-line p-4">
-        <p className="text-[12.5px] text-text-3">You receive, at least</p>
+        <p className="text-[12.5px] text-text-3">{nativeOut ? "You receive, exactly" : "You receive, at least"}</p>
         <p className="num mt-2 text-[24px] leading-none" aria-live="polite">
           {quote.isFetching && minOut === undefined ? <span className="text-text-3">quoting…</span> : minOut !== undefined ? fmt(minOut, decOut, 6) : "—"}{" "}
           <span className="text-[14px] text-text-2">{symOut}</span>
@@ -269,6 +287,11 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
           "Versus pool price",
           impact !== undefined ? <span className={impact > 3 ? "text-down" : ""}>{impact > 0 ? "+" : ""}{impact.toFixed(2)}%</span> : "—",
         )}
+        {nativeOut &&
+          row2(
+            "Tokens sold",
+            sold.data !== undefined ? `≈ ${fmt(sold.data, 18, 4)} ${symbol ?? ""} now, at most ${fmt(amountIn, 18, 4)}` : `at most ${fmt(amountIn, 18, 4)} ${symbol ?? ""}`,
+          )}
         {row2(`MOPSY ${side} fee`, `${pct(tierBps)} in ${quoteSymbol}, incl. 0.4% protocol`)}
         {row2("Uniswap pool fee", side === "buy" ? "1%, to the locked position" : "1% of the tokens, to the locked position")}
         {row2("Fees in total", `≈ ${pct(totalCostBps(tierBps))} before price impact`)}
@@ -279,6 +302,12 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
           {isRevert(quote.error)
             ? "No quote: the pool cannot fill this amount on this side."
             : `Could not reach Elysium for a quote (${errorText(quote.error)}). Retrying.`}
+        </p>
+      )}
+      {nativeOut && amountIn > 0n && (
+        <p className="mt-2 text-[12.5px] text-text-3">
+          You get exactly the HYPE shown and sell only the tokens it takes, never more than you entered. To sell an exact amount or your
+          whole balance, receive WHYPE.
         </p>
       )}
       {short && (

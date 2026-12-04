@@ -68,8 +68,12 @@ $env:E2E_PRELAUNCH="1"; $env:E2E_BASE_URL="http://localhost:3212"; npx playwrigh
    - one transaction, with no wrap and no approvals;
    - nothing is left in the router;
    - the WHYPE route still works through its two Permit2 approvals.
-4. **Sell:** for native HYPE (unwrapped in the same transaction) and for WHYPE, through the same router. Then "Max"
-   leaves a gas reserve when paying in HYPE.
+4. **Sell:**
+   - for exactly the HYPE shown (exact-out): the HYPE received equals the transaction's `TRANSFER`, at most the tokens
+     entered are sold, and WHYPE left in the router stays there;
+   - for WHYPE, exact-in, through the same router.
+
+   Then "Max" leaves a gas reserve when paying in HYPE.
 5. **Transaction lifecycle:**
    - A double click sends one transaction.
    - If the RPC drops while waiting for the receipt, the button becomes "Check status" and never sends twice.

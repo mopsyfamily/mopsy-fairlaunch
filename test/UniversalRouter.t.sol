@@ -199,26 +199,30 @@ contract UniversalRouterForkTest is ForkBase {
         IUniversalRouter(ur).execute{value: value}(abi.encodePacked(WRAP_ETH, V4_SWAP), inputs, block.timestamp);
     }
 
-    /// Sell for HYPE: swap exact-in (tokens paid through Permit2), TAKE the WHYPE to the router, UNWRAP_WETH to the
-    /// seller with the minimum checked again on the HYPE paid out.
-    function _nativeSell(address ur, address who, uint256 id, uint128 amountIn, uint128 minOut) public {
+    uint8 constant TRANSFER = 0x05; // an exact amount of a token (address(0) = native HYPE) from the router
+
+    /// Sell for HYPE, exact-out: the seller receives exactly `hypeOut` HYPE and sells at most `maxIn` tokens (the
+    /// slippage limit). The WHYPE out is taken to the router, the router unwraps its WHYPE into itself, then
+    /// TRANSFERs exactly `hypeOut`. The router can only unwrap its whole WHYPE balance, so this keeps any stray WHYPE
+    /// in the router (as HYPE) instead of paying it to the seller.
+    function _nativeSell(address ur, address who, uint256 id, uint128 hypeOut, uint128 maxIn) public {
         FairLaunchFactory.Launch memory l = factory.getLaunch(id);
-        PoolKey memory key = _key(id);
         bool zeroForOne = l.token < l.quote;
         bytes[] memory params = new bytes[](3);
-        params[0] = _single(key, zeroForOne, amountIn, minOut);
-        params[1] = abi.encode(Currency.wrap(l.token), uint256(amountIn)); // SETTLE_ALL from the seller
-        params[2] = abi.encode(Currency.wrap(l.quote), ADDRESS_THIS, uint256(0)); // TAKE the whole credit
-        bytes[] memory inputs = new bytes[](2);
+        params[0] = _single(_key(id), zeroForOne, hypeOut, maxIn);
+        params[1] = abi.encode(Currency.wrap(l.token), uint256(maxIn)); // SETTLE_ALL: the debt, at most maxIn
+        params[2] = abi.encode(Currency.wrap(l.quote), ADDRESS_THIS, uint256(hypeOut)); // TAKE exactly
+        bytes[] memory inputs = new bytes[](3);
         inputs[0] = abi.encode(
-            abi.encodePacked(uint8(Actions.SWAP_EXACT_IN_SINGLE), uint8(Actions.SETTLE_ALL), uint8(Actions.TAKE)),
+            abi.encodePacked(uint8(Actions.SWAP_EXACT_OUT_SINGLE), uint8(Actions.SETTLE_ALL), uint8(Actions.TAKE)),
             params
         );
-        inputs[1] = abi.encode(MSG_SENDER, uint256(minOut));
+        inputs[1] = abi.encode(ADDRESS_THIS, uint256(hypeOut)); // UNWRAP_WETH into the router itself
+        inputs[2] = abi.encode(address(0), MSG_SENDER, uint256(hypeOut)); // TRANSFER exactly hypeOut HYPE
         vm.startPrank(who);
         IERC20(l.token).approve(Elysium.PERMIT2, type(uint256).max);
         IAllowanceTransfer(Elysium.PERMIT2).approve(l.token, ur, type(uint160).max, type(uint48).max);
-        IUniversalRouter(ur).execute(abi.encodePacked(V4_SWAP, UNWRAP_WETH), inputs, block.timestamp);
+        IUniversalRouter(ur).execute(abi.encodePacked(V4_SWAP, UNWRAP_WETH, TRANSFER), inputs, block.timestamp);
         vm.stopPrank();
     }
 
@@ -243,15 +247,16 @@ contract UniversalRouterForkTest is ForkBase {
         assertEq(_fees(pid), 0.02 ether);
         _routerEmpty(ur, t);
 
-        // Sell half for HYPE: the quoted output arrives as native HYPE; fee 3% of the gross, in WHYPE, to the hook.
-        uint128 sellAmt = uint128(t.balanceOf(alice) / 2);
-        q = _quote(id, false, true, sellAmt);
+        // Sell for exactly 0.5 HYPE: the quoted tokens go in, exactly 0.5 HYPE arrives as native HYPE; the fee is 3%
+        // of the gross output, in WHYPE, to the hook (as on the WHYPE route).
+        uint256 tokensIn = _quote(id, false, false, 0.5 ether);
+        uint256 t0 = t.balanceOf(alice);
         uint256 f0 = _fees(pid);
-        _nativeSell(ur, alice, id, sellAmt, uint128(q));
-        uint256 fee = _fees(pid) - f0;
-        assertEq(alice.balance, 9 ether + q);
+        _nativeSell(ur, alice, id, 0.5 ether, uint128(tokensIn));
+        assertEq(alice.balance, 9.5 ether, "exactly the named HYPE");
+        assertEq(t0 - t.balanceOf(alice), tokensIn, "exactly the quoted tokens");
         assertEq(w.balanceOf(alice), 0);
-        assertEq(fee, (q + fee) * 300 / 10_000);
+        assertEq(_fees(pid) - f0, uint256(0.5 ether) * 300 / 9_700);
         _routerEmpty(ur, t);
         assertEq(pm.balanceOf(address(hook), uint256(uint160(Elysium.WHYPE))), _fees(pid));
     }
@@ -299,23 +304,41 @@ contract UniversalRouterForkTest is ForkBase {
         assertEq(IERC20(Elysium.WHYPE).balanceOf(UR_2_2_0), 0);
     }
 
-    /// The Universal Router can only unwrap its whole WHYPE balance (v4's exact UNWRAP is PositionManager-only), so a
-    /// native sell also pays out WHYPE someone else left in the router. The seller only ever gets more than the quote;
-    /// the router's stray HYPE is untouched. Pinned here so a change in this behaviour is noticed.
-    function test_native_sellAlsoPaysOutStrayRouterWhype() public {
+    function _seedStray(address ur) internal {
+        _fundWhype(ur, 2 ether);
+        vm.deal(ur, 3 ether);
+    }
+
+    /// Regression: a HYPE sell pays exactly the named HYPE for exactly the quoted tokens, on both routers, and never
+    /// pays out what else the router holds. The stray value stays in the router (its WHYPE ends up as HYPE: 3 + 2).
+    function test_native_sellPaysExactHype_neverTouchesStrayRouterBalances() public {
         (uint256 id, LaunchToken t) = _launch(_params(Elysium.WHYPE));
+        PoolId pid = factory.getLaunch(id).poolId;
         vm.deal(alice, 10 ether);
-        uint256 q = _quote(id, true, true, 1 ether);
-        _nativeBuy(UR_2_2_0, alice, id, 1 ether, uint128(q), 1 ether);
-        _fundWhype(UR_2_2_0, 2 ether);
-        vm.deal(UR_2_2_0, 3 ether);
-        uint128 sellAmt = uint128(t.balanceOf(alice) / 2);
-        q = _quote(id, false, true, sellAmt);
-        uint256 h0 = alice.balance;
-        _nativeSell(UR_2_2_0, alice, id, sellAmt, uint128(q));
-        assertEq(alice.balance - h0, q + 2 ether, "the quote plus the stray WHYPE");
-        assertEq(UR_2_2_0.balance, 3 ether, "stray HYPE untouched");
-        assertEq(IERC20(Elysium.WHYPE).balanceOf(UR_2_2_0), 0);
+        _nativeBuy(UR_2_2_0, alice, id, 2 ether, 0, 2 ether);
+        for (uint256 i; i < 2; ++i) {
+            address ur = i == 0 ? UR_2_2_0 : UR_2_1_2;
+            _seedStray(ur);
+            uint128 out = 0.1 ether;
+            uint256 tokensIn = _quote(id, false, false, out);
+            uint256 h0 = alice.balance;
+            uint256 t0 = t.balanceOf(alice);
+            uint256 f0 = _fees(pid);
+            _nativeSell(ur, alice, id, out, uint128(tokensIn));
+            assertEq(alice.balance - h0, out, "exactly the named HYPE");
+            assertEq(t0 - t.balanceOf(alice), tokensIn, "exactly the quoted tokens");
+            assertEq(IERC20(Elysium.WHYPE).balanceOf(alice), 0);
+            assertEq(_fees(pid) - f0, uint256(out) * 300 / 9_700, "fee as on the WHYPE route");
+            assertEq(ur.balance + IERC20(Elysium.WHYPE).balanceOf(ur), 5 ether, "stray value stays in the router");
+            assertEq(t.balanceOf(ur), 0);
+        }
+        // Slippage: one token fewer than the quote reverts, nothing moves.
+        _seedStray(UR_2_2_0);
+        uint256 need = _quote(id, false, false, 0.1 ether);
+        uint256 h1 = alice.balance;
+        vm.expectRevert();
+        this._nativeSell(UR_2_2_0, alice, id, 0.1 ether, uint128(need - 1));
+        assertEq(alice.balance, h1);
     }
 
     /// Slippage holds on both native routes, too little HYPE sent reverts, and a revert moves nothing.
@@ -331,12 +354,11 @@ contract UniversalRouterForkTest is ForkBase {
         assertEq(t.balanceOf(alice), 0);
 
         _nativeBuy(UR_2_2_0, alice, id, 1 ether, uint128(q), 1 ether);
-        uint128 sellAmt = uint128(t.balanceOf(alice) / 2);
-        q = _quote(id, false, true, sellAmt);
+        uint256 need = _quote(id, false, false, 0.5 ether);
         uint256 bal = alice.balance;
         uint256 held = t.balanceOf(alice);
-        vm.expectRevert();
-        this._nativeSell(UR_2_2_0, alice, id, sellAmt, uint128(q + 1));
+        vm.expectRevert(); // one token under what the named HYPE needs
+        this._nativeSell(UR_2_2_0, alice, id, 0.5 ether, uint128(need - 1));
         assertEq(alice.balance, bal);
         assertEq(t.balanceOf(alice), held);
         _routerEmpty(UR_2_2_0, t);

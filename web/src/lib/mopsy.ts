@@ -78,7 +78,10 @@ export function fdvAtTick(tick: number, supply: number, quoteDecimals: number): 
 const V4_SWAP = 0x10;
 const WRAP_ETH = 0x0b;
 const UNWRAP_WETH = 0x0c;
+const TRANSFER = 0x05; // an exact amount of a token from the router; address(0) is native HYPE
+const NATIVE = "0x0000000000000000000000000000000000000000";
 const SWAP_EXACT_IN_SINGLE = 0x06;
+const SWAP_EXACT_OUT_SINGLE = 0x08;
 const SETTLE = 0x0b;
 const SETTLE_ALL = 0x0c;
 const TAKE = 0x0e;
@@ -86,7 +89,6 @@ const TAKE_ALL = 0x0f;
 // Router recipient and amount aliases (ActionConstants.sol).
 const MSG_SENDER = "0x0000000000000000000000000000000000000001";
 const ADDRESS_THIS = "0x0000000000000000000000000000000000000002";
-const OPEN_DELTA = 0n;
 
 const singleParams = [
   {
@@ -149,20 +151,26 @@ export function nativeBuySwap(key: ReturnType<typeof poolKey>, zeroForOne: boole
 }
 
 /**
- * Sell for native HYPE: the WHYPE out goes to the router, which unwraps it to the seller, checking minOut again. The
- * router can only unwrap its whole WHYPE balance, so WHYPE someone else left in it goes to the seller too (only ever
- * more than the quote).
+ * Sell for native HYPE, exact-out: the seller receives exactly `hypeOut` HYPE and sells at most `maxIn` tokens (the
+ * slippage limit). The WHYPE out is taken to the router, which unwraps its WHYPE into itself and TRANSFERs exactly
+ * `hypeOut`. The router can only unwrap its whole WHYPE balance, so the exact TRANSFER is what keeps anything else the
+ * router holds from reaching the seller.
  */
-export function nativeSellSwap(key: ReturnType<typeof poolKey>, zeroForOne: boolean, whype: Address, amountIn: bigint, minOut: bigint) {
+export function nativeSellSwap(key: ReturnType<typeof poolKey>, zeroForOne: boolean, whype: Address, hypeOut: bigint, maxIn: bigint) {
   const [cin] = zeroForOne ? [key.currency0, key.currency1] : [key.currency1, key.currency0];
   const params = [
-    encodeAbiParameters(singleParams, [{ poolKey: key, zeroForOne, amountIn, amountOutMinimum: minOut, minHopPriceX36: 0n, hookData: "0x" }]),
-    recipientAmount(cin, amountIn),
-    encodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint256" }], [whype, ADDRESS_THIS, OPEN_DELTA]),
+    // ExactOutputSingleParams has the same layout: amountOut, then amountInMaximum.
+    encodeAbiParameters(singleParams, [{ poolKey: key, zeroForOne, amountIn: hypeOut, amountOutMinimum: maxIn, minHopPriceX36: 0n, hookData: "0x" }]),
+    recipientAmount(cin, maxIn), // SETTLE_ALL: the debt, at most maxIn
+    encodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint256" }], [whype, ADDRESS_THIS, hypeOut]),
   ];
   return {
-    commands: encodePacked(["uint8", "uint8"], [V4_SWAP, UNWRAP_WETH]),
-    inputs: [v4Input([SWAP_EXACT_IN_SINGLE, SETTLE_ALL, TAKE], params), recipientAmount(MSG_SENDER, minOut)],
+    commands: encodePacked(["uint8", "uint8", "uint8"], [V4_SWAP, UNWRAP_WETH, TRANSFER]),
+    inputs: [
+      v4Input([SWAP_EXACT_OUT_SINGLE, SETTLE_ALL, TAKE], params),
+      recipientAmount(ADDRESS_THIS, hypeOut), // unwrap into the router itself
+      encodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint256" }], [NATIVE, MSG_SENDER, hypeOut]),
+    ],
   };
 }
 
