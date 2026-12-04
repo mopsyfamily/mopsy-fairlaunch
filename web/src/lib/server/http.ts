@@ -3,7 +3,7 @@ import { createPublicClient, fallback, http, type Address } from "viem";
 import { chain, FACTORY, RPCS } from "@/lib/chain";
 import { isProvider, type ProviderName } from "@/lib/social";
 import { cookieName, readCookie, SESSION_COOKIE, unseal, type OAuthConfig, type Session } from "./social";
-import { storeFromEnv } from "./store";
+import { storeErrorReason, storeFromEnv } from "./store";
 
 export const json = (status: number, body: object, extra: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...extra } });
@@ -92,6 +92,9 @@ export const server = createPublicClient({
 
 export const factoryAddress = FACTORY as Address | undefined;
 
+/** One server log line when the shared store fails: where, and a reason with no values in it (storeErrorReason). */
+export const logStoreError = (where: string, e: unknown) => console.error(`[social store] ${where} failed: ${storeErrorReason(e)}`);
+
 /** Shared by every instance on Vercel (Upstash / KV); undefined there without one. */
 export const store = storeFromEnv();
 
@@ -120,7 +123,8 @@ export async function limit(keys: [string, number][], message: string): Promise<
       if (!r.ok) return json(429, { error: message }, { "Retry-After": String(r.retryAfterSec) });
     }
     return undefined;
-  } catch {
+  } catch (e) {
+    logStoreError("rate limit", e);
     return json(503, { error: "This site's rate limiting is unavailable. Try again in a moment." });
   }
 }

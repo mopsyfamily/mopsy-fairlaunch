@@ -117,7 +117,7 @@ npx vercel@latest env add UPSTASH_REDIS_REST_TOKEN preview
 **What to paste where:**
 - The two GitHub values come from the **preview** OAuth app, not the local one.
 - The two Upstash values can be the database you already tested.
-  - Paste them without quotes.
+  - Surrounding quotes and spaces are ignored, and `check:env` fails the build on a malformed URL or token.
   - Production should get its own database later.
 - `MOPSY_PRELAUNCH=1` is already set for Preview.
 
@@ -148,7 +148,22 @@ npx vercel@latest alias set <deployment URL> mopsy-oauth-preview.vercel.app
 - `check:env` fails the build if `SOCIAL_SIGNIN_PREVIEW` is ever set for Production.
 - `check:env` also fails a Vercel build that has social settings but no shared store.
 
-**3.7 Verify** (section 4, "Preview"). Afterwards, you can remove the preview variables with
+**3.7 Verify** (section 4, "Preview"). Sign-in is on **`/claim`** (footer link "Claim social fees"). The Create
+page's GitHub/X look-up stays closed on a pre-launch site ("Social recipients open when MOPSY is live"), and that is
+expected.
+
+If `/claim` says "Sign-in can't be checked right now" after you sign in, the preview can't reach the shared store.
+The server logs one line with the reason, never a value:
+
+```powershell
+npx vercel@latest logs https://mopsy-oauth-preview.vercel.app
+```
+
+Look for a line starting `[social store]`.
+- `(401)`: wrong token.
+- `fetch failed`: wrong URL or host.
+
+Then re-add that variable and redeploy (3.5–3.6). Variables apply only to deployments made after they change. Afterwards, you can remove the preview variables with
 `npx vercel@latest env rm NAME preview`. Nothing has to be undone in production.
 
 ## 4. Checks once a credential is in place

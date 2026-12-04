@@ -163,15 +163,31 @@ test("social claims: a short session secret, a malformed attester key or half an
     assert.match(r.out, msg);
   }
   // A sign-in preview: no attester key needed, refused on Vercel production.
-  const preview = { SOCIAL_SESSION_SECRET: "q".repeat(40), GITHUB_CLIENT_ID: "gh-id", GITHUB_CLIENT_SECRET: "gh-secret-value", SOCIAL_SIGNIN_PREVIEW: "1", VERCEL: "1", VERCEL_ENV: "preview", UPSTASH_REDIS_REST_URL: "https://u", UPSTASH_REDIS_REST_TOKEN: "t" };
+  const preview = { SOCIAL_SESSION_SECRET: "q".repeat(40), GITHUB_CLIENT_ID: "gh-id", GITHUB_CLIENT_SECRET: "gh-secret-value", SOCIAL_SIGNIN_PREVIEW: "1", VERCEL: "1", VERCEL_ENV: "preview", UPSTASH_REDIS_REST_URL: "https://u.upstash.io", UPSTASH_REDIS_REST_TOKEN: "AXpreviewFixtureToken000000" };
   const pv = await run({ MOPSY_PRELAUNCH: "1", ...preview }, ["--offline"]);
   assert.equal(pv.code, 0, pv.out);
   const pvProd = await run({ MOPSY_PRELAUNCH: "1", ...preview, VERCEL_ENV: "production" }, ["--offline"]);
   assert.equal(pvProd.code, 1, pvProd.out);
   assert.match(pvProd.out, /SOCIAL_SIGNIN_PREVIEW is for preview deployments only/);
-  const shared = await run(prod({ ...ok, VERCEL: "1", KV_REST_API_URL: "https://kv.example", KV_REST_API_TOKEN: "kv-token-value" }), ["--offline"]);
+  // Store settings: quotes are fine (the app ignores them); a wrong URL or a token with a line break fails, unprinted.
+  const tok = "AXyzLongTokenValue1234567890abcdef";
+  const quoted = await run({ MOPSY_PRELAUNCH: "1", ...preview, UPSTASH_REDIS_REST_URL: '"https://db.upstash.io"', UPSTASH_REDIS_REST_TOKEN: `"${tok}"` }, ["--offline"]);
+  assert.equal(quoted.code, 0, quoted.out);
+  for (const [vars, msg] of [
+    [{ UPSTASH_REDIS_REST_URL: "db.upstash.io" }, /must be the database's https REST URL/],
+    [{ UPSTASH_REDIS_REST_URL: "http://db.upstash.io" }, /must be the database's https REST URL/],
+    [{ UPSTASH_REDIS_REST_TOKEN: `${tok}
+second-line` }, /doesn't look like a REST token/],
+    [{ UPSTASH_REDIS_REST_TOKEN: "short" }, /doesn't look like a REST token/],
+  ]) {
+    const r = await run({ MOPSY_PRELAUNCH: "1", ...preview, UPSTASH_REDIS_REST_TOKEN: tok, ...vars }, ["--offline"]);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, msg);
+    assert.doesNotMatch(r.out, new RegExp(tok));
+  }
+  const shared = await run(prod({ ...ok, VERCEL: "1", KV_REST_API_URL: "https://kv.example", KV_REST_API_TOKEN: "kvTokenValue000000000000" }), ["--offline"]);
   assert.equal(shared.code, 0, shared.out);
-  assert.doesNotMatch(shared.out, /kv-token-value/);
+  assert.doesNotMatch(shared.out, /kvTokenValue000000000000/);
   const off = await run(prod(), ["--offline"]);
   assert.match(off.out, /social fee claims are off/);
 });

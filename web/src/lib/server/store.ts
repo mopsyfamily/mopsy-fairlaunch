@@ -64,10 +64,27 @@ export function memoryStore(clock = () => Date.now()): Store {
   };
 }
 
+/** A value as pasted: surrounding whitespace and one pair of matching quotes (Upstash's ".env" copy adds them) dropped. */
+export const cleanEnvValue = (v: string | undefined) => v?.trim().replace(/^(["'])(.*)\1$/, "$2").trim() || undefined;
+
+/**
+ * Why a store call failed, safe to log: the HTTP status or the error's type and message, with URLs, quoted text and
+ * anything token-like removed (some fetch errors quote the header or URL they rejected).
+ */
+export function storeErrorReason(e: unknown): string {
+  if (!(e instanceof Error)) return "unknown error";
+  const msg = e.message
+    .replace(/(["'`]).*?\1/g, "<value>")
+    .replace(/https?:\/\/\S+/g, "<url>")
+    .replace(/[A-Za-z0-9_+/=-]{24,}/g, "<value>");
+  const cause = e.cause instanceof Error ? ` (cause: ${e.cause.name})` : "";
+  return `${e.name}: ${msg}${cause}`.slice(0, 200);
+}
+
 /** Redis when configured; memory off Vercel; on Vercel without Redis, none (the social routes then stay closed). */
 export function storeFromEnv(env: Record<string, string | undefined> = process.env, f: Fetch = fetch): Store | undefined {
-  const url = env.UPSTASH_REDIS_REST_URL || env.KV_REST_API_URL;
-  const token = env.UPSTASH_REDIS_REST_TOKEN || env.KV_REST_API_TOKEN;
+  const url = cleanEnvValue(env.UPSTASH_REDIS_REST_URL) || cleanEnvValue(env.KV_REST_API_URL);
+  const token = cleanEnvValue(env.UPSTASH_REDIS_REST_TOKEN) || cleanEnvValue(env.KV_REST_API_TOKEN);
   if (url && token) return redisStore(url, token, f);
   return env.VERCEL ? undefined : memoryStore();
 }

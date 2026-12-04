@@ -1,6 +1,6 @@
 /** Who is signed in for claiming (provider, numeric id, current handle), and sign-out (revoked server-side). */
 import { cookie, SESSION_COOKIE } from "@/lib/server/social";
-import { isHttps, json, now, oauthConfig, sameOrigin, sealedSession, session, signinReady, socialReady, store } from "@/lib/server/http";
+import { isHttps, json, logStoreError, now, oauthConfig, sameOrigin, sealedSession, session, signinReady, socialReady, store } from "@/lib/server/http";
 
 export async function GET(request: Request) {
   const ready = signinReady();
@@ -9,7 +9,8 @@ export async function GET(request: Request) {
   let s;
   try {
     s = ready.ok ? await session(request) : undefined;
-  } catch {
+  } catch (e) {
+    logStoreError("session check", e);
     return json(503, { error: "Sign-in can't be checked right now. Try again in a moment." });
   }
   return json(200, {
@@ -31,7 +32,8 @@ export async function DELETE(request: Request) {
     if (!store) throw new Error("no store");
     await store.revoke(s.sid, s.exp - now());
     return json(200, { ok: true }, clear);
-  } catch {
+  } catch (e) {
+    logStoreError("sign-out", e);
     return json(503, { error: "Signed out in this browser, but the session couldn't be revoked everywhere. Try again." }, clear);
   }
 }
