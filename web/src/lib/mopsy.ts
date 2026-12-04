@@ -72,12 +72,22 @@ export function fdvAtTick(tick: number, supply: number, quoteDecimals: number): 
   return 1.0001 ** tick * 10 ** (18 - quoteDecimals) * supply;
 }
 
-// ───────────── Universal Router: one V4_SWAP command (swap, SETTLE_ALL, TAKE_ALL) ─────────────
+// ───────────── Universal Router: V4_SWAP (swap, settle, take), with native HYPE wrapped or unwrapped around it ─────────────
 
+// Router commands (Universal Router Commands.sol) and v4 actions (v4-periphery Actions.sol).
 const V4_SWAP = 0x10;
+const WRAP_ETH = 0x0b;
+const UNWRAP_WETH = 0x0c;
 const SWAP_EXACT_IN_SINGLE = 0x06;
+const SETTLE = 0x0b;
 const SETTLE_ALL = 0x0c;
+const TAKE = 0x0e;
 const TAKE_ALL = 0x0f;
+// Router recipient and amount aliases (ActionConstants.sol).
+const MSG_SENDER = "0x0000000000000000000000000000000000000001";
+const ADDRESS_THIS = "0x0000000000000000000000000000000000000002";
+const CONTRACT_BALANCE = 1n << 255n;
+const OPEN_DELTA = 0n;
 
 const singleParams = [
   {
@@ -115,6 +125,50 @@ export function exactInSwap(key: ReturnType<typeof poolKey>, zeroForOne: boolean
   const input = encodeAbiParameters([{ type: "bytes" }, { type: "bytes[]" }], [actions, params]);
   return { commands: encodePacked(["uint8"], [V4_SWAP]), inputs: [input] };
 }
+
+const v4Input = (actions: number[], params: Hex[]) =>
+  encodeAbiParameters([{ type: "bytes" }, { type: "bytes[]" }], [encodePacked(actions.map(() => "uint8"), actions), params]);
+const recipientAmount = (to: Address, amount: bigint) => encodeAbiParameters([{ type: "address" }, { type: "uint256" }], [to, amount]);
+
+/**
+ * Buy with native HYPE (pool quote WHYPE), sent as the transaction's value (send exactly amountIn): the router wraps everything sent, pays
+ * the swap from its own WHYPE, sends the tokens to the buyer, and returns any WHYPE left over as HYPE. No approvals.
+ */
+export function nativeBuySwap(key: ReturnType<typeof poolKey>, zeroForOne: boolean, whype: Address, amountIn: bigint, minOut: bigint) {
+  const [, cout] = zeroForOne ? [key.currency0, key.currency1] : [key.currency1, key.currency0];
+  const params = [
+    encodeAbiParameters(singleParams, [{ poolKey: key, zeroForOne, amountIn, amountOutMinimum: minOut, minHopPriceX36: 0n, hookData: "0x" }]),
+    encodeAbiParameters([{ type: "address" }, { type: "uint256" }, { type: "bool" }], [whype, OPEN_DELTA, false]), // router pays
+    recipientAmount(cout, minOut),
+  ];
+  return {
+    commands: encodePacked(["uint8", "uint8", "uint8"], [WRAP_ETH, V4_SWAP, UNWRAP_WETH]),
+    inputs: [recipientAmount(ADDRESS_THIS, CONTRACT_BALANCE), v4Input([SWAP_EXACT_IN_SINGLE, SETTLE, TAKE_ALL], params), recipientAmount(MSG_SENDER, 0n)],
+  };
+}
+
+/** Sell for native HYPE: the WHYPE out goes to the router, which unwraps it to the seller, checking minOut again. */
+export function nativeSellSwap(key: ReturnType<typeof poolKey>, zeroForOne: boolean, whype: Address, amountIn: bigint, minOut: bigint) {
+  const [cin] = zeroForOne ? [key.currency0, key.currency1] : [key.currency1, key.currency0];
+  const params = [
+    encodeAbiParameters(singleParams, [{ poolKey: key, zeroForOne, amountIn, amountOutMinimum: minOut, minHopPriceX36: 0n, hookData: "0x" }]),
+    recipientAmount(cin, amountIn),
+    encodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint256" }], [whype, ADDRESS_THIS, OPEN_DELTA]),
+  ];
+  return {
+    commands: encodePacked(["uint8", "uint8"], [V4_SWAP, UNWRAP_WETH]),
+    inputs: [v4Input([SWAP_EXACT_IN_SINGLE, SETTLE_ALL, TAKE], params), recipientAmount(MSG_SENDER, minOut)],
+  };
+}
+
+/**
+ * HYPE to keep for gas when spending native HYPE: twice the gas the transaction is expected to use at today's price
+ * (the wallet re-estimates; this only stops "Max" from leaving the account unable to pay for the transaction).
+ */
+export const gasReserve = (gasPrice: bigint | undefined, gasUnits: bigint) => (gasPrice ?? 0n) * gasUnits * 2n;
+/** Gas used, rounded up (measured on the fork: a HYPE buy ≈ 350k, a HYPE sell ≈ 275k; a launch with a buy and a lock ≤ 2.9M). */
+export const SWAP_GAS = 500_000n;
+export const LAUNCH_GAS = 4_000_000n;
 
 // ───────────── formatting ─────────────
 

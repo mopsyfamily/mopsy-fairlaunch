@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import gsap from "gsap";
 import { useGSAP } from "@gsap/react";
 import { formatEther, isAddress, parseEther, parseEventLogs, zeroAddress, type Address } from "viem";
-import { useBalance, usePublicClient } from "wagmi";
+import { useBalance, useGasPrice, usePublicClient } from "wagmi";
 import { useQuery } from "@tanstack/react-query";
 import { Field, NotDeployed, PageHead, Segmented, TxButton } from "@/components/ui";
 import { LinksFields, linkEntries } from "@/components/TokenLinks";
@@ -31,7 +31,7 @@ import { useReady } from "@/components/Wallet";
 import { fairLaunchFactoryAbi } from "@/lib/abi";
 import { FACTORY, HYPE_MARKET, chain } from "@/lib/chain";
 import { useQuoteAssets, useWrite } from "@/lib/hooks";
-import { fdvAtTick, fmtNum, pct, startTickFor } from "@/lib/mopsy";
+import { fdvAtTick, fmtNum, gasReserve, LAUNCH_GAS, pct, startTickFor } from "@/lib/mopsy";
 import { RewardRules } from "@/components/RewardRules";
 import { normalizeHandle, PROVIDER_LABEL, PROVIDERS, type ProviderName } from "@/lib/social";
 import { MarketField } from "@/components/MarketField";
@@ -260,6 +260,9 @@ export default function CreateWizard() {
   const lockPctN = Number(lockPct);
   const lockDaysN = Number(lockDays);
   const { data: wallet } = useBalance({ address: address as Address | undefined, chainId: chain.id, query: { enabled: !!address } });
+  // The launch buy is paid in native HYPE with the launch itself: keep enough back for the launch's gas.
+  const { data: gasPrice } = useGasPrice({ chainId: chain.id, query: { enabled: buyWei > 0n } });
+  const launchReserve = gasReserve(gasPrice, LAUNCH_GAS);
   const openPrice = tick !== undefined ? priceAtTick(tick, HYPE_MARKET.decimals) : undefined;
   const estimate = openPrice && supplyN ? initialBuyEstimate(buyN, bps(buyFee) || 0, supplyN, supplyN, openPrice) : undefined;
   const maxBuy = openPrice && supplyN ? maxInitialBuy(bps(buyFee) || 0, supplyN, supplyN, openPrice) : undefined;
@@ -313,6 +316,8 @@ export default function CreateWizard() {
         ? "Enter an amount of HYPE, or leave it empty."
         : buyWei > 0n && wallet && buyWei > wallet.value
           ? "That is more than your wallet holds."
+          : buyWei > 0n && wallet && buyWei + launchReserve > wallet.value
+            ? `That leaves too little HYPE for the launch's gas: keep about ${fmtNum(Number(formatEther(launchReserve)), 4)} HYPE.`
           : estimate?.overCap
             ? `A launch buy can take at most 10% of supply: up to about ${fmtNum(maxBuy ?? 0, 4)} HYPE here.`
             : !(Number.isInteger(lockPctN) && lockPctN >= 0 && lockPctN <= 100)

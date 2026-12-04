@@ -15,7 +15,7 @@ In the wallet, use a **separate browser profile** with no real accounts in it:
    cast wallet private-key --mnemonic "test test test test test test test test test test test junk" --mnemonic-index 1
    cast wallet private-key --mnemonic "test test test test test test test test test test test junk" --mnemonic-index 2
    ```
-   On the fork each holds 10,000 HYPE; the app wraps HYPE into WHYPE when you buy.
+   On the fork each holds 10,000 HYPE; trades pay and receive native HYPE (the router wraps and unwraps in the same transaction).
 3. Wallet-specific setup (MetaMask 13, Rabby 0.94):
    - **Rabby already knows Elysium (99901) and uses its own mainnet node for it**, ignoring the site's suggested
      network. Before signing anything on the fork, set Rabby → Settings → Modify RPC URL → Elysium →

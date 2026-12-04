@@ -203,3 +203,43 @@ test("fee destinations: one at 100% or two with any split, matching the factory'
   assert.deepEqual(routeOf(7_000, 3_000), [{ destination: "holders", bps: 7_000 }, { destination: "recipient", bps: 3_000 }]);
   assert.deepEqual(routeOf(0, 2_500), [{ destination: "creator", bps: 7_500 }, { destination: "recipient", bps: 2_500 }]);
 });
+
+test("native HYPE routes: the router wraps everything sent, pays from its WHYPE, refunds as HYPE; sells unwrap with the minimum", async () => {
+  const { decodeAbiParameters } = await import("viem");
+  const { nativeBuySwap, nativeSellSwap, exactInSwap, gasReserve } = await import("../src/lib/mopsy.ts");
+  const WH = "0xbA876237B0F021A6c6D852d6c26E107997cC5E81";
+  const TOKEN = "0x00000000000000000000000000000000000000cc";
+  const key = { currency0: WH, currency1: TOKEN, fee: 10_000, tickSpacing: 200, hooks: "0x00000000000000000000000000000000000000ab" };
+  const ra = (h) => decodeAbiParameters([{ type: "address" }, { type: "uint256" }], h);
+  const v4 = (h) => decodeAbiParameters([{ type: "bytes" }, { type: "bytes[]" }], h);
+  const one = 10n ** 18n;
+
+  const b = nativeBuySwap(key, true, WH, one, 123n);
+  assert.equal(b.commands, "0x0b100c", "WRAP_ETH, V4_SWAP, UNWRAP_WETH");
+  const [wrapTo, wrapAmt] = ra(b.inputs[0]);
+  assert.equal(wrapTo, "0x0000000000000000000000000000000000000002", "wrap into the router");
+  assert.equal(wrapAmt, 1n << 255n, "everything sent (excess comes back in the unwrap)");
+  const [actions, params] = v4(b.inputs[1]);
+  assert.equal(actions, "0x060b0f", "SWAP_EXACT_IN_SINGLE, SETTLE, TAKE_ALL");
+  const [settleCur, settleAmt, payerIsUser] = decodeAbiParameters([{ type: "address" }, { type: "uint256" }, { type: "bool" }], params[1]);
+  assert.deepEqual([settleCur, settleAmt, payerIsUser], [WH, 0n, false], "the router pays the whole open debt in WHYPE");
+  assert.deepEqual(ra(params[2]), [TOKEN, 123n], "tokens to the buyer, at least the minimum");
+  assert.deepEqual(ra(b.inputs[2]), ["0x0000000000000000000000000000000000000001", 0n], "leftover WHYPE back to the buyer as HYPE");
+  // The swap itself is the same as the WHYPE route's.
+  assert.equal(params[0], v4(exactInSwap(key, true, one, 123n).inputs[0])[1][0]);
+
+  const s = nativeSellSwap(key, false, WH, 5n * one, 77n);
+  assert.equal(s.commands, "0x100c", "V4_SWAP, UNWRAP_WETH");
+  const [sa, sp] = v4(s.inputs[0]);
+  assert.equal(sa, "0x060c0e", "SWAP_EXACT_IN_SINGLE, SETTLE_ALL, TAKE");
+  assert.deepEqual(ra(sp[1]), [TOKEN, 5n * one], "the seller pays the tokens (Permit2)");
+  assert.deepEqual(
+    decodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint256" }], sp[2]),
+    [WH, "0x0000000000000000000000000000000000000002", 0n],
+    "all the WHYPE out goes to the router",
+  );
+  assert.deepEqual(ra(s.inputs[1]), ["0x0000000000000000000000000000000000000001", 77n], "unwrapped to the seller, minimum checked on the HYPE");
+
+  assert.equal(gasReserve(10n ** 9n, 600_000n), 12n * 10n ** 14n, "2 x gas x price");
+  assert.equal(gasReserve(undefined, 600_000n), 0n, "unknown price: no reserve rather than a blocked form");
+});

@@ -11,6 +11,9 @@ The app runs against a private, in-memory copy of Elysium mainnet:
   - It can reject the next transaction with error 4001, like a user pressing "Reject".
 - **Assertions:** they read the chain directly (`chain.ts`), so a test passes only when the contracts actually changed state.
 - **Fresh state:** each run starts from the same snapshot, taken right after deployment (`global-setup.ts`).
+- **Plain test wallets:** on Elysium mainnet, anvil's ten public accounts carry EIP-7702 delegations that forward any
+  HYPE they receive to another address. The fork copies them, so global setup removes that code before the snapshot.
+  Otherwise native HYPE paid to a test wallet, from a sell or a refund, would disappear.
 
 ## Run
 
@@ -61,8 +64,12 @@ $env:E2E_PRELAUNCH="1"; $env:E2E_BASE_URL="http://localhost:3212"; npx playwrigh
 `launch-trade.spec.ts` runs in order, each step on chain:
 1. **Wrong network:** a wallet on the wrong network is asked to switch, then connects.
 2. **Pure Fair launch:** a wallet rejection leaves the chain untouched, then the launch lands. Terms, fees and the locker owning the position are checked.
-3. **Buy:** through the Universal Router, with WHYPE wrapping and both Permit2 approvals.
-4. **Sell:** back through the same router.
+3. **Buy with native HYPE:**
+   - one transaction, with no wrap and no approvals;
+   - nothing is left in the router;
+   - the WHYPE route still works through its two Permit2 approvals.
+4. **Sell:** for native HYPE (unwrapped in the same transaction) and for WHYPE, through the same router. Then "Max"
+   leaves a gas reserve when paying in HYPE.
 5. **Transaction lifecycle:**
    - A double click sends one transaction.
    - If the RPC drops while waiting for the receipt, the button becomes "Check status" and never sends twice.

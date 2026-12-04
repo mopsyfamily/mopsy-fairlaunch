@@ -170,4 +170,135 @@ contract UniversalRouterForkTest is ForkBase {
     {
         _ur(ur, who, id, buy, exactIn, amount, limit);
     }
+
+    // ───────────── native HYPE: the router wraps and unwraps in the same transaction ─────────────
+    // Router commands (Universal Router Commands.sol) and v4 action constants, as web/src/lib/mopsy.ts encodes them.
+    uint8 constant WRAP_ETH = 0x0b;
+    uint8 constant UNWRAP_WETH = 0x0c;
+    address constant MSG_SENDER = address(1);
+    address constant ADDRESS_THIS = address(2);
+    uint256 constant CONTRACT_BALANCE = 1 << 255;
+
+    /// Buy with HYPE: WRAP_ETH (everything sent) to the router, swap exact-in paid from the router's WHYPE, take the
+    /// tokens to the buyer, then UNWRAP_WETH whatever WHYPE is left back to the buyer as HYPE. No approvals.
+    function _nativeBuy(address ur, address who, uint256 id, uint128 amountIn, uint128 minOut, uint256 value) public {
+        FairLaunchFactory.Launch memory l = factory.getLaunch(id);
+        PoolKey memory key = _key(id);
+        bool zeroForOne = l.quote < l.token;
+        bytes[] memory params = new bytes[](3);
+        params[0] = _single(key, zeroForOne, amountIn, minOut);
+        params[1] = abi.encode(Currency.wrap(l.quote), uint256(0), false); // SETTLE the open debt, router pays
+        params[2] = abi.encode(Currency.wrap(l.token), uint256(minOut)); // TAKE_ALL to the caller
+        bytes[] memory inputs = new bytes[](3);
+        inputs[0] = abi.encode(ADDRESS_THIS, CONTRACT_BALANCE);
+        inputs[1] = abi.encode(
+            abi.encodePacked(uint8(Actions.SWAP_EXACT_IN_SINGLE), uint8(Actions.SETTLE), uint8(Actions.TAKE_ALL)),
+            params
+        );
+        inputs[2] = abi.encode(MSG_SENDER, uint256(0));
+        vm.prank(who);
+        IUniversalRouter(ur).execute{value: value}(
+            abi.encodePacked(WRAP_ETH, V4_SWAP, UNWRAP_WETH), inputs, block.timestamp
+        );
+    }
+
+    /// Sell for HYPE: swap exact-in (tokens paid through Permit2), TAKE the WHYPE to the router, UNWRAP_WETH to the
+    /// seller with the minimum checked again on the HYPE paid out.
+    function _nativeSell(address ur, address who, uint256 id, uint128 amountIn, uint128 minOut) public {
+        FairLaunchFactory.Launch memory l = factory.getLaunch(id);
+        PoolKey memory key = _key(id);
+        bool zeroForOne = l.token < l.quote;
+        bytes[] memory params = new bytes[](3);
+        params[0] = _single(key, zeroForOne, amountIn, minOut);
+        params[1] = abi.encode(Currency.wrap(l.token), uint256(amountIn)); // SETTLE_ALL from the seller
+        params[2] = abi.encode(Currency.wrap(l.quote), ADDRESS_THIS, uint256(0)); // TAKE the whole credit
+        bytes[] memory inputs = new bytes[](2);
+        inputs[0] = abi.encode(
+            abi.encodePacked(uint8(Actions.SWAP_EXACT_IN_SINGLE), uint8(Actions.SETTLE_ALL), uint8(Actions.TAKE)),
+            params
+        );
+        inputs[1] = abi.encode(MSG_SENDER, uint256(minOut));
+        vm.startPrank(who);
+        IERC20(l.token).approve(Elysium.PERMIT2, type(uint256).max);
+        IAllowanceTransfer(Elysium.PERMIT2).approve(l.token, ur, type(uint160).max, type(uint48).max);
+        IUniversalRouter(ur).execute(abi.encodePacked(V4_SWAP, UNWRAP_WETH), inputs, block.timestamp);
+        vm.stopPrank();
+    }
+
+    function _routerEmpty(address ur, LaunchToken t) internal view {
+        assertEq(IERC20(Elysium.WHYPE).balanceOf(ur), 0, "router WHYPE");
+        assertEq(t.balanceOf(ur), 0, "router tokens");
+        assertEq(ur.balance, 0, "router HYPE");
+    }
+
+    function _nativeRoundTrip(address ur) internal {
+        (uint256 id, LaunchToken t) = _launch(_params(Elysium.WHYPE));
+        PoolId pid = factory.getLaunch(id).poolId;
+        IERC20 w = IERC20(Elysium.WHYPE);
+        vm.deal(alice, 10 ether);
+
+        // Buy with 1 HYPE: same tokens and the same 2% fee as the WHYPE path, no WHYPE left anywhere.
+        uint256 q = _quote(id, true, true, 1 ether);
+        _nativeBuy(ur, alice, id, 1 ether, uint128(q), 1 ether);
+        assertEq(alice.balance, 9 ether);
+        assertEq(t.balanceOf(alice), q, "quoter matches the native route");
+        assertEq(w.balanceOf(alice), 0);
+        assertEq(_fees(pid), 0.02 ether);
+        _routerEmpty(ur, t);
+
+        // Sell half for HYPE: the quoted output arrives as native HYPE; fee 3% of the gross, in WHYPE, to the hook.
+        uint128 sellAmt = uint128(t.balanceOf(alice) / 2);
+        q = _quote(id, false, true, sellAmt);
+        uint256 f0 = _fees(pid);
+        _nativeSell(ur, alice, id, sellAmt, uint128(q));
+        uint256 fee = _fees(pid) - f0;
+        assertEq(alice.balance, 9 ether + q);
+        assertEq(w.balanceOf(alice), 0);
+        assertEq(fee, (q + fee) * 300 / 10_000);
+        _routerEmpty(ur, t);
+        assertEq(pm.balanceOf(address(hook), uint256(uint160(Elysium.WHYPE))), _fees(pid));
+    }
+
+    function test_native_ur220_buyAndSell() public {
+        _nativeRoundTrip(UR_2_2_0);
+    }
+
+    function test_native_ur212_buyAndSell() public {
+        _nativeRoundTrip(UR_2_1_2);
+    }
+
+    /// HYPE sent beyond the amount swapped comes back in the same transaction (wrapped, then unwrapped).
+    function test_native_excessValueRefunded() public {
+        (uint256 id, LaunchToken t) = _launch(_params(Elysium.WHYPE));
+        vm.deal(alice, 10 ether);
+        uint256 q = _quote(id, true, true, 1 ether);
+        _nativeBuy(UR_2_2_0, alice, id, 1 ether, uint128(q), 1.5 ether);
+        assertEq(alice.balance, 9 ether, "0.5 HYPE refunded");
+        assertEq(t.balanceOf(alice), q);
+        _routerEmpty(UR_2_2_0, t);
+    }
+
+    /// Slippage holds on both native routes, too little HYPE sent reverts, and a revert moves nothing.
+    function test_native_slippageAndShortValueRevert() public {
+        (uint256 id, LaunchToken t) = _launch(_params(Elysium.WHYPE));
+        vm.deal(alice, 10 ether);
+        uint256 q = _quote(id, true, true, 1 ether);
+        vm.expectRevert();
+        this._nativeBuy(UR_2_2_0, alice, id, 1 ether, uint128(q + 1), 1 ether);
+        vm.expectRevert();
+        this._nativeBuy(UR_2_2_0, alice, id, 1 ether, uint128(q), 0.5 ether);
+        assertEq(alice.balance, 10 ether);
+        assertEq(t.balanceOf(alice), 0);
+
+        _nativeBuy(UR_2_2_0, alice, id, 1 ether, uint128(q), 1 ether);
+        uint128 sellAmt = uint128(t.balanceOf(alice) / 2);
+        q = _quote(id, false, true, sellAmt);
+        uint256 bal = alice.balance;
+        uint256 held = t.balanceOf(alice);
+        vm.expectRevert();
+        this._nativeSell(UR_2_2_0, alice, id, sellAmt, uint128(q + 1));
+        assertEq(alice.balance, bal);
+        assertEq(t.balanceOf(alice), held);
+        _routerEmpty(UR_2_2_0, t);
+    }
 }

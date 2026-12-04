@@ -355,8 +355,8 @@ export default function Landing() {
           <p className="label mb-5">Market</p>
           <Market />
           <p className="mt-4 max-w-[64ch] text-[13px] text-text-3">
-            Every V1 launch pairs with HYPE. Uniswap v4 pools hold it as WHYPE, wrapped 1:1, and the app wraps it for you when
-            you buy. More markets come later, each reviewed and then enabled on chain by the owner multisig.
+            Every V1 launch pairs with HYPE. Uniswap v4 pools hold it as WHYPE, wrapped 1:1. You trade in HYPE: the swap wraps
+            it on a buy and unwraps it on a sell, in the same transaction. More markets come later, each reviewed and then enabled on chain by the owner multisig.
           </p>
         </div>
       </section>

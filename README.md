@@ -109,6 +109,6 @@ Broadcasting refuses unless `MOPSY_DEPLOY_APPROVED=99901` and the reviewed `EXPE
    - Holder rewards cost about 28,000 extra gas per swap, and launches without rewards skip the reward bookkeeping (`SwapGas`).
    - `claimRewards` cannot pull pending funds when called inside another PoolManager unlock; it reverts there and works as a normal transaction.
    - Per-swap rounding dust (under 1 wei per swap) stays in the token contract.
-6. **Router coverage:** single-pool swaps through both live Universal Routers are tested on a fork. Multi-hop paths, native-HYPE wrapping commands and real wallets (no broadcast allowed) are not tested.
+6. **Router coverage:** single-pool swaps through both live Universal Routers are tested on a fork. Native-HYPE buys and sells (the router's WRAP_ETH and UNWRAP_WETH commands) are tested on both routers. Multi-hop paths and real wallets (no broadcast allowed) are not tested.
 7. **The PoolManager owner** `0xA9aE…Da8D` can turn on a protocol fee of up to 0.1% on these pools. It cannot touch principal.
 8. **No audit.** It still needs an external review before any real funds are involved.
