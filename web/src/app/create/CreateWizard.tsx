@@ -33,6 +33,7 @@ import { FACTORY, HYPE_MARKET, chain } from "@/lib/chain";
 import { useQuoteAssets, useWrite } from "@/lib/hooks";
 import { fdvAtTick, fmtNum, pct, startTickFor } from "@/lib/mopsy";
 import { RewardRules } from "@/components/RewardRules";
+import { normalizeHandle, PROVIDER_LABEL, PROVIDERS, type ProviderName } from "@/lib/social";
 import { MarketField } from "@/components/MarketField";
 import { FeeBreakdown, GraduationPanel, InitialBuyPanel, PoolEconomics } from "@/components/LaunchEconomics";
 import {
@@ -81,6 +82,13 @@ const VALUATION_OPTIONS: { value: Valuation; label: string }[] = [
 const kUsd = (n: number) => `$${n >= 1000 ? `${n / 1000}K` : n}`;
 // Unfinished launch terms survive a reload of this tab (sessionStorage), and are cleared once the launch confirms.
 const DRAFT = "mopsy:create-draft:v1";
+type ShareKind = "wallet" | ProviderName;
+const SHARE_KIND_OPTIONS: { value: ShareKind; label: string }[] = [
+  { value: "wallet", label: "Wallet" },
+  { value: "github", label: "GitHub" },
+  { value: "x", label: "X" },
+];
+type Resolved = { provider: ProviderName; id: string; login: string; name?: string };
 const bps = (v: string) => Math.round(Number(v) * 100);
 
 const STEPS = [
@@ -121,6 +129,9 @@ export default function CreateWizard() {
   const [image, setImage] = useState<TokenImage | undefined>();
   const [valuation, setValuation] = useState<Valuation>("custom");
   const [shareTo, setShareTo] = useState("");
+  const [shareKind, setShareKind] = useState<ShareKind>("wallet");
+  const [socialHandle, setSocialHandle] = useState("");
+  const [lookup, setLookup] = useState(""); // the handle, once typing pauses
   const hype = useHypeUsd();
   const hypeUsd = hype.data?.ok ? hype.data.usd : undefined;
   const preset = VALUATION_PRESETS.find((p) => p.key === valuation);
@@ -160,6 +171,8 @@ export default function CreateWizard() {
         setImage(normalizeImage(d.image));
         setValuation(VALUATION_OPTIONS.some((o) => o.value === d.valuation) ? d.valuation : "custom");
         setShareTo(str(d.shareTo, ""));
+        setShareKind(SHARE_KIND_OPTIONS.some((o) => o.value === d.shareKind) ? d.shareKind : "wallet");
+        setSocialHandle(str(d.socialHandle, ""));
         // d.flexible / d.allocs from older drafts are ignored: creators get no free allocation.
         setBuyHype(str(d.buyHype, ""));
         setLockPct(str(d.lockPct, "0"));
@@ -185,9 +198,31 @@ export default function CreateWizard() {
   }, []);
   useEffect(() => {
     if (!restored) return; // never overwrite a saved draft with the initial empty form
-    const draft = { name, symbol, supplyMode, customSupply, fdv, buyFee, sellFee, dests, splitPct, recipient, buyHype, lockPct, lockDays, links, description, image, valuation, shareTo };
+    const draft = { name, symbol, supplyMode, customSupply, fdv, buyFee, sellFee, dests, splitPct, recipient, buyHype, lockPct, lockDays, links, description, image, valuation, shareTo, shareKind, socialHandle };
     sessionStorage.setItem(DRAFT, JSON.stringify(draft));
-  }, [restored, name, symbol, supplyMode, customSupply, fdv, buyFee, sellFee, dests, splitPct, recipient, buyHype, lockPct, lockDays, links, description, image, valuation, shareTo]);
+  }, [restored, name, symbol, supplyMode, customSupply, fdv, buyFee, sellFee, dests, splitPct, recipient, buyHype, lockPct, lockDays, links, description, image, valuation, shareTo, shareKind, socialHandle]);
+
+  // A GitHub or X recipient: the handle is looked up (after typing pauses) to the account's numeric id, which is what
+  // the launch records. Renames never move the fees; a handle that later changes hands does not take them either.
+  const social = shareKind !== "wallet" ? shareKind : undefined;
+  const handle = social ? normalizeHandle(social, socialHandle) : undefined;
+  useEffect(() => {
+    const t = setTimeout(() => setLookup(handle ?? ""), 400);
+    return () => clearTimeout(t);
+  }, [handle]);
+  const resolved = useQuery({
+    queryKey: ["social-resolve", social, lookup],
+    enabled: !!social && !!lookup && lookup === handle,
+    staleTime: 5 * 60_000,
+    retry: false,
+    queryFn: async (): Promise<Resolved> => {
+      const r = await fetch(`/api/social/resolve?provider=${social}&handle=${encodeURIComponent(lookup)}`);
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error ?? "Couldn't look the account up. Try again.");
+      return j;
+    },
+  });
+  const account = social && resolved.data?.provider === social && lookup === handle ? resolved.data : undefined;
 
   // V1: always HYPE (WHYPE in the pool). The factory's allow-list is still checked here, and enforced on chain.
   const quote = HYPE_MARKET.quote;
@@ -252,7 +287,15 @@ export default function CreateWizard() {
         : "Enter a split between 0% and 100%."
       : undefined,
     shareTo:
-      shareBpsN > 0 && (!isAddress(shareTo) || /^0x0{40}$/i.test(shareTo))
+      shareBpsN > 0 && social
+        ? !handle
+          ? `Enter the ${PROVIDER_LABEL[social]} username.`
+          : resolved.error
+            ? resolved.error.message
+            : !account
+              ? "Looking the account up…"
+              : undefined
+        : shareBpsN > 0 && (!isAddress(shareTo) || /^0x0{40}$/i.test(shareTo))
         ? "Enter the recipient wallet."
         : shareBpsN > 0 && isAddress(feeTo) && shareTo.toLowerCase() === feeTo.toLowerCase()
           ? "Must differ from the creator wallet."
@@ -313,8 +356,10 @@ export default function CreateWizard() {
     sellFeeBps: bps(sellFee),
     rewardBps: rewardBpsN,
     feeRecipient: feeTo as Address,
-    shareRecipient: shareBpsN > 0 ? (shareTo as Address) : zeroAddress,
+    shareRecipient: shareBpsN > 0 && !social ? (shareTo as Address) : zeroAddress,
     shareBps: shareBpsN > 0 ? shareBpsN : 0,
+    shareKind: shareBpsN > 0 && social ? PROVIDERS[social] : 0,
+    shareSocialId: shareBpsN > 0 && social && account ? BigInt(account.id) : 0n,
     lockBps: buyWei > 0n ? Math.round(lockPctN * 100) : 0,
     lockDuration: buyWei > 0n && lockPctN > 0 ? Math.round(lockDaysN * DAY) : 0,
     minTokensOut,
@@ -359,7 +404,18 @@ export default function CreateWizard() {
     ["To MOPSY", "0.4% of each trade, inside the fee"],
     ["Your share goes to", route ? routeOf(rewardBpsN, shareBpsN).map((x) => `${DESTINATION_LABEL[x.destination]} ${pct(x.bps)}`).join(" · ") : "—"],
     ["Creator wallet", isAddress(feeTo) ? `${feeTo.slice(0, 6)}…${feeTo.slice(-4)}` : "—"],
-    ["Recipient wallet", shareBpsN > 0 && isAddress(shareTo) ? `${shareTo.slice(0, 6)}…${shareTo.slice(-4)}` : "None"],
+    [
+      "Recipient",
+      shareBpsN === 0
+        ? "None"
+        : social
+          ? account
+            ? `${PROVIDER_LABEL[social]} @${account.login} (user id ${account.id})`
+            : "—"
+          : isAddress(shareTo)
+            ? `${shareTo.slice(0, 6)}…${shareTo.slice(-4)}`
+            : "—",
+    ],
     ["Liquidity", "100% of supply, locked forever"],
     ["Your launch buy", buyWei > 0n && estimate ? `${fmtNum(buyN, 6)} HYPE → ≈ ${fmtNum(exactOut !== undefined ? Number(formatEther(exactOut)) : estimate.tokens, 4)} tokens` : "None"],
     ["Locked", buyWei > 0n && lockPctN > 0 ? `${lockPctN}% for ${lockDaysN} ${lockDaysN === 1 ? "day" : "days"}` : "Nothing"],
@@ -548,14 +604,50 @@ export default function CreateWizard() {
                       </div>
                     )}
                     {dests.includes("recipient") && (
-                      <Field label="Recipient wallet address" error={show("shareTo")} hint="Paid automatically with your fees; it can never be changed. Not the creator wallet.">
-                        <input className="field num" value={shareTo} onChange={(e) => setShareTo(e.target.value.trim())} placeholder="0x…" />
-                      </Field>
+                      <div className="grid gap-4">
+                        <div>
+                          <p className="label mb-2">Recipient type</p>
+                          <Segmented label="Recipient type" value={shareKind} options={SHARE_KIND_OPTIONS} onChange={setShareKind} touch />
+                        </div>
+                        {social ? (
+                          <Field
+                            label={`${PROVIDER_LABEL[social]} username`}
+                            error={show("shareTo")}
+                            hint={
+                              account ? (
+                                <span aria-live="polite">
+                                  Found {PROVIDER_LABEL[social]} @{account.login}
+                                  {account.name ? ` (${account.name})` : ""}, user id <span className="num">{account.id}</span>. The launch records the id: a
+                                  rename keeps the fees with this account. They wait in the MOPSY social vault until its owner signs in with{" "}
+                                  {PROVIDER_LABEL[social]} and claims; nobody needs to register first. Fixed forever at launch.
+                                </span>
+                              ) : resolved.isFetching ? (
+                                "Looking the account up…"
+                              ) : (
+                                `The fees wait in the MOPSY social vault until the account's owner signs in with ${PROVIDER_LABEL[social]} to claim them.`
+                              )
+                            }
+                          >
+                            <input
+                              className="field"
+                              value={socialHandle}
+                              onChange={(e) => setSocialHandle(e.target.value.trim())}
+                              placeholder={social === "github" ? "octocat or github.com/octocat" : "@name or x.com/name"}
+                              autoComplete="off"
+                              spellCheck={false}
+                            />
+                          </Field>
+                        ) : (
+                          <Field label="Recipient wallet address" error={show("shareTo")} hint="Paid automatically with your fees; it can never be changed. Not the creator wallet.">
+                            <input className="field num" value={shareTo} onChange={(e) => setShareTo(e.target.value.trim())} placeholder="0x…" />
+                          </Field>
+                        )}
+                      </div>
                     )}
                     <Field
                       label="Creator wallet address"
                       error={show("recipient")}
-                      hint="Always needed: it receives the pool's 1% LP fee and any holder part that can't be credited (as on your launch buy), plus the creator-wallet part of trading fees if you chose it. Defaults to your wallet."
+                      hint="Always needed: it receives any holder part that can't be credited (as on your launch buy), plus the creator-wallet part of trading fees if you chose it. Defaults to your wallet. The 1% Uniswap pool fee goes to MOPSY, not to this wallet."
                     >
                       <input className="field num" value={recipient} onChange={(e) => setRecipient(e.target.value.trim())} placeholder={address ?? "0x…"} />
                     </Field>

@@ -14,15 +14,21 @@ Neither may run without a recorded GO (section E).
 
 | # | Contract | How | Constructor |
 |---|---|---|---|
-| 1 | `ProtocolFeeVault` | CREATE from the deployer at nonce `n` | `(WHYPE, TREASURY)` |
-| 2 | `FairLaunchHook` | CREATE2 through `0x4e59…956C` (deployer nonce `n+1`), with a salt mined so the address's low 14 bits equal the hook permissions (`beforeInitialize`, `beforeSwap`, `afterSwap`, and both return deltas) | `(PoolManager, predicted factory, WHYPE, fee vault)` |
-| 3 | `FairLaunchFactory` | CREATE from the deployer at nonce `n+2` | `(OWNER, PoolManager, PositionManager, Permit2, hook, [WHYPE])`: V1 launches pair with HYPE only (`DeployChecks.v1QuoteAssets()`) |
-| 4 | `PermanentLPLocker` | Created by the factory constructor | `(PositionManager)` |
+v2 table. On mainnet v2 reuses the deployed `ProtocolFeeVault` (`FEE_VAULT`), so the numbering starts at the social vault.
+
+| # | Contract | How | Constructor |
+|---|---|---|---|
+| 1 | `ProtocolFeeVault` | Reused (`FEE_VAULT`), or CREATE at nonce `n` for rehearsals | `(WHYPE, TREASURY)` |
+| 2 | `SocialFeeVault` | CREATE from the deployer | `(WHYPE, predicted factory, predicted hook, OWNER, ATTESTER)` |
+| 3 | `FairLaunchHook` | CREATE2 through `0x4e59…956C` (one deployer nonce), with a salt mined so the address's low 14 bits equal the hook permissions (`beforeInitialize`, `beforeSwap`, `afterSwap`, and both return deltas) | `(PoolManager, predicted factory, WHYPE, fee vault)` |
+| 4 | `FairLaunchFactory` | CREATE from the deployer, next nonce | `(OWNER, PoolManager, PositionManager, Permit2, hook, [WHYPE], social vault, LP_COLLECTOR, LP_RECIPIENT)` |
+| 5 | `ProtocolLPLocker` | Created by the factory constructor | `(PositionManager, OWNER, LP_COLLECTOR, LP_RECIPIENT)` |
 | 5 | `VestingVault` | Created by the factory constructor | none |
 
 **Roles.**
 - **OWNER** (`Ownable2Step`) can only call `setQuoteAsset`, which affects **future** launches. It can't touch launched tokens, pools, LP positions, fees, rewards or vesting. Use a multisig.
 - **TREASURY** receives MOPSY's 0.4% protocol fee from every trade, in WHYPE ([FEES.md](FEES.md)). It is written into the ProtocolFeeVault at deployment (the hook sweeps to the vault; anyone can forward the vault to it) and can never change, so it is required and must be a canonical Safe with threshold ≥ 2, apart from the owner and the deployer, with the deployer not a signer. `ALLOW_NON_SAFE_TREASURY=true` relaxes that for rehearsals only.
+- **LP_COLLECTOR** (Admin Wallet): the only address that can collect LP fees. **LP_RECIPIENT** (Recipient Wallet): receives every collected LP fee, in WHYPE and launch tokens. **ATTESTER**: the server key that signs social-fee claim authorizations. All three must differ from each other, the owner, the treasury and the deployer (`DeployChecks._checkRoles`). The owner Safe can rotate each of them later (`setCollector`, `setFeeRecipient`, `setAttester`) and pause social claims.
 - **The deployer** is a fresh, single-use EOA. After deployment it has no rights at all.
 
 **Gas.** The dry run on a mainnet fork used about 8.0M gas. At the 2026-11-30 base fee of about 0.5 gwei that's roughly 0.004 HYPE. The scripts require at least 0.05 HYPE (`MIN_DEPLOYER_BALANCE`).
@@ -96,8 +102,9 @@ WHYPE is the only quote asset of a V1 deployment. It is upgradeable, and its upg
    ```powershell
    forge verify-contract 0x<fee vault> src/ProtocolFeeVault.sol:ProtocolFeeVault --verifier blockscout --verifier-url https://elysium.kinetiq.xyz/api/ --constructor-args $(cast abi-encode "f(address,address)" 0xbA876237B0F021A6c6D852d6c26E107997cC5E81 0x<treasury Safe>)
    forge verify-contract 0x<hook> src/FairLaunchHook.sol:FairLaunchHook --verifier blockscout --verifier-url https://elysium.kinetiq.xyz/api/ --constructor-args $(cast abi-encode "f(address,address,address,address)" 0xE2e105d3F7209A9DA11f83cCf3E7398a753823F1 0x<factory> 0xbA876237B0F021A6c6D852d6c26E107997cC5E81 0x<fee vault>)
-   forge verify-contract 0x<factory> src/FairLaunchFactory.sol:FairLaunchFactory --verifier blockscout --verifier-url https://elysium.kinetiq.xyz/api/ --constructor-args $(cast abi-encode "f(address,address,address,address,address,address[])" 0x<owner> 0xE2e105d3F7209A9DA11f83cCf3E7398a753823F1 0x1d1C51b9d07fD27d36412A2b66CC23D19Eb3E518 0x000000000022D473030F116dDEE9F6B43aC78BA3 0x<hook> "[0xbA876237B0F021A6c6D852d6c26E107997cC5E81]")
-   forge verify-contract 0x<locker> src/PermanentLPLocker.sol:PermanentLPLocker --verifier blockscout --verifier-url https://elysium.kinetiq.xyz/api/ --constructor-args $(cast abi-encode "f(address)" 0x1d1C51b9d07fD27d36412A2b66CC23D19Eb3E518)
+   forge verify-contract 0x<factory> src/FairLaunchFactory.sol:FairLaunchFactory --verifier blockscout --verifier-url https://elysium.kinetiq.xyz/api/ --constructor-args $(cast abi-encode "f(address,address,address,address,address,address[],address,address,address)" 0x<owner> 0xE2e105d3F7209A9DA11f83cCf3E7398a753823F1 0x1d1C51b9d07fD27d36412A2b66CC23D19Eb3E518 0x000000000022D473030F116dDEE9F6B43aC78BA3 0x<hook> "[0xbA876237B0F021A6c6D852d6c26E107997cC5E81]" 0x<social vault> 0x<LP_COLLECTOR> 0x<LP_RECIPIENT>)
+   forge verify-contract 0x<locker> src/ProtocolLPLocker.sol:ProtocolLPLocker --verifier blockscout --verifier-url https://elysium.kinetiq.xyz/api/ --constructor-args $(cast abi-encode "f(address,address,address,address)" 0x1d1C51b9d07fD27d36412A2b66CC23D19Eb3E518 0x<owner> 0x<LP_COLLECTOR> 0x<LP_RECIPIENT>)
+   forge verify-contract 0x<social vault> src/SocialFeeVault.sol:SocialFeeVault --verifier blockscout --verifier-url https://elysium.kinetiq.xyz/api/ --constructor-args $(cast abi-encode "f(address,address,address,address,address)" 0xbA876237B0F021A6c6D852d6c26E107997cC5E81 0x<factory> 0x<hook> 0x<owner> 0x<ATTESTER>)
    forge verify-contract 0x<vault> src/VestingVault.sol:VestingVault --verifier blockscout --verifier-url https://elysium.kinetiq.xyz/api/
    ```
 3. **Ownership proof:** have the multisig sign one no-op owner transaction to prove it controls the factory. For example, `setQuoteAsset(WHYPE, true)` changes nothing.

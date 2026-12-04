@@ -8,7 +8,7 @@
 // Token amounts here are exact bigints. Prices are floats: they come from a tick, and only describe the curve.
 
 export const BPS = 10_000n;
-export const LP_FEE_BPS = 100; // FairLaunchFactory.LP_FEE = 10_000 pips = 1%, paid by every swap to the locked LP
+export const LP_FEE_BPS = 100; // FairLaunchFactory.LP_FEE = 10_000 pips = 1%, paid by every swap to the locked LP (protocol revenue)
 
 export type Split = { supply: bigint; pool: bigint; allocations: bigint[]; dust: bigint };
 
@@ -64,7 +64,7 @@ export type Destination = (typeof DESTINATIONS)[number];
 export const DESTINATION_LABEL: Record<Destination, string> = {
   creator: "Creator wallet",
   holders: "Holder rewards",
-  recipient: "Recipient wallet",
+  recipient: "Recipient",
 };
 
 /**

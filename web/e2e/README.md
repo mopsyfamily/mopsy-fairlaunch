@@ -30,7 +30,15 @@ $env:NEXT_DIST_DIR=".next-e2e"; npx next start --port 3211
 $env:E2E_FACTORY="<FACTORY from step 2>"; npm run e2e
 ```
 
-On a fresh fork, step 2 deploys the factory to `0xf5059a5D33d5853360D16C683c16e67980206f36`.
+On a fresh fork, step 2 deploys the factory to `0x998abeb3E57409262aE5b751f60747921B33613E` (v2: the social vault
+takes the deployer nonce before the hook and the factory).
+
+**v2 social claims** (`v2-protocol-social.spec.ts`) need the server's social settings at build and start time, with
+local placeholders only: `SOCIAL_SESSION_SECRET` (any random 32+ characters; the spec mints its session cookie with
+it, passed as `E2E_SOCIAL_SECRET`), `ATTESTER_PRIVATE_KEY` set to anvil account #5's public test key (DeployLocal makes
+#5 the attester), and placeholder `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` (no request reaches GitHub: the spec
+stubs the handle look-up and the OAuth round-trip is covered by `scripts/social.test.mjs`). Without
+`E2E_SOCIAL_SECRET` those tests are skipped.
 
 **Against the real deployment procedure instead of `DeployLocal`:** on a fresh fork at port 8545, run
 `R=http://127.0.0.1:8545 bash ops/rehearse-mainnet.sh` (Safe owner and treasury, `Deploy.s.sol`, `Verify.s.sol`). Build

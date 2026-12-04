@@ -24,6 +24,9 @@ export type Launch = {
   shareBps: number;
   feeRecipient: Address;
   shareRecipient: Address;
+  /** 0 = wallet (shareRecipient), 1 = GitHub, 2 = X (shareSocialId, paid through the SocialFeeVault) */
+  shareKind: number;
+  shareSocialId: bigint;
   launchedAt: bigint;
   pureFair: boolean;
   initialBuyQuote: bigint;

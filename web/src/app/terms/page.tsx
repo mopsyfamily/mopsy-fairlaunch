@@ -6,7 +6,7 @@ export const metadata: Metadata = { title: "Terms" };
 
 export default function Terms() {
   return (
-    <LegalPage kicker="Terms" title="Terms of use" updated="3 December 2026">
+    <LegalPage kicker="Terms" title="Terms of use" updated="4 December 2026">
       <section>
         <h2>1. What MOPSY is</h2>
         <p>
@@ -19,7 +19,8 @@ export default function Terms() {
       <section>
         <h2>2. Non-custodial, no accounts</h2>
         <p>
-          MOPSY never holds your funds, keys or seed phrase, and has no accounts. Every transaction is shown in your
+          MOPSY never holds your funds, keys or seed phrase, and has no accounts. (Signing in with GitHub or X to claim
+          social fees, below, only proves which account you control; it creates no MOPSY account.) Every transaction is shown in your
           wallet and only happens if you sign it. You are responsible for your wallet, its security, and checking what you
           sign. MOPSY can&rsquo;t reverse, cancel or refund a transaction.
         </p>
@@ -38,8 +39,46 @@ export default function Terms() {
             Uniswap pool&rsquo;s 1% fee. The interface shows both before you trade, and your wallet shows the network fee.
           </li>
           <li>
+            The 1% pool fee is earned by the launch&rsquo;s locked liquidity position, which MOPSY holds, and it belongs to
+            MOPSY, paid in both the launch token and WHYPE. It is not paid to the creator, the holders or any recipient. Only a
+            MOPSY admin wallet can collect it, and only to a MOPSY recipient wallet; collecting can never touch the liquidity.
+            Launch tokens collected this way are ordinary holdings of that recipient wallet: while it holds them, they earn
+            holder rewards on launches that pay holder rewards, like anyone else&rsquo;s tokens, which leaves a smaller share
+            for other holders. Anyone else who adds their own liquidity to a pool earns that position&rsquo;s fees as usual.
+          </li>
+          <li>
+            The rest of the trading fee goes where the creator chose at launch: the creator wallet, holder rewards, and a
+            recipient that is either a wallet or a GitHub or X account. An account is recorded by its numeric id, not its
+            name.
+          </li>
+          <li>
             &ldquo;Graduation&rdquo; is only a progress milestone. Nothing migrates, unlocks or changes when it is
             reached.
+          </li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>3a. Social fee recipients (GitHub and X)</h2>
+        <ul>
+          <li>
+            Fees for a GitHub or X account are held by the MOPSY social vault contract until the account&rsquo;s owner claims
+            them. To claim, you sign in with that provider, sign a message with your wallet, and send the claim from that
+            wallet. Claims are paid in WHYPE.
+          </li>
+          <li>
+            Claiming depends on GitHub or X letting you sign in. If the account is suspended, locked or deleted, or the
+            provider is unavailable, you can&rsquo;t claim until that changes. The balance stays in the vault: it has no
+            expiry and nobody, MOPSY included, can move it anywhere else.
+          </li>
+          <li>
+            A MOPSY server signs each claim authorization. The MOPSY Safe can pause claims or replace that server key, for
+            example if the key is compromised; it can&rsquo;t take or redirect balances. While claims are paused, fees still
+            accrue.
+          </li>
+          <li>
+            Being named as a recipient is not an endorsement of the launch by that account&rsquo;s owner, who may not know
+            about it.
           </li>
         </ul>
       </section>

@@ -17,7 +17,8 @@ Contract names (`FairLaunchFactory`, `FairLaunchHook`, ...) are technical identi
 | `FairLaunchFactory` | One-tx launch: token → hook registration → pool init → whole supply as LP to the locker → dust burn → optional creator buy (≤ 10%, optional lock) | Owner can only add/remove quote assets for **future** launches |
 | `LaunchToken` | Fixed-supply ERC20, optional holder rewards in the quote asset | none |
 | `FairLaunchHook` | v4 hook: buy/sell fees in WHYPE at a fixed tier (1/2/3/5%), with a constant 0.4% protocol part to the immutable treasury ([docs/FEES.md](docs/FEES.md)) | none |
-| `PermanentLPLocker` | Holds every launch LP NFT forever. Only callable action: collect LP fees to a fixed recipient | none |
+| `ProtocolLPLocker` (v2) | Holds every launch LP NFT forever. Only callable action: collect LP fees (protocol revenue), by the collector only, to the fee recipient only | Owner (Safe) can only rotate the collector and the recipient |
+| `SocialFeeVault` (v2) | Holds fee shares sent to GitHub or X accounts until their owners claim with an attester authorization ([docs/V2.md](docs/V2.md)) | Owner (Safe) can only rotate the attester and pause claims |
 | `VestingVault` | Write-once locks of the creator's launch buy (released only at expiry, only to the creator) | none |
 
 MOPSY's own contracts have no proxies, no upgrade paths and no pause. The quote assets are upgradeable by their issuer: see [docs/REWARDS.md](docs/REWARDS.md#upgradeable-quote-assets).
@@ -42,7 +43,7 @@ The pool is created directly at the opening price, with no bonding curve. Pool s
   - Every mode charges `bps` of the trader's gross quote amount (audit L-02).
 - **Payout.** The permissionless `hook.distribute(poolId)` only moves quote that is already allocated: the holder part to the token contract, the rest to `feeRecipient`. `token.claimRewards()` triggers it automatically when needed.
 - **Exclusions (fixed at deploy):** PoolManager, PositionManager, factory, vault, locker, hook and `0x…dEaD`. Pool reserves and locked or vesting tokens earn nothing. Vested tokens start earning when released.
-- **LP fee (1%).** It accrues to the locked position. `locker.collectFees(tokenId)` (anyone can call it) pays `feeRecipient` with a zero-liquidity decrease and never touches principal.
+- **LP fee (1%).** It accrues to the locked position and belongs to the protocol (v2). `locker.collectFees(tokenIds)`, callable only by the locker's collector, pays the locker's `feeRecipient` with a zero-liquidity decrease and never touches principal.
 
 ## Verified on chain (2026-11-30, block ~13,494,537)
 
@@ -76,7 +77,7 @@ Nothing is broadcast. The fork runs locally from public RPC state.
 
 ## Permanent LP: why principal cannot leave
 
-- **The locker has exactly two entry points:** `register` (factory-only, once per id) and `collectFees` (a `DECREASE_LIQUIDITY(0)` + `TAKE_PAIR` action list built from storage, paid to a fixed recipient).
+- **The locker has exactly two entry points that reach the PositionManager:** `register` (factory-only, once per id) and `collectFees` (collector-only: a `DECREASE_LIQUIDITY(0)` + `TAKE_PAIR` action list per registered position, paid to the fee recipient). The owner can only replace the collector and the recipient.
   - There is no withdraw, transfer, approve or setApprovalForAll.
   - It has no `isValidSignature`, so no EIP-712 permit can ever authorize a spender.
   - It has no `onERC721Received`.

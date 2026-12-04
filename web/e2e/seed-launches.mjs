@@ -19,6 +19,7 @@ const abi = [{
     { name: "quote", type: "address" }, { name: "startTick", type: "int24" }, { name: "buyFeeBps", type: "uint16" },
     { name: "sellFeeBps", type: "uint16" }, { name: "rewardBps", type: "uint16" }, { name: "feeRecipient", type: "address" },
     { name: "shareRecipient", type: "address" }, { name: "shareBps", type: "uint16" },
+    { name: "shareKind", type: "uint8" }, { name: "shareSocialId", type: "uint64" },
     { name: "lockBps", type: "uint16" }, { name: "lockDuration", type: "uint32" }, { name: "minTokensOut", type: "uint256" },
   ] }],
 }, { type: "function", name: "launchCount", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] }];
@@ -32,7 +33,7 @@ for (let i = 0; i < n; i++) {
   hashes.push(await wallet.writeContract({
     address: factory, abi, functionName: "launch", gas: 5_000_000n,
     args: [{ name: `Stress ${k}`, symbol: `S${k}`, totalSupply: parseEther("1000000000"), quote: WHYPE,
-      startTick: -184200, buyFeeBps: 100, sellFeeBps: 100, rewardBps: i % 2 ? 5000 : 0, feeRecipient: account, shareRecipient: "0x0000000000000000000000000000000000000000", shareBps: 0, lockBps: 0, lockDuration: 0, minTokensOut: 0n }],
+      startTick: -184200, buyFeeBps: 100, sellFeeBps: 100, rewardBps: i % 2 ? 5000 : 0, feeRecipient: account, shareRecipient: "0x0000000000000000000000000000000000000000", shareBps: 0, shareKind: 0, shareSocialId: 0n, lockBps: 0, lockDuration: 0, minTokensOut: 0n }],
   }));
   if (i % 50 === 49) console.log(`sent ${i + 1} in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
 }

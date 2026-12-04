@@ -102,7 +102,7 @@ test.describe.serial("market (paired with)", () => {
     const allowed = async (a: Address) => rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "isQuoteAsset", args: [a] });
     expect(await allowed(WHYPE)).toBe(true);
     expect(await allowed(KHYPE)).toBe(false);
-    const base = { name: "Direct", symbol: "DIR", totalSupply: 10n ** 27n, startTick: -184200, buyFeeBps: 100, sellFeeBps: 100, rewardBps: 0, feeRecipient: TRADER, shareRecipient: zeroAddress, shareBps: 0, lockBps: 0, lockDuration: 0, minTokensOut: 0n };
+    const base = { name: "Direct", symbol: "DIR", totalSupply: 10n ** 27n, startTick: -184200, buyFeeBps: 100, sellFeeBps: 100, rewardBps: 0, feeRecipient: TRADER, shareRecipient: zeroAddress, shareBps: 0, shareKind: 0, shareSocialId: 0n, lockBps: 0, lockDuration: 0, minTokensOut: 0n };
     await expect(rpc.simulateContract({ account: TRADER, address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "launch", args: [{ ...base, quote: KHYPE }] })).rejects.toThrow(/QuoteNotAllowed/);
     await rpc.simulateContract({ account: TRADER, address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "launch", args: [{ ...base, quote: WHYPE }] }); // same terms in HYPE: fine
   });

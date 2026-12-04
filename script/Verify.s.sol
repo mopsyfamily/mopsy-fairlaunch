@@ -15,12 +15,17 @@ contract Verify is Script {
     function run() external {
         FairLaunchFactory factory = FairLaunchFactory(vm.envAddress("FACTORY"));
         FairLaunchHook hook = factory.hook();
-        DeployChecks.postDeploy(hook, factory, vm.envAddress("OWNER"), vm.envAddress("TREASURY"), false);
+        DeployChecks.Roles memory none; // an existing deployment may have rotated its roles: checked for presence only
+        DeployChecks.postDeploy(hook, factory, vm.envAddress("OWNER"), vm.envAddress("TREASURY"), none, false);
         console.log("factory ", address(factory));
         console.log("hook    ", address(hook));
         console.log("locker  ", address(factory.locker()));
         console.log("vault   ", address(factory.vault()));
+        console.log("social  ", address(factory.socialVault()));
         console.log("feeVault", hook.protocolVault());
+        console.log("LP collector", factory.locker().collector());
+        console.log("LP recipient", factory.locker().feeRecipient());
+        console.log("attester    ", factory.socialVault().attester());
         console.log("launches", factory.launchCount());
         console.log("bytecode, wiring and ownership: OK");
         bool reviewed = true;
@@ -42,6 +47,11 @@ contract Verify is Script {
         vm.serializeAddress(k, "hook", address(hook));
         vm.serializeAddress(k, "locker", address(factory.locker()));
         vm.serializeAddress(k, "vault", address(factory.vault()));
+        vm.serializeAddress(k, "socialVault", address(factory.socialVault()));
+        vm.serializeAddress(k, "protocolFeeVault", hook.protocolVault());
+        vm.serializeAddress(k, "lpCollector", factory.locker().collector());
+        vm.serializeAddress(k, "lpRecipient", factory.locker().feeRecipient());
+        vm.serializeAddress(k, "attester", factory.socialVault().attester());
         vm.serializeBytes32(k, "factoryCodehash", address(factory).codehash);
         vm.serializeBytes32(k, "hookCodehash", address(hook).codehash);
         vm.serializeAddress(k, "quoteUpgradeAuthority", DeployChecks.QUOTE_UPGRADE_AUTHORITY);

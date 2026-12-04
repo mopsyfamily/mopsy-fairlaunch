@@ -62,7 +62,7 @@ after(() => {
 /** Run check-env in an empty directory with only the given variables (nothing inherited but PATH and the like).
  *  Asynchronous: the mock RPCs live in this process and must keep answering while it runs. */
 function run(vars, args = []) {
-  const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(NEXT_PUBLIC_|BUILD_RPC_URL|MOPSY_|PINATA)/.test(k)));
+  const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(NEXT_PUBLIC_|BUILD_RPC_URL|MOPSY_|PINATA|SOCIAL_|ATTESTER_|GITHUB_|X_CLIENT|X_BEARER|UPSTASH_|KV_|VERCEL)/.test(k)));
   const child = spawn(process.execPath, [SCRIPT, ...args], { cwd: dir, env: { ...base, MOPSY_RECORD: RECORD, ...vars } });
   let out = "";
   child.stdout.on("data", (d) => (out += d));
@@ -140,4 +140,31 @@ test("no app code or Next config reads BUILD_RPC_URL, so it cannot reach a clien
   walk(join(web, "src"));
   const users = files.filter((f) => /\.(ts|tsx|js|mjs)$/.test(f) && readFileSync(f, "utf8").includes("BUILD_RPC_URL"));
   assert.deepEqual(users, []);
+});
+
+test("social claims: a short session secret, a malformed attester key or half an OAuth app each fail; no secret is printed", async () => {
+  const key = "0x" + "ab".repeat(32);
+  const ok = { SOCIAL_SESSION_SECRET: "q".repeat(40), ATTESTER_PRIVATE_KEY: key, GITHUB_CLIENT_ID: "gh-id", GITHUB_CLIENT_SECRET: "gh-secret-value" };
+  const good = await run(prod(ok), ["--offline"]);
+  assert.equal(good.code, 0, good.out);
+  assert.match(good.out, /attester address 0x[0-9a-fA-F]{40}/);
+  assert.doesNotMatch(good.out, /qqqq|abababab|gh-secret-value/);
+  for (const [vars, msg] of [
+    [{ ...ok, SOCIAL_SESSION_SECRET: "short" }, /SOCIAL_SESSION_SECRET must be at least 32/],
+    [{ ...ok, ATTESTER_PRIVATE_KEY: "0x1234" }, /ATTESTER_PRIVATE_KEY must be a 0x-prefixed 32-byte hex key/],
+    [{ ...ok, GITHUB_CLIENT_SECRET: "" }, /GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET must be set together/],
+    [{ GITHUB_CLIENT_ID: "a", GITHUB_CLIENT_SECRET: "b" }, /need both SOCIAL_SESSION_SECRET and ATTESTER_PRIVATE_KEY/],
+    [{ ...ok, NEXT_PUBLIC_ATTESTER_PRIVATE_KEY: key }, /looks like a secret/],
+    [{ ...ok, VERCEL: "1" }, /on Vercel need a shared store/],
+    [{ ...ok, VERCEL: "1", UPSTASH_REDIS_REST_URL: "https://u" }, /on Vercel need a shared store/],
+  ]) {
+    const r = await run(prod(vars), ["--offline"]);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, msg);
+  }
+  const shared = await run(prod({ ...ok, VERCEL: "1", KV_REST_API_URL: "https://kv.example", KV_REST_API_TOKEN: "kv-token-value" }), ["--offline"]);
+  assert.equal(shared.code, 0, shared.out);
+  assert.doesNotMatch(shared.out, /kv-token-value/);
+  const off = await run(prod(), ["--offline"]);
+  assert.match(off.out, /social fee claims are off/);
 });

@@ -57,6 +57,7 @@ contract DeployChecksForkTest is ForkBase {
         treasuryOps = _newSafe(_signers(makeAddr("t-signer-1"), makeAddr("t-signer-2"), makeAddr("t-signer-3")), 2);
         vm.deal(deployer, 1 ether);
         minedHook = _mineHook();
+        _setRoles();
     }
 
     /// A real Safe, created on the fork through the canonical Safe 1.4.1 proxy factory deployed on Elysium.
@@ -76,7 +77,8 @@ contract DeployChecksForkTest is ForkBase {
     address minedHook; // salt mining is slow: mined once in setUp, reused by every _plan()
 
     function _plan() internal view returns (DeployChecks.Plan memory p) {
-        address predicted = vm.computeCreateAddress(deployer, vm.getNonce(deployer) + 2);
+        // fresh: fee vault (n), social vault (n + 1), hook via CREATE2 (n + 2), factory (n + 3)
+        uint64 n = vm.getNonce(deployer);
         p = DeployChecks.Plan(
             deployer,
             safe,
@@ -85,14 +87,17 @@ contract DeployChecksForkTest is ForkBase {
             false,
             false,
             0.05 ether,
-            vm.computeCreateAddress(deployer, vm.getNonce(deployer)),
+            vm.computeCreateAddress(deployer, n),
+            false,
+            vm.computeCreateAddress(deployer, n + 1),
             minedHook,
-            predicted
+            vm.computeCreateAddress(deployer, n + 3),
+            DeployChecks.Roles(lpCollector, lpRecipient, attester)
         );
     }
 
     function _mineHook() internal view returns (address hookAddr) {
-        address predicted = vm.computeCreateAddress(deployer, vm.getNonce(deployer) + 2);
+        address predicted = vm.computeCreateAddress(deployer, vm.getNonce(deployer) + 3);
         bytes32 initHash = keccak256(
             abi.encodePacked(
                 type(FairLaunchHook).creationCode,
@@ -112,11 +117,17 @@ contract DeployChecksForkTest is ForkBase {
     }
 
     function post(address owner_, bool fresh) external view {
-        DeployChecks.postDeploy(hook, factory, owner_, treasury, fresh);
+        DeployChecks.postDeploy(hook, factory, owner_, treasury, _roles, fresh);
     }
 
     function postWithTreasury(address treasury_) external view {
-        DeployChecks.postDeploy(hook, factory, owner, treasury_, true);
+        DeployChecks.postDeploy(hook, factory, owner, treasury_, _roles, true);
+    }
+
+    DeployChecks.Roles _roles;
+
+    function _setRoles() internal {
+        _roles = DeployChecks.Roles(lpCollector, lpRecipient, attester);
     }
 
     function _expectPre(DeployChecks.Plan memory p, string memory why) internal {
@@ -261,8 +272,15 @@ contract DeployChecksForkTest is ForkBase {
         factory.transferOwnership(makeAddr("next"));
         vm.expectRevert(bytes("owner: an ownership transfer is pending"));
         this.post(owner, true);
-        vm.prank(makeAddr("next"));
+        vm.startPrank(owner);
+        locker.transferOwnership(makeAddr("next"));
+        social.transferOwnership(makeAddr("next"));
+        vm.stopPrank();
+        vm.startPrank(makeAddr("next"));
         factory.acceptOwnership();
+        locker.acceptOwnership();
+        social.acceptOwnership();
+        vm.stopPrank();
 
         _launch(_params(Elysium.WHYPE));
         vm.expectRevert(bytes("owner: factory owner is not OWNER"));
@@ -295,5 +313,58 @@ contract DeployChecksForkTest is ForkBase {
         vm.expectRevert(bytes("quotes: only WHYPE may be enabled at V1 deployment"));
         this.post(owner, true);
         this.post(owner, false); // later markets: the owner's call, after review
+    }
+
+    // ───────────────────────── v2 roles ─────────────────────────
+
+    function test_pre_rolesMustBeSeparateParties() public {
+        DeployChecks.Plan memory p = _plan();
+        p.roles.lpCollector = address(0);
+        _expectPre(p, "roles: LP_COLLECTOR is the zero address");
+        p = _plan();
+        p.roles.lpRecipient = Elysium.POOL_MANAGER;
+        _expectPre(p, "roles: LP_RECIPIENT is a protocol or Uniswap contract");
+        p = _plan();
+        p.roles.attester = safe;
+        _expectPre(p, "roles: ATTESTER must differ from the deployer, the owner and the treasury");
+        p = _plan();
+        p.roles.lpRecipient = treasuryOps;
+        _expectPre(p, "roles: LP_RECIPIENT must differ from the deployer, the owner and the treasury");
+        p = _plan();
+        p.roles.lpCollector = deployer;
+        _expectPre(p, "roles: LP_COLLECTOR must differ from the deployer, the owner and the treasury");
+        p = _plan();
+        p.roles.lpRecipient = p.socialVault;
+        _expectPre(p, "roles: LP_RECIPIENT is a MOPSY contract");
+        p = _plan();
+        p.roles.attester = p.roles.lpCollector;
+        _expectPre(p, "roles: LP_COLLECTOR, LP_RECIPIENT and ATTESTER must all differ");
+    }
+
+    function test_post_rolesMustMatchThePlan() public {
+        _roles.lpRecipient = makeAddr("other-recipient");
+        vm.expectRevert(bytes("locker: fee recipient is not LP_RECIPIENT"));
+        this.post(owner, true);
+        this.post(owner, false); // rotated later by the owner: fine on an existing deployment
+        _setRoles();
+        _roles.attester = makeAddr("other-attester");
+        vm.expectRevert(bytes("social vault: attester is not ATTESTER"));
+        this.post(owner, true);
+        _setRoles();
+        vm.prank(owner);
+        social.setClaimsPaused(true);
+        vm.expectRevert(bytes("social vault: claims paused at deployment"));
+        this.post(owner, true);
+    }
+
+    function test_post_lockerAndSocialOwnershipChecked() public {
+        vm.prank(owner);
+        locker.transferOwnership(makeAddr("next"));
+        vm.expectRevert(bytes("owner: a locker ownership transfer is pending"));
+        this.post(owner, true);
+        vm.prank(makeAddr("next"));
+        locker.acceptOwnership();
+        vm.expectRevert(bytes("owner: locker owner is not OWNER"));
+        this.post(owner, true);
     }
 }

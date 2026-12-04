@@ -20,6 +20,11 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {LaunchToken} from "./LaunchToken.sol";
 
+/// The social fee vault, credited for each payout to a GitHub or X recipient (MOPSY v2).
+interface ISocialFeeCredit {
+    function credit(PoolId poolId, uint256 amount) external;
+}
+
 /// @title FairLaunchHook (MOPSY, mopsy.family)
 /// @notice Uniswap v4 hook for launch pools. Charges a buy fee and a sell fee, always in WHYPE (the only quote
 /// asset it accepts), each fixed per pool at launch to one of the tiers 1%, 2%, 3% or 5% of the trader's gross
@@ -34,8 +39,10 @@ import {LaunchToken} from "./LaunchToken.sol";
 /// Either one takes 100%, or two split it; three at once is refused, so nothing is left for a third. Rounding is
 /// floor per part, the remainder to the creator wallet, except holders + recipient (no creator part), where the
 /// recipient takes the remainder. A holder part the token refuses (no eligible holders yet, e.g. the creator's launch
-/// buy) goes to the creator wallet. The Uniswap LP fee (1%, FairLaunchFactory.LP_FEE) is separate and charged by the
-/// pool; the locked position's fees are collected to the creator wallet.
+/// buy) goes to the creator wallet. The recipient may be a wallet or, in MOPSY v2, a GitHub or X account: then the
+/// recipient is the SocialFeeVault, credited for the pool on every payout. The Uniswap LP fee (1%,
+/// FairLaunchFactory.LP_FEE) is separate and charged by the pool; the locked positions' LP fees belong to the
+/// protocol (ProtocolLPLocker).
 /// `distribute` and `sweepProtocol` (both permissionless) only move already-allocated quote out of the PoolManager.
 /// Only the factory can register and initialize pools with this hook. No owner, no setters, no upgrade path.
 /// The hook never touches liquidity (no liquidity callbacks), so it cannot affect LP principal.
@@ -67,6 +74,7 @@ contract FairLaunchHook is IHooks, IUnlockCallback {
         uint16 shareBps; // share recipient's part of the creator side; 0 = none (same slot as the fees: no extra read)
         address feeRecipient;
         address shareRecipient; // zero exactly when shareBps is 0
+        bool shareSocial; // shareRecipient is the SocialFeeVault: credit it per payout (same slot: no extra read)
     }
 
     /// A pool's undistributed creator-side fees and the part of them credited to holders, in one storage slot.
@@ -155,7 +163,7 @@ contract FairLaunchHook is IHooks, IUnlockCallback {
         if (
             split > BPS || (cfg.rewardBps != 0 && cfg.shareBps != 0 && split != BPS) || cfg.feeRecipient == address(0)
                 || cfg.launchToken == address(0) || (cfg.shareBps == 0) != (cfg.shareRecipient == address(0))
-                || cfg.shareRecipient == cfg.feeRecipient
+                || cfg.shareRecipient == cfg.feeRecipient || (cfg.shareSocial && cfg.shareBps == 0)
         ) revert InvalidConfig();
         if (Currency.unwrap(cfg.quote) != whype) revert InvalidConfig();
         if (address(key.hooks) != address(this)) revert InvalidConfig();
@@ -326,7 +334,10 @@ contract FairLaunchHook is IHooks, IUnlockCallback {
 
         IERC20 q = IERC20(Currency.unwrap(c.quote));
         if (toRecipient != 0) q.safeTransfer(c.feeRecipient, toRecipient);
-        if (toShare != 0) q.safeTransfer(c.shareRecipient, toShare);
+        if (toShare != 0) {
+            q.safeTransfer(c.shareRecipient, toShare);
+            if (c.shareSocial) ISocialFeeCredit(c.shareRecipient).credit(id, toShare);
+        }
         if (toHolders != 0) q.safeTransfer(c.launchToken, toHolders);
         emit FeesDistributed(id, toRecipient, toHolders, toShare);
     }

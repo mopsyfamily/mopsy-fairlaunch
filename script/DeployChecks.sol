@@ -6,7 +6,8 @@ import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
 import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import {FairLaunchFactory} from "../src/FairLaunchFactory.sol";
 import {FairLaunchHook} from "../src/FairLaunchHook.sol";
-import {PermanentLPLocker} from "../src/PermanentLPLocker.sol";
+import {ProtocolLPLocker} from "../src/ProtocolLPLocker.sol";
+import {SocialFeeVault} from "../src/SocialFeeVault.sol";
 import {VestingVault} from "../src/VestingVault.sol";
 import {ProtocolFeeVault} from "../src/ProtocolFeeVault.sol";
 import {Elysium} from "../src/Elysium.sol";
@@ -57,9 +58,19 @@ library DeployChecks {
         bool allowNonSafeOwner; // a contract owner should be a Safe; any other multisig only explicitly
         bool allowNonSafeTreasury; // the treasury should be a Safe; anything else only for rehearsals, explicitly
         uint256 minDeployerBalance;
-        address feeVault; // predicted ProtocolFeeVault
+        address feeVault; // the ProtocolFeeVault: predicted, or (reuseFeeVault) the one already deployed
+        bool reuseFeeVault; // v2 reuses the deployed fee vault: it must already exist and match this build
+        address socialVault; // predicted
         address hook; // predicted
         address factory; // predicted
+        Roles roles;
+    }
+
+    /// v2 roles. All rotatable by the owner Safe; all must differ from each other and from the other parties.
+    struct Roles {
+        address lpCollector; // the Admin Wallet: the only address that can trigger an LP fee collection
+        address lpRecipient; // the Recipient Wallet: receives every collected LP fee
+        address attester; // signs social-fee claim authorizations (server key)
     }
 
     // ───────────────────────── before ─────────────────────────
@@ -101,7 +112,18 @@ library DeployChecks {
         require(p.deployer.balance >= p.minDeployerBalance, "deployer: balance below MIN_DEPLOYER_BALANCE");
         require(p.hook.code.length == 0, "plan: predicted hook address already has code");
         require(p.factory.code.length == 0, "plan: predicted factory address already has code");
-        require(p.feeVault.code.length == 0, "plan: predicted fee vault address already has code");
+        require(p.socialVault.code.length == 0, "plan: predicted social vault address already has code");
+        if (p.reuseFeeVault) {
+            require(p.feeVault.code.length > 0, "fee vault: FEE_VAULT has no code");
+            require(matchesArtifact(p.feeVault, "ProtocolFeeVault"), "fee vault: FEE_VAULT differs from this build");
+            require(
+                ProtocolFeeVault(p.feeVault).treasury() == p.treasury, "fee vault: FEE_VAULT treasury is not TREASURY"
+            );
+            require(address(ProtocolFeeVault(p.feeVault).whype()) == Elysium.WHYPE, "fee vault: FEE_VAULT whype");
+        } else {
+            require(p.feeVault.code.length == 0, "plan: predicted fee vault address already has code");
+        }
+        _checkRoles(p);
         require(uint160(p.hook) & Hooks.ALL_HOOK_MASK == Elysium.HOOK_FLAGS, "plan: hook address flags wrong");
     }
 
@@ -121,20 +143,27 @@ library DeployChecks {
 
     // ───────────────────────── after ─────────────────────────
 
-    /// Wiring, ownership and bytecode of a deployment. `fresh` also requires no launches yet.
-    function postDeploy(FairLaunchHook hook, FairLaunchFactory factory, address owner, address treasury, bool fresh)
-        internal
-        view
-    {
+    /// Wiring, ownership and bytecode of a deployment. `fresh` also requires no launches yet and the roles as planned
+    /// (an existing deployment may have rotated them; then only their presence is checked).
+    function postDeploy(
+        FairLaunchHook hook,
+        FairLaunchFactory factory,
+        address owner,
+        address treasury,
+        Roles memory roles,
+        bool fresh
+    ) internal view {
         ProtocolFeeVault feeVault = ProtocolFeeVault(hook.protocolVault());
         require(block.chainid == Elysium.CHAIN_ID, "chain: not Elysium mainnet (99901)");
-        PermanentLPLocker locker = factory.locker();
+        ProtocolLPLocker locker = factory.locker();
         VestingVault vault = factory.vault();
+        SocialFeeVault social = factory.socialVault();
 
         // Bytecode: each runtime equals this build's artifact, with only the immutable slots allowed to differ.
         require(matchesArtifact(address(factory), "FairLaunchFactory"), "bytecode: factory differs from this build");
         require(matchesArtifact(address(hook), "FairLaunchHook"), "bytecode: hook differs from this build");
-        require(matchesArtifact(address(locker), "PermanentLPLocker"), "bytecode: locker differs from this build");
+        require(matchesArtifact(address(locker), "ProtocolLPLocker"), "bytecode: locker differs from this build");
+        require(matchesArtifact(address(social), "SocialFeeVault"), "bytecode: social vault differs from this build");
         require(matchesArtifact(address(vault), "VestingVault"), "bytecode: vault differs from this build");
         require(matchesArtifact(address(feeVault), "ProtocolFeeVault"), "bytecode: fee vault differs from this build");
 
@@ -154,10 +183,30 @@ library DeployChecks {
         require(locker.factory() == address(factory), "locker: factory");
         require(address(locker.positionManager()) == Elysium.POSITION_MANAGER, "locker: positionManager");
         require(vault.factory() == address(factory), "vault: factory");
+        require(social.factory() == address(factory), "social vault: factory");
+        require(social.hook() == address(hook), "social vault: hook");
+        require(address(social.whype()) == Elysium.WHYPE, "social vault: whype");
+        require(social.MAX_AUTH_TTL() == 15 minutes, "social vault: auth TTL");
+        {
+            // The claim domain the web attester signs for (web/src/lib/server/claimAuth.ts).
+            (, string memory dName, string memory dVersion, uint256 dChain, address dVault,,) = social.eip712Domain();
+            require(
+                keccak256(bytes(dName)) == keccak256("MOPSY Social Fees")
+                    && keccak256(bytes(dVersion)) == keccak256("1") && dChain == block.chainid
+                    && dVault == address(social),
+                "social vault: EIP-712 domain"
+            );
+        }
 
         // Ownership: the owner is set directly, with no transfer pending.
         require(factory.owner() == owner, "owner: factory owner is not OWNER");
         require(factory.pendingOwner() == address(0), "owner: an ownership transfer is pending");
+        require(locker.owner() == owner, "owner: locker owner is not OWNER");
+        require(locker.pendingOwner() == address(0), "owner: a locker ownership transfer is pending");
+        require(social.owner() == owner, "owner: social vault owner is not OWNER");
+        require(social.pendingOwner() == address(0), "owner: a social vault ownership transfer is pending");
+        require(locker.collector() != address(0) && locker.feeRecipient() != address(0), "locker: roles unset");
+        require(social.attester() != address(0), "social vault: attester unset");
 
         require(factory.isQuoteAsset(Elysium.WHYPE), "quotes: WHYPE is not enabled");
         if (fresh) {
@@ -171,6 +220,10 @@ library DeployChecks {
             }
             require(factory.launchCount() == 0, "factory: launches exist");
             require(vault.scheduleCount() == 0, "vault: schedules exist");
+            require(locker.collector() == roles.lpCollector, "locker: collector is not LP_COLLECTOR");
+            require(locker.feeRecipient() == roles.lpRecipient, "locker: fee recipient is not LP_RECIPIENT");
+            require(social.attester() == roles.attester, "social vault: attester is not ATTESTER");
+            require(!social.claimsPaused(), "social vault: claims paused at deployment");
         }
     }
 
@@ -250,6 +303,27 @@ library DeployChecks {
         address[] memory signers = abi.decode(list, (address[]));
         for (uint256 i; i < signers.length; i++) {
             require(signers[i] != p.deployer, "treasury: the deployer is a Safe signer");
+        }
+    }
+
+    /// v2 roles: all set, all distinct, none of them a party that must stay separate or a protocol/Uniswap contract.
+    function _checkRoles(Plan memory p) private pure {
+        address[3] memory r = [p.roles.lpCollector, p.roles.lpRecipient, p.roles.attester];
+        string[3] memory n = ["roles: LP_COLLECTOR", "roles: LP_RECIPIENT", "roles: ATTESTER"];
+        for (uint256 i; i < 3; ++i) {
+            require(r[i] != address(0), string.concat(n[i], " is the zero address"));
+            require(!_isInfrastructure(r[i]), string.concat(n[i], " is a protocol or Uniswap contract"));
+            require(
+                r[i] != p.deployer && r[i] != p.owner && r[i] != p.treasury,
+                string.concat(n[i], " must differ from the deployer, the owner and the treasury")
+            );
+            require(
+                r[i] != p.hook && r[i] != p.factory && r[i] != p.feeVault && r[i] != p.socialVault,
+                string.concat(n[i], " is a MOPSY contract")
+            );
+            for (uint256 j = i + 1; j < 3; ++j) {
+                require(r[i] != r[j], "roles: LP_COLLECTOR, LP_RECIPIENT and ATTESTER must all differ");
+            }
         }
     }
 

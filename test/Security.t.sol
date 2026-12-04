@@ -13,7 +13,7 @@ import {INotifier} from "@uniswap/v4-periphery/src/interfaces/INotifier.sol";
 import {FairLaunchFactory} from "../src/FairLaunchFactory.sol";
 import {FairLaunchHook} from "../src/FairLaunchHook.sol";
 import {LaunchToken} from "../src/LaunchToken.sol";
-import {PermanentLPLocker} from "../src/PermanentLPLocker.sol";
+import {ProtocolLPLocker} from "../src/ProtocolLPLocker.sol";
 import {VestingVault} from "../src/VestingVault.sol";
 import {Elysium} from "../src/Elysium.sol";
 
@@ -168,7 +168,7 @@ contract SecurityForkTest is ForkBase {
 
     // ───────────────────────── permanent LP ─────────────────────────
 
-    function _launched() internal returns (uint256 id, FairLaunchFactory.Launch memory l, PermanentLPLocker locker) {
+    function _launched() internal returns (uint256 id, FairLaunchFactory.Launch memory l, ProtocolLPLocker locker) {
         (id,) = _launch(_params(WHYPE));
         l = factory.getLaunch(id);
         locker = factory.locker();
@@ -177,7 +177,7 @@ contract SecurityForkTest is ForkBase {
     }
 
     function test_lock_permitSignaturesCannotApprove() public {
-        (, FairLaunchFactory.Launch memory l, PermanentLPLocker locker) = _launched();
+        (, FairLaunchFactory.Launch memory l, ProtocolLPLocker locker) = _launched();
         (, uint256 eveKey) = makeAddrAndKey("eve");
         bytes32 digest = keccak256("anything");
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(eveKey, digest);
@@ -196,7 +196,7 @@ contract SecurityForkTest is ForkBase {
     }
 
     function test_lock_noBurnSubscribeOrApprovalPath() public {
-        (uint256 id, FairLaunchFactory.Launch memory l, PermanentLPLocker locker) = _launched();
+        (uint256 id, FairLaunchFactory.Launch memory l, ProtocolLPLocker locker) = _launched();
         PoolKey memory key = _key(id);
         vm.startPrank(eve);
         // eve's own approvals say nothing about the locker's NFT.
@@ -221,7 +221,7 @@ contract SecurityForkTest is ForkBase {
     }
 
     function test_lock_collectNeverTouchesPrincipal_evenWithProtocolFee() public {
-        (uint256 id, FairLaunchFactory.Launch memory l, PermanentLPLocker locker) = _launched();
+        (uint256 id, FairLaunchFactory.Launch memory l, ProtocolLPLocker locker) = _launched();
         // PoolManager owner powers: protocol fee only (v4 caps it at 0.1% of swap input). Max it out.
         IProtocolFeesLive pf = IProtocolFeesLive(address(pm));
         vm.prank(pf.owner());
@@ -231,17 +231,16 @@ contract SecurityForkTest is ForkBase {
             _fundWhype(bob, 1 ether);
             _swap(bob, id, true, -1 ether);
             _swap(bob, id, false, -int256(LaunchToken(l.token).balanceOf(bob) / 2));
-            vm.prank(eve);
-            locker.collectFees(l.positionId);
+            _collect(l.positionId);
             assertEq(posm.getPositionLiquidity(l.positionId), l.liquidity, "principal unchanged after collect");
         }
-        assertGt(IERC20(WHYPE).balanceOf(feeRecipient), 0);
+        assertGt(IERC20(WHYPE).balanceOf(lpRecipient), 0);
         assertEq(IERC20(WHYPE).balanceOf(address(locker)), 0, "locker never holds proceeds");
         assertEq(IERC20(l.token).balanceOf(address(locker)), 0);
     }
 
     function test_lock_strayNftsBounceOrStayUnregistered() public {
-        (,, PermanentLPLocker locker) = _launched();
+        (,, ProtocolLPLocker locker) = _launched();
         // Newest pre-existing Elysium v4 position that still exists at the fork block, owned by an EOA.
         uint256 foreign = factory.getLaunch(0).positionId - 1;
         address holder;
@@ -259,13 +258,19 @@ contract SecurityForkTest is ForkBase {
         IERC721(address(posm)).safeTransferFrom(holder, address(locker), foreign);
         vm.prank(holder);
         IERC721(address(posm)).transferFrom(holder, address(locker), foreign); // plain transfer: stuck, not lockable
-        vm.expectRevert(PermanentLPLocker.UnknownPosition.selector);
-        locker.collectFees(foreign);
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = foreign;
+        vm.prank(lpCollector);
+        vm.expectRevert(ProtocolLPLocker.UnknownPosition.selector);
+        locker.collectFees(ids);
+        vm.prank(eve);
+        vm.expectRevert(ProtocolLPLocker.OnlyFactory.selector);
+        locker.register(foreign); // only the factory can register; it only does so inside launch()
         vm.prank(address(factory));
-        locker.register(foreign, eve); // only the factory can register; it only does so inside launch()
+        locker.register(foreign);
         vm.prank(address(factory));
-        vm.expectRevert(PermanentLPLocker.AlreadyLocked.selector);
-        locker.register(foreign, attacker);
+        vm.expectRevert(ProtocolLPLocker.AlreadyLocked.selector);
+        locker.register(foreign);
     }
 
     /// No DELEGATECALL, CALLCODE or SELFDESTRUCT anywhere in our deployed runtime code.

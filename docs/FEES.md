@@ -8,7 +8,7 @@ fixed protocol share of every trade, inside the trading fee the creator picks.
 | Fee | Charged by | Rate | Paid in | Goes to |
 |---|---|---|---|---|
 | **Trading fee** | `FairLaunchHook` | the creator's tier per side: 1%, 2%, 3% or 5% of the gross HYPE (`isFeeTier`) | WHYPE | split below |
-| **Uniswap pool fee** | the v4 pool (`FairLaunchFactory.LP_FEE`) | 1% of the swap input | HYPE on buys, **launch tokens on sells** | the locked LP position, collected to the launch's creator wallet (`feeRecipient`, `PermanentLPLocker.collectFees`) |
+| **Uniswap pool fee** | the v4 pool (`FairLaunchFactory.LP_FEE`) | 1% of the swap input | HYPE on buys, **launch tokens on sells** | the locked LP position. **Protocol revenue** (v2): only the locker's collector (Admin Wallet) can collect it, always to the locker's fee recipient (Recipient Wallet), with `ProtocolLPLocker.collectFees`. Never paid to creators. |
 
 The tier is the MOPSY trading fee only. The pool fee is always shown next to it, and the app shows the trader's
 total too. They compound: the trading fee comes off first, then the pool fee off what is left, so a trader pays
@@ -45,8 +45,12 @@ one at 100%, or two with any split from 0 to 100%. Never three, and nothing is l
 
 `FairLaunchFactory.launch` refuses anything else with `BadShares`: both non-zero without summing to 100%, or a sum
 over 100%. It also refuses a recipient wallet equal to the creator wallet (`BadRecipient`). The hook checks the same
-on `register`. The creator wallet is always required, even when it is not a fee destination: it receives the pool's
-1% LP fee and any holder part the token refuses.
+on `register`. The creator wallet is always required, even when it is not a fee destination: it receives any holder
+part the token refuses. (In v1 it also received the pool's 1% LP fee; in v2 that fee belongs to the protocol.)
+
+The recipient can be a wallet (`shareKind` 0) or a GitHub (1) or X (2) account named by its numeric user id
+(`shareSocialId`). An account's share is paid to the `SocialFeeVault`, credited to the account, and claimed by its
+owner after signing in with the provider ([V2.md](V2.md)). Social recipients require a WHYPE-quoted launch.
 
 - `protocol + holders + share + wallet = F` exactly. Rounding is floor per part. The remainder goes to the creator
   wallet, or to the recipient wallet when holders + recipient is the route, so no destination outside the route

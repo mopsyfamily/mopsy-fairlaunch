@@ -22,9 +22,9 @@ const MANIFESTO =
 
 const TERMS = [
   ["The supply is fixed at birth.", "Minted once, in full. No mint function, no owner, no transfer tax.", "LaunchToken"],
-  ["The liquidity can never leave.", "Minted straight to a locker with no withdraw, transfer or approve path.", "PermanentLPLocker"],
+  ["The liquidity can never leave.", "Minted straight to a locker with no withdraw, transfer or approve path.", "ProtocolLPLocker"],
   ["The whole supply goes to the pool.", "No free tokens. Creators buy at launch like anyone, up to 10%, and can lock what they buy.", "FairLaunchFactory"],
-  ["Fees are fixed in code.", "Free to launch. Creators pick 1%, 2%, 3% or 5% per side, with MOPSY's 0.4% inside it; the pool's 1% is separate.", "FairLaunchHook"],
+  ["Fees are fixed in code.", "Free to launch. Creators pick 1%, 2%, 3% or 5% per side, with MOPSY's 0.4% inside it; the pool's 1% is separate and goes to MOPSY.", "FairLaunchHook"],
   ["Holders share as they hold.", "Each fee's holder share streams over an hour, so nobody can step in just before a payout.", "LaunchToken"],
 ] as const;
 
@@ -317,8 +317,9 @@ export default function Landing() {
             <Words text="cannot leave." className="italic text-copper-hi" />
           </h2>
           <p className="mt-8 max-w-[44ch] text-text-2">
-            The launch position is minted to a locker with no withdraw, no transfer, no approval and no owner. Anyone can
-            collect its trading fees, always to the recipient fixed at launch. Nobody can remove the liquidity.
+            The launch position is minted to a locker with no withdraw, no transfer and no approval. The pool fees it earns
+            belong to MOPSY: only MOPSY&apos;s admin wallet can collect them, always to MOPSY&apos;s recipient wallet. Nobody can
+            remove the liquidity, MOPSY included.
           </p>
         </div>
         <ol className="md:col-span-6 md:pt-10">

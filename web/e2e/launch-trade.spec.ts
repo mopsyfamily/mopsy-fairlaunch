@@ -1,6 +1,6 @@
 import { expect, test, type BrowserContext, type Page, type Request } from "@playwright/test";
 import { createWalletClient, getAddress, parseEther, parseAbi, type Address } from "viem";
-import { fairLaunchFactoryAbi, fairLaunchHookAbi, launchTokenAbi, protocolFeeVaultAbi, vestingVaultAbi } from "../src/lib/abi";
+import { fairLaunchFactoryAbi, fairLaunchHookAbi, launchTokenAbi, protocolFeeVaultAbi, protocolLPLockerAbi, vestingVaultAbi } from "../src/lib/abi";
 import { HOLDER, TRADER, erc20, forkTransport, keeperState, rpc, txDiagnostics, warp } from "./chain";
 import { injectWallet, permissionRequests, rejectNextTx, sendLog, sentCount, unauthorizeSends } from "./wallet";
 import { runKeeper } from "../scripts/keeper.mjs";
@@ -294,22 +294,35 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
       await A.getByRole("button", { name: "Send trading fees" }).click();
       await expect.poll(() => rpc.readContract({ address: hook, abi: fairLaunchHookAbi, functionName: "pendingFees", args: [l.poolId] })).toBeLessThanOrEqual(1n);
     }
-    // The page previews the collectible LP fees read-only; a collect must transfer exactly that, then show 0 and disable.
+    // The page previews the position's LP fees read-only. They belong to the protocol: the creator's page has no
+    // collect control, and only the locker's collector can collect, to the protocol's recipient, exactly the preview.
     await A.reload();
+    await expect(A.getByRole("button", { name: "Collect LP fees" })).toHaveCount(0);
     const exact = async (sym: string) =>
       (await A.getByRole("button", { name: new RegExp(`^Copy exact collectible ${sym}: `) }).getAttribute("aria-label"))!.split(": ")[1];
     const [wantToken, wantQuote] = [await exact("FFAIR"), await exact("WHYPE")];
     expect(parseEther(wantToken) + parseEther(wantQuote)).toBeGreaterThan(0n);
-    const [w0, f0] = [await bal(WHYPE, TRADER), await bal(fair, TRADER)];
-    await A.getByRole("button", { name: "Collect LP fees" }).click();
-    await expect.poll(() => bal(WHYPE, TRADER)).toBeGreaterThan(w0); // 1% LP fee on the quote side, to the recipient
-    expect((await bal(WHYPE, TRADER)) - w0).toBe(parseEther(wantQuote)); // exactly the preview, to the wei
-    expect((await bal(fair, TRADER)) - f0).toBe(parseEther(wantToken));
+    const lockerAddr = await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "locker" });
+    const [collector, lpRecipient] = await Promise.all([
+      rpc.readContract({ address: lockerAddr, abi: protocolLPLockerAbi, functionName: "collector" }),
+      rpc.readContract({ address: lockerAddr, abi: protocolLPLockerAbi, functionName: "feeRecipient" }),
+    ]);
+    const [w0, f0, c0] = [await bal(WHYPE, lpRecipient), await bal(fair, lpRecipient), await bal(WHYPE, TRADER)];
+    // The creator (fee recipient) cannot collect.
+    await expect(
+      rpc.simulateContract({ account: TRADER, address: lockerAddr, abi: protocolLPLockerAbi, functionName: "collectFees", args: [[l.positionId]] }),
+    ).rejects.toThrow(/OnlyCollector/);
+    const admin = createWalletClient({ account: collector, transport: forkTransport() });
+    await rpc.waitForTransactionReceipt({
+      hash: await admin.writeContract({ chain: null, address: lockerAddr, abi: protocolLPLockerAbi, functionName: "collectFees", args: [[l.positionId]] }),
+    });
+    expect((await bal(WHYPE, lpRecipient)) - w0).toBe(parseEther(wantQuote)); // exactly the preview, to the wei
+    expect((await bal(fair, lpRecipient)) - f0).toBe(parseEther(wantToken));
+    expect(await bal(WHYPE, TRADER)).toBe(c0); // the creator gets none of it
     expect(await rpc.readContract({ address: POSM, abi: posmAbi, functionName: "getPositionLiquidity", args: [l.positionId] })).toBe(liq0);
-    // Nothing left to collect: the preview reads 0 for both tokens and the button is off (a second collect would only cost gas).
+    // Nothing left: the preview reads 0 for both tokens.
     await expect.poll(() => exact("WHYPE")).toBe("0");
     expect(await exact("FFAIR")).toBe("0");
-    await expect(A.getByRole("button", { name: "Collect LP fees" })).toBeDisabled();
     // The protocol's 0.4% waited apart from the creator's fees. Anyone can sweep it to the fee vault, and anyone can
     // forward the vault's balance, which only ever goes to the treasury Safe, in WHYPE.
     const vault = await rpc.readContract({ address: hook, abi: fairLaunchHookAbi, functionName: "protocolVault" });

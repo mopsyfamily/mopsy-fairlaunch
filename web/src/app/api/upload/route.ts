@@ -6,6 +6,7 @@
  * and the browser's hash matching the bytes received.
  */
 import { RateLimiter, checkUpload } from "@/lib/image";
+import { clientIp } from "@/lib/server/http";
 
 // Overridable only to point tests at a local mock (scripts/upload-check.mjs); anything else must be https.
 const PINATA = (() => {
@@ -24,7 +25,7 @@ export async function POST(request: Request) {
   if (!jwt || process.env.MOPSY_PRELAUNCH === "1") return json(503, { error: "Image upload isn't set up on this site yet." });
   const origin = request.headers.get("origin");
   if (!origin || new URL(origin).host !== new URL(request.url).host) return json(403, { error: "Uploads come from this site only." });
-  const ip = (request.headers.get("x-forwarded-for")?.split(",")[0] ?? request.headers.get("x-real-ip") ?? "unknown").trim();
+  const ip = clientIp(request);
   const rl = limiter.check(ip);
   if (!rl.ok) return json(429, { error: "Too many uploads. Try again later." }, { "Retry-After": String(rl.retryAfterSec) });
   if (Number(request.headers.get("content-length") ?? 0) > 1_100_000) return json(413, { error: "Images can be 1 MB at most." });
