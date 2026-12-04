@@ -99,6 +99,11 @@ const socialAny = ["SOCIAL_SESSION_SECRET", "ATTESTER_PRIVATE_KEY", "GITHUB_CLIE
 if (socialAny && !(sessionSecret && attesterKey)) errors.push("Social claims need both SOCIAL_SESSION_SECRET and ATTESTER_PRIVATE_KEY.");
 if (!socialAny) notes.push("social fee claims are off (no SOCIAL_SESSION_SECRET / ATTESTER_PRIVATE_KEY).");
 else {
+  // Rate limits and the sign-out denylist must be shared by every instance; Vercel runs many.
+  const redis = (secretEnv("UPSTASH_REDIS_REST_URL") || secretEnv("KV_REST_API_URL")) && (secretEnv("UPSTASH_REDIS_REST_TOKEN") || secretEnv("KV_REST_API_TOKEN"));
+  if (secretEnv("VERCEL") && !redis)
+    errors.push("Social claims on Vercel need a shared store: set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN (or Vercel KV's KV_REST_API_URL and KV_REST_API_TOKEN).");
+  if (!redis) notes.push("social claims: no shared store, so rate limits and sign-outs live in this one process's memory.");
   if (!secretEnv("GITHUB_CLIENT_ID") && !secretEnv("X_CLIENT_ID")) notes.push("social claims: no GitHub or X OAuth app configured, so nobody can sign in.");
   if (!secretEnv("X_BEARER_TOKEN")) notes.push("X_BEARER_TOKEN is unset: the launch form can't look up X accounts.");
   if (attesterAddress) notes.push(`attester address ${attesterAddress}.`);

@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { recoverTypedDataAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { claimProofMessage, normalizeHandle, parseUserId } from "../src/lib/social.ts";
-import { completeOAuth, newState, authorizeUrl, readCookie, resolveHandle, seal, unseal } from "../src/lib/server/social.ts";
+import { completeOAuth, cookie, cookieName, newSessionId, newState, authorizeUrl, readCookie, resolveHandle, seal, unseal } from "../src/lib/server/social.ts";
+import { memoryStore, redisStore, storeFromEnv } from "../src/lib/server/store.ts";
 import { authorizeClaim, claimDomain, CLAIM_TYPES } from "../src/lib/server/claimAuth.ts";
 
 const SECRET = "s".repeat(32);
@@ -68,6 +69,92 @@ test("OAuth start: X uses PKCE S256 and a fresh state; GitHub asks for no scopes
   assert.equal(x.searchParams.get("state"), s.state);
   const g = new URL(authorizeUrl("github", cfg, s));
   assert.equal(g.searchParams.get("scope"), "");
+  assert.equal(g.searchParams.get("code_challenge_method"), "S256", "GitHub uses PKCE too");
+  assert.equal(g.searchParams.get("code_challenge"), s.challenge);
+});
+
+test("GitHub token exchange sends the PKCE verifier; both providers' tokens are revoked after the one read", async () => {
+  const g = fakeFetch([
+    ["https://github.com/login/oauth/access_token", res(200, { access_token: "gt" })],
+    ["https://api.github.com/user", res(200, { id: 583231, login: "octo", type: "User" })],
+    ["https://api.github.com/applications/", res(200, {})],
+  ]);
+  assert.deepEqual(await completeOAuth("github", "code", "verif", cfg, g), { ok: true, id: "583231", login: "octo" });
+  assert.equal(new URLSearchParams(g.calls[0].init.body).get("code_verifier"), "verif");
+  const rg = g.calls.find((c) => c.url.startsWith("https://api.github.com/applications/cid/token"));
+  assert.equal(rg?.init.method, "DELETE");
+  assert.equal(JSON.parse(rg.init.body).access_token, "gt");
+  const x = fakeFetch([
+    ["https://api.x.com/2/oauth2/token", res(200, { access_token: "xt" })],
+    ["https://api.x.com/2/users/me", res(200, { data: { id: "44196397", username: "someone" } })],
+    ["https://api.x.com/2/oauth2/revoke", res(200, {})],
+  ]);
+  assert.equal((await completeOAuth("x", "code", "verif", cfg, x)).ok, true);
+  assert.equal(new URLSearchParams(x.calls.find((c) => c.url.endsWith("/revoke")).init.body).get("token"), "xt");
+  // A revocation that fails doesn't fail the sign-in (the X success test above has no revoke route at all).
+});
+
+test("cookies: __Host- prefix, Secure and HttpOnly over HTTPS; sessions carry a random id", () => {
+  assert.equal(cookieName("mopsy_social", true), "__Host-mopsy_social");
+  assert.equal(cookieName("mopsy_social", false), "mopsy_social");
+  const c = cookie("mopsy_social", "v", 60, true, "Strict");
+  assert.match(c, /^__Host-mopsy_social=v; Path=\/; HttpOnly; SameSite=Strict; Max-Age=60; Secure$/);
+  assert.doesNotMatch(c, /Domain=/i, "__Host- cookies are host-only");
+  assert.match(cookie("mopsy_oauth", "v", 60, true), /SameSite=Lax/, "the state cookie must survive the provider's redirect");
+  assert.notEqual(newSessionId(), newSessionId());
+  assert.ok(newSessionId().length >= 16);
+});
+
+test("store (memory): fixed window per key, retry-after, revocation until expiry", async () => {
+  let t = 0;
+  const m = memoryStore(() => t);
+  assert.equal((await m.hit("a", 2, 60)).ok, true);
+  assert.equal((await m.hit("a", 2, 60)).ok, true);
+  const r = await m.hit("a", 2, 60);
+  assert.equal(r.ok, false);
+  assert.equal(r.retryAfterSec, 60);
+  assert.equal((await m.hit("b", 2, 60)).ok, true, "keys are independent");
+  t = 60_000;
+  assert.equal((await m.hit("a", 2, 60)).ok, true, "a new window");
+  await m.revoke("sid1", 30);
+  assert.equal(await m.revoked("sid1"), true);
+  assert.equal(await m.revoked("sid2"), false);
+  t += 30_000;
+  assert.equal(await m.revoked("sid1"), false, "denylist entries expire with the session");
+});
+
+test("store (Redis REST): one pipeline per check, shared counter semantics, fails closed", async () => {
+  const sent = [];
+  let count = 0;
+  const f = async (url, init) => {
+    const cmds = JSON.parse(init.body);
+    sent.push({ url, auth: init.headers.Authorization, cmds });
+    if (cmds[0][0] === "INCR") return res(200, [{ result: ++count }, { result: 1 }, { result: 42 }]);
+    if (cmds[0][0] === "EXISTS") return res(200, [{ result: 1 }]);
+    return res(200, [{ result: "OK" }]);
+  };
+  const r = redisStore("https://kv.example/", "tok", f);
+  assert.equal((await r.hit("claim:ip:1.2.3.4", 2, 3600)).ok, true);
+  assert.equal((await r.hit("claim:ip:1.2.3.4", 2, 3600)).ok, true);
+  assert.deepEqual(await r.hit("claim:ip:1.2.3.4", 2, 3600), { ok: false, retryAfterSec: 42 });
+  assert.equal(sent[0].url, "https://kv.example/pipeline");
+  assert.equal(sent[0].auth, "Bearer tok");
+  assert.deepEqual(sent[0].cmds, [["INCR", "mopsy:rl:claim:ip:1.2.3.4"], ["EXPIRE", "mopsy:rl:claim:ip:1.2.3.4", 3600, "NX"], ["TTL", "mopsy:rl:claim:ip:1.2.3.4"]]);
+  await r.revoke("sid", 120.4);
+  assert.deepEqual(sent.at(-1).cmds, [["SET", "mopsy:revoked:sid", "1", "EX", 121]]);
+  assert.equal(await r.revoked("sid"), true);
+  // Errors and outages throw, and the routes answer 503 rather than letting requests through.
+  await assert.rejects(redisStore("https://kv.example", "t", async () => res(500, {})).hit("k", 1, 60));
+  await assert.rejects(redisStore("https://kv.example", "t", async () => res(200, [{ error: "WRONGTYPE" }, { result: 1 }, { result: 1 }])).hit("k", 1, 60));
+  await assert.rejects(redisStore("https://kv.example", "t", async () => { throw new TypeError("fetch failed"); }).revoked("s"));
+});
+
+test("store choice: Redis when configured (Upstash or Vercel KV names); on Vercel never memory", () => {
+  assert.ok(storeFromEnv({ UPSTASH_REDIS_REST_URL: "https://u", UPSTASH_REDIS_REST_TOKEN: "t", VERCEL: "1" }));
+  assert.ok(storeFromEnv({ KV_REST_API_URL: "https://u", KV_REST_API_TOKEN: "t", VERCEL: "1" }));
+  assert.equal(storeFromEnv({ VERCEL: "1" }), undefined, "instances don't share memory, so social routes stay closed");
+  assert.equal(storeFromEnv({ KV_REST_API_URL: "https://u", VERCEL: "1" }), undefined, "a URL without its token isn't a store");
+  assert.ok(storeFromEnv({}), "a single process off Vercel may use memory");
 });
 
 test("OAuth failures: cancelled, token refused, network down, suspended, org, unusable id", async () => {

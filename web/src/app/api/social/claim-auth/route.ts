@@ -8,7 +8,7 @@ import { isHex, type Address, type Hex } from "viem";
 import { chain } from "@/lib/chain";
 import { fairLaunchFactoryAbi, socialFeeVaultAbi } from "@/lib/abi";
 import { authorizeClaim, CLAIM_TYPES } from "@/lib/server/claimAuth";
-import { authAccountLimiter, authIpLimiter, clientIp, factoryAddress, json, now, sameOrigin, server, session, socialReady } from "@/lib/server/http";
+import { clientIp, factoryAddress, json, limit, LIMITS, now, sameOrigin, server, session, socialReady } from "@/lib/server/http";
 
 export async function POST(request: Request) {
   const ready = socialReady();
@@ -17,12 +17,15 @@ export async function POST(request: Request) {
   const key = process.env.ATTESTER_PRIVATE_KEY;
   if (!key || !isHex(key) || key.length !== 66) return json(503, { error: "Claims aren't set up on this site yet." });
   // Only signed-in accounts spend the budget, keyed by account and by IP, so anonymous floods can't lock claims.
-  const who = session(request);
-  if (!who) return json(401, { error: "Sign in with the account first." });
-  for (const [limiter, k] of [[authAccountLimiter, `${who.provider}:${who.id}`], [authIpLimiter, clientIp(request)]] as const) {
-    const rl = limiter.check(k);
-    if (!rl.ok) return json(429, { error: "Too many attempts. Try again later." }, { "Retry-After": String(rl.retryAfterSec) });
+  let who;
+  try {
+    who = await session(request);
+  } catch {
+    return json(503, { error: "Sign-in can't be checked right now. Try again in a moment." });
   }
+  if (!who) return json(401, { error: "Sign in with the account first." });
+  const limited = await limit(LIMITS.claim(`${who.provider}:${who.id}`, clientIp(request)), "Too many attempts. Try again later.");
+  if (limited) return limited;
   let body: Record<string, unknown>;
   try {
     body = await request.json();

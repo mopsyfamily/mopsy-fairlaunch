@@ -238,7 +238,8 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
             <p className="max-w-[60ch] text-[14.5px] text-text-2">
               Trading fees wait in the Uniswap PoolManager until anyone sends them on, by this launch&apos;s fee split. The 1% pool
               fee is separate: it builds up inside the locked position and belongs to the MOPSY protocol, which collects it to its
-              own recipient wallet. The creator does not receive it.
+              own recipient wallet. The creator does not receive it. Launch tokens collected that way are ordinary holdings: while
+              MOPSY&apos;s recipient wallet holds them, they earn holder rewards like anyone else&apos;s.
             </p>
             <dl className="mt-6 grid gap-6 sm:grid-cols-2">
               <Figure label={`Waiting · ${row.quoteSymbol}`} value={fmt(pending, qd, 6)} note={`${fmt(pendingHolders, qd, 6)} already owed to holders`} />

@@ -40,8 +40,11 @@ export function readCookie(header: string | null, name: string): string | undefi
   return undefined;
 }
 
-export function cookie(name: string, value: string, maxAge: number, secure: boolean) {
-  return `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
+/** Over HTTPS the `__Host-` prefix makes the browser refuse the cookie unless it is Secure, host-only and Path=/. */
+export const cookieName = (base: string, secure: boolean) => (secure ? `__Host-${base}` : base);
+
+export function cookie(base: string, value: string, maxAge: number, secure: boolean, sameSite: "Lax" | "Strict" = "Lax") {
+  return `${cookieName(base, secure)}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=${sameSite}; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
 }
 
 export const SESSION_COOKIE = "mopsy_social";
@@ -49,7 +52,9 @@ export const STATE_COOKIE = "mopsy_oauth";
 export const SESSION_SECONDS = 60 * 60;
 export const STATE_SECONDS = 10 * 60;
 
-export type Session = { provider: ProviderName; id: string; login: string };
+/** `sid` names the session so sign-out can revoke it server-side (the store's denylist). */
+export type Session = { provider: ProviderName; id: string; login: string; sid: string };
+export const newSessionId = () => b64u(randomBytes(16));
 
 // ───────────── OAuth ─────────────
 
@@ -60,11 +65,19 @@ export function newState() {
   return { state: b64u(randomBytes(24)), verifier, challenge: b64u(createHash("sha256").update(verifier).digest()) };
 }
 
-/** Where to send the browser. GitHub: web flow, no scopes (public profile only). X: OAuth 2.0 with PKCE (S256). */
+/** Where to send the browser. GitHub: web flow, no scopes (public profile only). Both use PKCE (S256). */
 export function authorizeUrl(provider: ProviderName, cfg: OAuthConfig, s: { state: string; challenge: string }) {
   if (provider === "github") {
     const u = new URL("https://github.com/login/oauth/authorize");
-    u.search = new URLSearchParams({ client_id: cfg.clientId, redirect_uri: cfg.redirectUri, state: s.state, scope: "", allow_signup: "false" }).toString();
+    u.search = new URLSearchParams({
+      client_id: cfg.clientId,
+      redirect_uri: cfg.redirectUri,
+      state: s.state,
+      scope: "",
+      allow_signup: "false",
+      code_challenge: s.challenge,
+      code_challenge_method: "S256",
+    }).toString();
     return u.toString();
   }
   const u = new URL("https://x.com/i/oauth2/authorize");
@@ -99,7 +112,7 @@ export async function completeOAuth(provider: ProviderName, code: string, verifi
       const r = await f("https://github.com/login/oauth/access_token", {
         method: "POST",
         headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ client_id: cfg.clientId, client_secret: cfg.clientSecret, code, redirect_uri: cfg.redirectUri }),
+        body: new URLSearchParams({ client_id: cfg.clientId, client_secret: cfg.clientSecret, code, redirect_uri: cfg.redirectUri, code_verifier: verifier }),
       });
       const j = await jsonOf(r);
       token = r.ok && typeof j?.access_token === "string" ? j.access_token : undefined;
@@ -122,6 +135,7 @@ export async function completeOAuth(provider: ProviderName, code: string, verifi
         ? await f("https://api.github.com/user", { headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "User-Agent": "mopsy-fairlaunch" } })
         : await f("https://api.x.com/2/users/me", { headers: { Authorization: `Bearer ${token}` } });
     const j = await jsonOf(me);
+    await revokeToken(provider, token, cfg, f);
     if (!me.ok) return { ok: false, error: me.status === 403 ? "The provider says this account is restricted or suspended." : "Couldn't read your account from the provider." };
     const u = provider === "github" ? j : j?.data;
     const id = parseUserId(u?.id);
@@ -131,6 +145,27 @@ export async function completeOAuth(provider: ProviderName, code: string, verifi
     return { ok: true, id: id.toString(), login };
   } catch {
     return { ok: false, error: "Couldn't reach the provider. Try again." };
+  }
+}
+
+/** Best effort: the token was needed for one read, so it shouldn't outlive the request at the provider. */
+async function revokeToken(provider: ProviderName, token: string, cfg: OAuthConfig, f: Fetch) {
+  const basic = `Basic ${Buffer.from(`${cfg.clientId}:${cfg.clientSecret}`).toString("base64")}`;
+  try {
+    if (provider === "github")
+      await f(`https://api.github.com/applications/${encodeURIComponent(cfg.clientId)}/token`, {
+        method: "DELETE",
+        headers: { Authorization: basic, Accept: "application/vnd.github+json", "User-Agent": "mopsy-fairlaunch", "Content-Type": "application/json" },
+        body: JSON.stringify({ access_token: token }),
+      });
+    else
+      await f("https://api.x.com/2/oauth2/revoke", {
+        method: "POST",
+        headers: { Authorization: basic, "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ token, token_type_hint: "access_token" }),
+      });
+  } catch {
+    // An unrevoked token still expires on its own, and the sign-in shouldn't fail over it.
   }
 }
 

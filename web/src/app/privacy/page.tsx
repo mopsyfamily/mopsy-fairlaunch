@@ -109,12 +109,18 @@ export default function Privacy() {
           </li>
           <li>
             <strong>Signing in.</strong> GitHub or X tells MOPSY&rsquo;s server your account&rsquo;s numeric id and current
-            handle. MOPSY asks only for public profile access, uses the access token once to read them, and doesn&rsquo;t keep it.
+            handle. MOPSY asks only for public profile access, uses the access token once to read them, then asks the provider to revoke it and doesn&rsquo;t keep it.
           </li>
           <li>
             <strong>Cookies.</strong> A sign-in cookie (10 minutes, protects the sign-in against forgery) and a session cookie
             (1 hour) holding your provider, id and handle, signed so they can&rsquo;t be altered. Both are HttpOnly, used only
-            for claiming, and removed when you sign out or they expire.
+            for claiming, and removed when you sign out or they expire. Signing out also records the session&rsquo;s random id
+            on the server until the session would have expired, so a copy of the cookie stops working.
+          </li>
+          <li>
+            <strong>Abuse limits.</strong> To stop abuse, the server counts account look-ups and claim requests per IP address
+            and per signed-in account for one hour. It keeps those counts in a rate-limiting store (Upstash Redis) shared by
+            the site&rsquo;s servers, and each count expires after the hour.
           </li>
           <li>
             <strong>Claiming.</strong> You sign a message with your wallet; the server checks it and discards it. The claim

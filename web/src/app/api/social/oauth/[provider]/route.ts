@@ -1,5 +1,5 @@
 /**
- * Starts sign-in with GitHub or X: a fresh state (and PKCE verifier for X) goes into a short-lived signed cookie,
+ * Starts sign-in with GitHub or X: a fresh state and PKCE verifier go into a short-lived signed cookie,
  * then the browser goes to the provider. Only the public profile is requested; MOPSY never posts or reads messages.
  */
 import { authorizeUrl, cookie, newState, seal, STATE_COOKIE, STATE_SECONDS } from "@/lib/server/social";

@@ -12,6 +12,16 @@ import {Elysium} from "../src/Elysium.sol";
 
 /// v2 Phase 2: a creator's fee share to a GitHub or X account, held by the SocialFeeVault until the account's owner
 /// claims it with a short-lived attester authorization bound to chain, contract, account, wallet and nonce.
+/// A smart-contract wallet (a Safe, say) claiming for itself.
+contract ClaimerWallet {
+    function claim(SocialFeeVault v, uint8 provider, uint64 uid, uint64 deadline, bytes calldata sig)
+        external
+        returns (uint256)
+    {
+        return v.claim(provider, uid, deadline, sig);
+    }
+}
+
 contract SocialFeeVaultTest is ForkBase {
     address constant WHYPE = Elysium.WHYPE;
     uint8 constant GH = 1;
@@ -178,6 +188,74 @@ contract SocialFeeVaultTest is ForkBase {
         vm.prank(bob);
         assertEq(social.claim(GH, DEV, d, sig), second);
         assertEq(IERC20(WHYPE).balanceOf(bob), first + second);
+    }
+
+    /// Two authorizations issued at once (two tabs, or a switched wallet) share the account's nonce: the first claim
+    /// pays everything, the second can't pay again.
+    function test_claim_concurrentAuthorizationsPayOnce() public {
+        (,, uint256 owed) = _socialLaunchTraded(GH, DEV);
+        (uint64 d1, bytes memory toBob) = _auth(GH, DEV, bob);
+        (uint64 d2, bytes memory toEve) = _auth(GH, DEV, eve); // the user switched wallets and asked again
+        vm.warp(block.timestamp + 1);
+        (uint64 d3, bytes memory toBobAgain) = _auth(GH, DEV, bob);
+        vm.prank(eve);
+        assertEq(social.claim(GH, DEV, d2, toEve), owed);
+        vm.prank(bob);
+        vm.expectRevert(SocialFeeVault.BadSignature.selector);
+        social.claim(GH, DEV, d1, toBob);
+        vm.prank(bob);
+        vm.expectRevert(SocialFeeVault.BadSignature.selector);
+        social.claim(GH, DEV, d3, toBobAgain);
+        assertEq(IERC20(WHYPE).balanceOf(bob), 0);
+        assertEq(IERC20(WHYPE).balanceOf(eve), owed);
+        (, uint256 claimed, uint64 nonce) = social.account(GH, DEV);
+        assertEq(claimed, owed);
+        assertEq(nonce, 1);
+    }
+
+    /// A failed payout reverts the whole claim: nothing is marked claimed, the nonce doesn't move, and the same
+    /// authorization works once the transfer can go through.
+    function test_claim_failedTransferChangesNothing() public {
+        (,, uint256 owed) = _socialLaunchTraded(GH, DEV);
+        (uint64 d, bytes memory sig) = _auth(GH, DEV, bob);
+        vm.mockCallRevert(WHYPE, abi.encodeWithSelector(IERC20.transfer.selector), "paused token");
+        vm.prank(bob);
+        vm.expectRevert();
+        social.claim(GH, DEV, d, sig);
+        (, uint256 claimed, uint64 nonce) = social.account(GH, DEV);
+        assertEq(claimed, 0);
+        assertEq(nonce, 0);
+        assertEq(social.claimable(GH, DEV), owed);
+        vm.clearMockedCalls();
+        vm.prank(bob);
+        assertEq(social.claim(GH, DEV, d, sig), owed);
+    }
+
+    /// A contract wallet claims like any other: the authorization names it and it sends the claim itself.
+    function test_claim_contractWallet() public {
+        (,, uint256 owed) = _socialLaunchTraded(GH, DEV);
+        ClaimerWallet w = new ClaimerWallet();
+        (uint64 d, bytes memory sig) = _auth(GH, DEV, address(w));
+        assertEq(w.claim(social, GH, DEV, d, sig), owed);
+        assertEq(IERC20(WHYPE).balanceOf(address(w)), owed);
+    }
+
+    /// Unknown provider numbers hold nothing (only bind writes accounts, and it refuses them), and only 65-byte
+    /// signatures are accepted (no compact EIP-2098 second encoding of the same authorization).
+    function test_claim_unknownProviderAndCompactSignature() public {
+        _socialLaunchTraded(GH, DEV);
+        uint64 deadline = uint64(block.timestamp + 10 minutes);
+        for (uint8 p = 0; p < 5; p += 3) {
+            bytes memory sig = _sig(attesterKey, p, DEV, bob, 0, deadline);
+            vm.prank(bob);
+            vm.expectRevert(SocialFeeVault.NothingToClaim.selector);
+            social.claim(p, DEV, deadline, sig);
+        }
+        (uint8 v, bytes32 r, bytes32 s_) = vm.sign(attesterKey, social.claimDigest(GH, DEV, bob, 0, deadline));
+        bytes32 vs = bytes32(uint256(v - 27) << 255 | uint256(s_));
+        vm.prank(bob);
+        vm.expectRevert(SocialFeeVault.BadSignature.selector);
+        social.claim(GH, DEV, deadline, abi.encodePacked(r, vs));
     }
 
     /// The authorization names the wallet: anyone else submitting it (a front-runner, say) is rejected.

@@ -225,6 +225,80 @@ contract ProtocolLPLockerTest is ForkBase {
         assertEq(posm.getPositionLiquidity(l.positionId), l.liquidity);
     }
 
+    /// Nobody else can act for the locker either: no permit can name it (it has no ERC-1271 isValidSignature), no
+    /// third party can burn, increase or decrease the position, and it can't receive a safe-transferred NFT.
+    function test_thirdPartiesCannotActOnTheLockedPosition() public {
+        (uint256 id, FairLaunchFactory.Launch memory l,) = _tradedLaunch();
+        PoolKey memory key = _key(id);
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes memory junkSig = abi.encodePacked(bytes32(uint256(1)), bytes32(uint256(2)), uint8(27));
+        vm.startPrank(eve);
+        // ERC721Permit_v4: a contract owner is checked through isValidSignature, which the locker doesn't have.
+        (bool ok,) = address(posm)
+            .call(
+                abi.encodeWithSignature(
+                    "permit(address,uint256,uint256,uint256,bytes)", eve, l.positionId, deadline, uint256(7), junkSig
+                )
+            );
+        assertFalse(ok, "permit");
+        (ok,) = address(posm)
+            .call(
+                abi.encodeWithSignature(
+                    "permitForAll(address,address,bool,uint256,uint256,bytes)",
+                    address(locker),
+                    eve,
+                    true,
+                    deadline,
+                    uint256(8),
+                    junkSig
+                )
+            );
+        assertFalse(ok, "permitForAll");
+        assertEq(IERC721(address(posm)).getApproved(l.positionId), address(0));
+        assertFalse(IERC721(address(posm)).isApprovedForAll(address(locker), eve));
+
+        // BURN_POSITION (0x03) and INCREASE_LIQUIDITY (0x00) both require the owner's approval.
+        bytes[] memory p = new bytes[](1);
+        p[0] = abi.encode(l.positionId, uint128(0), uint128(0), bytes(""));
+        vm.expectRevert();
+        posm.modifyLiquidities(abi.encode(abi.encodePacked(uint8(0x03)), p), deadline);
+        p = new bytes[](2);
+        p[0] = abi.encode(l.positionId, uint256(1e18), type(uint128).max, type(uint128).max, bytes(""));
+        p[1] = abi.encode(key.currency0, key.currency1);
+        vm.expectRevert();
+        posm.modifyLiquidities(abi.encode(abi.encodePacked(uint8(0x00), uint8(0x0d)), p), deadline);
+        vm.stopPrank();
+
+        (ok,) = address(locker).call(abi.encodeWithSignature("isValidSignature(bytes32,bytes)", bytes32(0), junkSig));
+        assertFalse(ok, "no ERC-1271");
+        (ok,) = address(locker)
+            .call(abi.encodeWithSignature("onERC721Received(address,address,uint256,bytes)", eve, eve, 1, bytes("")));
+        assertFalse(ok, "no ERC721 receiver");
+        assertEq(IERC721(address(posm)).ownerOf(l.positionId), address(locker));
+        assertEq(posm.getPositionLiquidity(l.positionId), l.liquidity);
+    }
+
+    /// Fees only ever reach the configured recipient: repeated collections pay it exactly what accrued in between.
+    function test_repeatedCollectionsPayOnlyTheRecipient() public {
+        (uint256 id, FairLaunchFactory.Launch memory l, LaunchToken t) = _tradedLaunch();
+        address q = WHYPE;
+        bool quoteIs0 = Currency.unwrap(_key(id).currency0) == q;
+        for (uint256 round; round < 3; ++round) {
+            (uint256 f0, uint256 f1) = _owed(l);
+            uint256 rq = IERC20(q).balanceOf(lpRecipient);
+            uint256 rt = t.balanceOf(lpRecipient);
+            vm.prank(lpCollector);
+            locker.collectFees(_ids(l.positionId));
+            assertEq(IERC20(q).balanceOf(lpRecipient) - rq, quoteIs0 ? f0 : f1, "quote side");
+            assertEq(t.balanceOf(lpRecipient) - rt, quoteIs0 ? f1 : f0, "token side");
+            assertEq(IERC20(q).balanceOf(address(locker)), 0);
+            assertEq(t.balanceOf(address(locker)), 0);
+            assertEq(IERC20(q).balanceOf(lpCollector), 0);
+            _swap(alice, id, round % 2 == 0, round % 2 == 0 ? -1 ether : -int256(t.balanceOf(alice) / 4));
+        }
+        assertEq(posm.getPositionLiquidity(l.positionId), l.liquidity);
+    }
+
     /// External LPs may still add liquidity to a MOPSY pool and earn on their own position; the protocol collection
     /// never touches it.
     function test_externalLiquidityStillEarnsItsOwnFees() public {

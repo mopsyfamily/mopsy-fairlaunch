@@ -42,7 +42,9 @@ export default function Terms() {
             The 1% pool fee is earned by the launch&rsquo;s locked liquidity position, which MOPSY holds, and it belongs to
             MOPSY, paid in both the launch token and WHYPE. It is not paid to the creator, the holders or any recipient. Only a
             MOPSY admin wallet can collect it, and only to a MOPSY recipient wallet; collecting can never touch the liquidity.
-            Anyone else who adds their own liquidity to a pool earns that position&rsquo;s fees as usual.
+            Launch tokens collected this way are ordinary holdings of that recipient wallet: while it holds them, they earn
+            holder rewards on launches that pay holder rewards, like anyone else&rsquo;s tokens, which leaves a smaller share
+            for other holders. Anyone else who adds their own liquidity to a pool earns that position&rsquo;s fees as usual.
           </li>
           <li>
             The rest of the trading fee goes where the creator chose at launch: the creator wallet, holder rewards, and a

@@ -4,7 +4,7 @@ import { fairLaunchFactoryAbi, fairLaunchHookAbi, socialFeeVaultAbi } from "../s
 import { V4 } from "../src/lib/chain";
 import { positionManagerAbi, stateViewAbi } from "../src/lib/external";
 import { collectibleFees, positionSalt, positionTicks } from "../src/lib/lp";
-import { seal, SESSION_COOKIE } from "../src/lib/server/social";
+import { cookieName, newSessionId, seal, SESSION_COOKIE } from "../src/lib/server/social";
 import { HOLDER, TRADER, erc20, forkTransport, rpc } from "./chain";
 import { trade } from "./swap";
 import { injectWallet } from "./wallet";
@@ -23,6 +23,16 @@ const CREATOR: Address = "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65"; // anvil 
 const COLLECTOR: Address = "0x14dC79964da2C08b23698B3D3cc7Ca32193d9955"; // anvil #7, DeployLocal's placeholder admin wallet
 const RECIPIENT: Address = "0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f"; // anvil #8, placeholder recipient wallet
 const GH_ID = 583231n; // synthetic GitHub user id
+/** A session cookie as the callback sets it. `next start` serves production, so the cookie is `__Host-` and Secure. */
+const sessionCookie = (id: string, login: string, value?: string) => ({
+  name: cookieName(SESSION_COOKIE, true),
+  value: value ?? seal({ provider: "github", id, login, sid: newSessionId() }, SECRET, Math.floor(Date.now() / 1000) + 600),
+  domain: "localhost",
+  path: "/",
+  secure: true,
+  httpOnly: true,
+  sameSite: "Strict" as const,
+});
 const bal = (t: Address, a: Address) => rpc.readContract({ address: t, abi: erc20, functionName: "balanceOf", args: [a] });
 const launchCount = () => rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "launchCount" });
 const getLaunch = (id: bigint) => rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "getLaunch", args: [id] });
@@ -164,7 +174,7 @@ test.describe.serial("v2: protocol LP fees and social recipients", () => {
 
     // Signed in as another GitHub account: nothing to claim, and this account's balance is untouched.
     const other = await browser.newContext();
-    await other.addCookies([{ name: SESSION_COOKIE, value: seal({ provider: "github", id: "999", login: "someone-else" }, SECRET, Math.floor(Date.now() / 1000) + 600), url: baseURL! }]);
+    await other.addCookies([sessionCookie("999", "someone-else")]);
     await injectWallet(other, TRADER);
     const o = await other.newPage();
     await o.goto("/claim");
@@ -175,7 +185,8 @@ test.describe.serial("v2: protocol LP fees and social recipients", () => {
 
     // The real owner claims to a wallet of their choice.
     const ctx = await browser.newContext();
-    await ctx.addCookies([{ name: SESSION_COOKIE, value: seal({ provider: "github", id: GH_ID.toString(), login: "octo-test" }, SECRET, Math.floor(Date.now() / 1000) + 600), url: baseURL! }]);
+    const owner = sessionCookie(GH_ID.toString(), "octo-test");
+    await ctx.addCookies([owner]);
     await injectWallet(ctx, HOLDER);
     const p = await ctx.newPage();
     await p.goto("/claim");
@@ -192,6 +203,16 @@ test.describe.serial("v2: protocol LP fees and social recipients", () => {
     await p.reload();
     await expect(p.getByRole("link", { name: "transaction" })).toHaveCount(1); // the claim history
     await expect(p.getByRole("button", { name: "Claim to this wallet" })).toBeDisabled();
+
+    // Sign-out revokes the session on the server: a copy of the cookie no longer signs anyone in.
+    await p.getByRole("button", { name: "Sign out" }).click();
+    await expect(p.getByRole("link", { name: "Sign in with GitHub" })).toBeVisible();
     await ctx.close();
+    const copy = await browser.newContext();
+    await copy.addCookies([owner]);
+    const after = await copy.request.get("/api/social/session");
+    expect((await after.json()).session).toBeNull();
+    expect((await copy.request.post("/api/social/claim-auth", { headers: { Origin: baseURL! }, data: {} })).status()).toBe(401);
+    await copy.close();
   });
 });
