@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { recoverTypedDataAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { claimProofMessage, enabledProviders, normalizeHandle, parseUserId, X_ENABLED } from "../src/lib/social.ts";
+import { claimProofMessage, enabledProviders, normalizeHandle, parseUserId, providerNames, X_ENABLED } from "../src/lib/social.ts";
 import { completeOAuth, cookie, cookieName, newSessionId, newState, authorizeUrl, readCookie, resolveHandle, seal, unseal } from "../src/lib/server/social.ts";
 import { cleanEnvValue, memoryStore, redisStore, storeErrorReason, storeFromEnv } from "../src/lib/server/store.ts";
 import { authorizeClaim, claimDomain, CLAIM_TYPES } from "../src/lib/server/claimAuth.ts";
@@ -27,6 +27,8 @@ function fakeFetch(routes) {
 test("X stays off unless NEXT_PUBLIC_SOCIAL_X=1: GitHub only", () => {
   assert.deepEqual(enabledProviders(false), ["github"]);
   assert.deepEqual(enabledProviders(true), ["github", "x"]);
+  assert.equal(providerNames(false), "GitHub", "interface text names only what is on");
+  assert.equal(providerNames(true), "GitHub or X");
   assert.equal(X_ENABLED, process.env.NEXT_PUBLIC_SOCIAL_X === "1");
   if (!process.env.NEXT_PUBLIC_SOCIAL_X) assert.deepEqual(enabledProviders(), ["github"], "the default is off");
 });

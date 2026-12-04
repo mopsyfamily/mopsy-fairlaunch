@@ -800,7 +800,7 @@ export default function CreateWizard() {
                 </div>
               ))}
             </dl>
-            <p className="mt-5 text-[12.5px] text-text-3">Plus the Uniswap pool&apos;s 1% fee on every trade, paid to the creator wallet by the locked position. Launching is free.</p>
+            <p className="mt-5 text-[12.5px] text-text-3">Plus the Uniswap pool&apos;s 1% fee on every trade, earned by the locked position and paid to MOPSY, not to the creator. Launching is free.</p>
           </div>
         </aside>
       </div>

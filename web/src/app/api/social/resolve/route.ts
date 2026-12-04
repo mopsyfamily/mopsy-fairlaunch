@@ -4,6 +4,7 @@
  */
 import { resolveHandle } from "@/lib/server/social";
 import { clientIp, json, limit, LIMITS, providerKeys, providerParam, sameOrigin } from "@/lib/server/http";
+import { providerNames } from "@/lib/social";
 
 export async function GET(request: Request) {
   if (process.env.MOPSY_PRELAUNCH === "1") return json(503, { error: "Social recipients open when MOPSY is live." });
@@ -12,7 +13,7 @@ export async function GET(request: Request) {
   if (limited) return limited;
   const url = new URL(request.url);
   const provider = providerParam(url.searchParams.get("provider"));
-  if (!provider) return json(400, { error: "Choose GitHub or X." });
+  if (!provider) return json(400, { error: `Choose ${providerNames()}.` });
   const r = await resolveHandle(provider, url.searchParams.get("handle") ?? "", providerKeys());
   return r.ok ? json(200, { provider, id: r.id, login: r.login, name: r.name }) : json(r.status, { error: r.error });
 }

@@ -16,6 +16,8 @@ export const isProvider = (v: unknown): v is ProviderName => v === "github" || v
  */
 export const X_ENABLED = process.env.NEXT_PUBLIC_SOCIAL_X === "1";
 export const enabledProviders = (xEnabled = X_ENABLED): ProviderName[] => (xEnabled ? ["github", "x"] : ["github"]);
+/** "GitHub", or "GitHub or X" once X is on: for interface text, so it never names a provider that is off. */
+export const providerNames = (xEnabled = X_ENABLED) => enabledProviders(xEnabled).map((p) => PROVIDER_LABEL[p]).join(" or ");
 
 /** Sign-in failures the claim page may show, by code: the URL carries only the code, never text. */
 export const SIGNIN_ERRORS: Record<string, string> = {
