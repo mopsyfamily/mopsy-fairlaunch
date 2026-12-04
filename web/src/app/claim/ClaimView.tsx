@@ -25,7 +25,7 @@ const accountKey = (provider: number, id: bigint) => keccak256(encodeAbiParamete
 
 export default function ClaimView() {
   const code = useSearchParams().get("error");
-  const error = code ? (SIGNIN_ERRORS[code] ?? SIGNIN_ERRORS.failed) : undefined;
+  const error = code ? (Object.hasOwn(SIGNIN_ERRORS, code) ? SIGNIN_ERRORS[code] : SIGNIN_ERRORS.failed) : undefined;
   const queries = useQueryClient();
   const info = useQuery({
     queryKey: ["social-session"],

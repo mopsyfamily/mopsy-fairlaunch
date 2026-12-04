@@ -65,4 +65,7 @@ export const server = createPublicClient({
 export const factoryAddress = FACTORY as Address | undefined;
 
 export const resolveLimiter = new RateLimiter(Number(process.env.SOCIAL_RESOLVE_PER_HOUR ?? 120), Number(process.env.SOCIAL_RESOLVE_TOTAL_PER_HOUR ?? 3_000), 3_600_000);
-export const authLimiter = new RateLimiter(Number(process.env.SOCIAL_AUTH_PER_HOUR ?? 30), Number(process.env.SOCIAL_AUTH_TOTAL_PER_HOUR ?? 1_000), 3_600_000);
+// Claim authorizations need a signed-in account, so there is no site-wide cap: one would let a few accounts lock
+// everyone out. Each account and each IP has its own budget.
+export const authAccountLimiter = new RateLimiter(Number(process.env.SOCIAL_AUTH_PER_HOUR ?? 30), Infinity, 3_600_000);
+export const authIpLimiter = new RateLimiter(Number(process.env.SOCIAL_AUTH_PER_HOUR ?? 30), Infinity, 3_600_000);
