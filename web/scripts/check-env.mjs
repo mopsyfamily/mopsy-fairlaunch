@@ -124,7 +124,10 @@ else {
     errors.push("Social claims on Vercel need a shared store: set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN (or Vercel KV's KV_REST_API_URL and KV_REST_API_TOKEN).");
   if (!redis) notes.push("social claims: no shared store, so rate limits and sign-outs live in this one process's memory.");
   if (!secretEnv("GITHUB_CLIENT_ID") && !secretEnv("X_CLIENT_ID")) notes.push("social claims: no GitHub or X OAuth app configured, so nobody can sign in.");
-  if (!secretEnv("X_BEARER_TOKEN")) notes.push("X_BEARER_TOKEN is unset: the launch form can't look up X accounts.");
+  if (env.NEXT_PUBLIC_SOCIAL_X === "1" || process.env.NEXT_PUBLIC_SOCIAL_X === "1") {
+    notes.push("X recipients and X sign-in are on (NEXT_PUBLIC_SOCIAL_X=1).");
+    if (!secretEnv("X_BEARER_TOKEN")) notes.push("X_BEARER_TOKEN is unset: the launch form can't look up X accounts.");
+  } else notes.push("X recipients and X sign-in are off (set NEXT_PUBLIC_SOCIAL_X=1 to turn them on).");
   if (attesterAddress) notes.push(`attester address ${attesterAddress}.`);
 }
 

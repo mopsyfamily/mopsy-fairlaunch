@@ -4,6 +4,7 @@ import { fairLaunchFactoryAbi, fairLaunchHookAbi, socialFeeVaultAbi } from "../s
 import { V4 } from "../src/lib/chain";
 import { positionManagerAbi, stateViewAbi } from "../src/lib/external";
 import { collectibleFees, positionSalt, positionTicks } from "../src/lib/lp";
+import { claimProofMessage } from "../src/lib/social";
 import { cookieName, newSessionId, seal, SESSION_COOKIE } from "../src/lib/server/social";
 import { HOLDER, TRADER, erc20, forkTransport, rpc } from "./chain";
 import { trade } from "./swap";
@@ -214,5 +215,82 @@ test.describe.serial("v2: protocol LP fees and social recipients", () => {
     expect((await after.json()).session).toBeNull();
     expect((await copy.request.post("/api/social/claim-auth", { headers: { Origin: baseURL! }, data: {} })).status()).toBe(401);
     await copy.close();
+  });
+
+  test("dual launch: 100% of the creator side to a GitHub account; X isn't offered; only its owner claims, to a wallet they choose", async ({ browser, baseURL, request }) => {
+    test.skip(!SECRET, "E2E_SOCIAL_SECRET not set (e2e/README.md)");
+    const GH2 = 583232n; // synthetic GitHub user id
+    // X stays off: the server treats it as an unknown provider.
+    expect((await request.get("/api/social/oauth/x", { maxRedirects: 0 })).status()).toBe(404);
+    expect((await request.get("/api/social/resolve?provider=x&handle=someone", { headers: { Origin: baseURL! } })).status()).toBe(400);
+
+    const ctx = await browser.newContext();
+    await prices(ctx);
+    await ctx.route("**/api/social/resolve**", (r) => r.fulfill({ json: { provider: "github", id: GH2.toString(), login: "dual-test" } }));
+    await injectWallet(ctx, CREATOR);
+    const p = await ctx.newPage();
+    const cont = () => p.getByRole("button", { name: "Continue" }).click();
+    await p.goto("/create");
+    await p.getByRole("button", { name: "Connect wallet" }).first().click();
+    await p.getByLabel("Name").fill("Dual Launch");
+    await p.getByLabel("Symbol").fill("DUAL");
+    await cont();
+    await p.getByRole("radiogroup", { name: "Opening valuation" }).getByRole("radio", { name: "Standard" }).click();
+    await cont();
+    await p.getByRole("radiogroup", { name: "Buy fee" }).getByRole("radio", { name: "2%" }).click();
+    await p.getByRole("checkbox", { name: "Recipient", exact: true }).check();
+    await p.getByRole("checkbox", { name: "Creator wallet", exact: true }).uncheck(); // the GitHub account takes 100%
+    const kinds = p.getByRole("radiogroup", { name: "Recipient type" });
+    await expect(kinds.getByRole("radio")).toHaveCount(2); // Wallet and GitHub: no X
+    await expect(kinds.getByRole("radio", { name: "X" })).toHaveCount(0);
+    await kinds.getByRole("radio", { name: "GitHub" }).click();
+    await p.getByLabel("GitHub username").fill("dual-test");
+    await expect(p.getByText(/Found GitHub @dual-test/)).toBeVisible();
+    await cont();
+    await cont(); // no launch buy
+    await expect(p.getByText("GitHub @dual-test (user id 583232)").first()).toBeVisible();
+    await p.getByRole("button", { name: "Launch on Elysium" }).click();
+    await p.waitForURL(/\/token\/0x[0-9a-fA-F]{40}$/);
+    await ctx.close();
+
+    // On chain: bound to the numeric id, 100% of the creator side, nothing to holders or the creator wallet.
+    const id = (await launchCount()) - 1n;
+    const l = await getLaunch(id);
+    const vault = await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "socialVault" });
+    expect([l.shareKind, l.shareSocialId, l.shareBps, l.rewardBps]).toEqual([1, GH2, 10_000, 0]);
+    expect(getAddress(l.shareRecipient)).toBe(getAddress(vault));
+    await trade(FACTORY, id, TRADER, "buy", parseEther("4"));
+    const hook = await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "hook" });
+    const anyone = createWalletClient({ account: HOLDER, transport: forkTransport() });
+    await rpc.waitForTransactionReceipt({ hash: await anyone.writeContract({ chain: null, address: hook, abi: fairLaunchHookAbi, functionName: "distribute", args: [l.poolId] }) });
+    const owed = await rpc.readContract({ address: vault, abi: socialFeeVaultAbi, functionName: "claimable", args: [1, GH2] });
+    expect(owed).toBeGreaterThan(0n);
+
+    // Another GitHub account can't reach this balance. A wallet proof naming the owner's account is refused (the
+    // server builds the proof from the session's own id), and its own account has nothing to claim.
+    const intruder = sessionCookie("999999", "intruder");
+    const asIntruder = { Origin: baseURL!, Cookie: `${intruder.name}=${intruder.value}` };
+    const issuedAt = Math.floor(Date.now() / 1000);
+    const proofFor = (userId: string) => anyone.signMessage({ message: claimProofMessage({ provider: "github", userId, wallet: HOLDER, chainId: 99901, vault, issuedAt }) });
+    expect((await request.post("/api/social/claim-auth", { headers: asIntruder, data: { wallet: HOLDER, issuedAt, signature: await proofFor(GH2.toString()) } })).status()).toBe(401);
+    expect((await request.post("/api/social/claim-auth", { headers: asIntruder, data: { wallet: HOLDER, issuedAt, signature: await proofFor("999999") } })).status()).toBe(409);
+
+    // The owner claims to a wallet of their choice (TRADER here), exactly the balance, once.
+    const owner = await browser.newContext();
+    await owner.addCookies([sessionCookie(GH2.toString(), "dual-test")]);
+    await injectWallet(owner, TRADER);
+    const c = await owner.newPage();
+    await c.goto("/claim");
+    await expect(c.getByText("GitHub @dual-test")).toBeVisible();
+    await expect(c.getByRole("link", { name: "Dual Launch" })).toBeVisible();
+    await c.getByRole("button", { name: "Connect wallet" }).first().click();
+    const w0 = await bal(WHYPE, TRADER);
+    await c.getByRole("button", { name: "Claim to this wallet" }).click();
+    await expect.poll(() => bal(WHYPE, TRADER), { timeout: 30_000 }).toBeGreaterThan(w0);
+    expect((await bal(WHYPE, TRADER)) - w0).toBe(owed);
+    expect(await rpc.readContract({ address: vault, abi: socialFeeVaultAbi, functionName: "claimable", args: [1, GH2] })).toBe(0n);
+    await c.reload();
+    await expect(c.getByRole("button", { name: "Claim to this wallet" })).toBeDisabled();
+    await owner.close();
   });
 });

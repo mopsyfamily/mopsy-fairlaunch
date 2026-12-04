@@ -10,6 +10,13 @@ export const providerName = (id: number): ProviderName | undefined =>
   id === PROVIDERS.github ? "github" : id === PROVIDERS.x ? "x" : undefined;
 export const isProvider = (v: unknown): v is ProviderName => v === "github" || v === "x";
 
+/**
+ * X recipients and X sign-in stay off until NEXT_PUBLIC_SOCIAL_X=1 (after X API credentials and a live test). The
+ * contracts keep X support, so turning it on needs no redeploy.
+ */
+export const X_ENABLED = process.env.NEXT_PUBLIC_SOCIAL_X === "1";
+export const enabledProviders = (xEnabled = X_ENABLED): ProviderName[] => (xEnabled ? ["github", "x"] : ["github"]);
+
 /** Sign-in failures the claim page may show, by code: the URL carries only the code, never text. */
 export const SIGNIN_ERRORS: Record<string, string> = {
   cancelled: "The sign-in was cancelled or refused.",

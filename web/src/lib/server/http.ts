@@ -1,7 +1,7 @@
 // Shared plumbing for the social API routes. Server-only: reads secrets from the environment, never exports them.
 import { createPublicClient, fallback, http, type Address } from "viem";
 import { chain, FACTORY, RPCS } from "@/lib/chain";
-import { isProvider, type ProviderName } from "@/lib/social";
+import { enabledProviders, isProvider, type ProviderName } from "@/lib/social";
 import { cookieName, readCookie, SESSION_COOKIE, unseal, type OAuthConfig, type Session } from "./social";
 import { storeErrorReason, storeFromEnv } from "./store";
 
@@ -36,6 +36,7 @@ export function signinReady(): Ready {
 }
 
 export function oauthConfig(provider: ProviderName, origin: string): OAuthConfig | undefined {
+  if (!enabledProviders().includes(provider)) return undefined;
   const [id, secret] = provider === "github" ? [process.env.GITHUB_CLIENT_ID, process.env.GITHUB_CLIENT_SECRET] : [process.env.X_CLIENT_ID, process.env.X_CLIENT_SECRET];
   if (!id || !secret) return undefined;
   return { clientId: id, clientSecret: secret, redirectUri: `${origin}/api/social/oauth/${provider}/callback` };
@@ -43,8 +44,9 @@ export function oauthConfig(provider: ProviderName, origin: string): OAuthConfig
 
 export const providerKeys = () => ({ githubToken: process.env.GITHUB_TOKEN || undefined, xBearer: process.env.X_BEARER_TOKEN || undefined });
 
+/** A provider named in a request, if it is one this site has turned on (X is off by default). */
 export function providerParam(v: string | null | undefined): ProviderName | undefined {
-  return isProvider(v) ? v : undefined;
+  return isProvider(v) && enabledProviders().includes(v) ? v : undefined;
 }
 
 /** Same-origin requests only: these routes serve this site's pages, nobody else's. */
