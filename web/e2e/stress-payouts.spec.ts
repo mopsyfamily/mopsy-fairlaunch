@@ -46,6 +46,8 @@ async function readAll<T>(fn: (i: number) => object, n: number): Promise<T[]> {
 }
 
 test(`keeper pays ${N} holders exactly once, through a crash`, async () => {
+  // The crash is simulated after the keeper's 3rd payout transaction, at 200 holders each.
+  expect(N, "E2E_STRESS must be at least 600 holders for the simulated crash to happen").toBeGreaterThanOrEqual(600);
   await anvil.setAutomine(true);
   try {
     const done = async (hash: `0x${string}`) => expect((await rpc.waitForTransactionReceipt({ hash })).status).toBe("success");

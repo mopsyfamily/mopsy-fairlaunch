@@ -72,12 +72,23 @@ export function fdvAtTick(tick: number, supply: number, quoteDecimals: number): 
   return 1.0001 ** tick * 10 ** (18 - quoteDecimals) * supply;
 }
 
-// ───────────── Universal Router: one V4_SWAP command (swap, SETTLE_ALL, TAKE_ALL) ─────────────
+// ───────────── Universal Router: V4_SWAP (swap, settle, take), with native HYPE wrapped or unwrapped around it ─────────────
 
+// Router commands (Universal Router Commands.sol) and v4 actions (v4-periphery Actions.sol).
 const V4_SWAP = 0x10;
+const WRAP_ETH = 0x0b;
+const UNWRAP_WETH = 0x0c;
+const TRANSFER = 0x05; // an exact amount of a token from the router; address(0) is native HYPE
+const NATIVE = "0x0000000000000000000000000000000000000000";
 const SWAP_EXACT_IN_SINGLE = 0x06;
+const SWAP_EXACT_OUT_SINGLE = 0x08;
+const SETTLE = 0x0b;
 const SETTLE_ALL = 0x0c;
+const TAKE = 0x0e;
 const TAKE_ALL = 0x0f;
+// Router recipient and amount aliases (ActionConstants.sol).
+const MSG_SENDER = "0x0000000000000000000000000000000000000001";
+const ADDRESS_THIS = "0x0000000000000000000000000000000000000002";
 
 const singleParams = [
   {
@@ -115,6 +126,62 @@ export function exactInSwap(key: ReturnType<typeof poolKey>, zeroForOne: boolean
   const input = encodeAbiParameters([{ type: "bytes" }, { type: "bytes[]" }], [actions, params]);
   return { commands: encodePacked(["uint8"], [V4_SWAP]), inputs: [input] };
 }
+
+const v4Input = (actions: number[], params: Hex[]) =>
+  encodeAbiParameters([{ type: "bytes" }, { type: "bytes[]" }], [encodePacked(actions.map(() => "uint8"), actions), params]);
+const recipientAmount = (to: Address, amount: bigint) => encodeAbiParameters([{ type: "address" }, { type: "uint256" }], [to, amount]);
+
+/**
+ * Buy with native HYPE (pool quote WHYPE); send exactly amountIn as the transaction's value. The router wraps exactly
+ * amountIn and settles exactly amountIn from its WHYPE (a different debt leaves a delta, and the swap reverts), then
+ * sends the tokens to the buyer. No whole-balance command, so nothing else the router holds can reach the buyer. No
+ * approvals.
+ */
+export function nativeBuySwap(key: ReturnType<typeof poolKey>, zeroForOne: boolean, whype: Address, amountIn: bigint, minOut: bigint) {
+  const [, cout] = zeroForOne ? [key.currency0, key.currency1] : [key.currency1, key.currency0];
+  const params = [
+    encodeAbiParameters(singleParams, [{ poolKey: key, zeroForOne, amountIn, amountOutMinimum: minOut, minHopPriceX36: 0n, hookData: "0x" }]),
+    encodeAbiParameters([{ type: "address" }, { type: "uint256" }, { type: "bool" }], [whype, amountIn, false]), // router pays, exactly
+    recipientAmount(cout, minOut),
+  ];
+  return {
+    commands: encodePacked(["uint8", "uint8"], [WRAP_ETH, V4_SWAP]),
+    inputs: [recipientAmount(ADDRESS_THIS, amountIn), v4Input([SWAP_EXACT_IN_SINGLE, SETTLE, TAKE_ALL], params)],
+  };
+}
+
+/**
+ * Sell for native HYPE, exact-out: the seller receives exactly `hypeOut` HYPE and sells at most `maxIn` tokens (the
+ * slippage limit). The WHYPE out is taken to the router, which unwraps its WHYPE into itself and TRANSFERs exactly
+ * `hypeOut`. The router can only unwrap its whole WHYPE balance, so the exact TRANSFER is what keeps anything else the
+ * router holds from reaching the seller.
+ */
+export function nativeSellSwap(key: ReturnType<typeof poolKey>, zeroForOne: boolean, whype: Address, hypeOut: bigint, maxIn: bigint) {
+  const [cin] = zeroForOne ? [key.currency0, key.currency1] : [key.currency1, key.currency0];
+  const params = [
+    // ExactOutputSingleParams has the same layout: amountOut, then amountInMaximum.
+    encodeAbiParameters(singleParams, [{ poolKey: key, zeroForOne, amountIn: hypeOut, amountOutMinimum: maxIn, minHopPriceX36: 0n, hookData: "0x" }]),
+    recipientAmount(cin, maxIn), // SETTLE_ALL: the debt, at most maxIn
+    encodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint256" }], [whype, ADDRESS_THIS, hypeOut]),
+  ];
+  return {
+    commands: encodePacked(["uint8", "uint8", "uint8"], [V4_SWAP, UNWRAP_WETH, TRANSFER]),
+    inputs: [
+      v4Input([SWAP_EXACT_OUT_SINGLE, SETTLE_ALL, TAKE], params),
+      recipientAmount(ADDRESS_THIS, hypeOut), // unwrap into the router itself
+      encodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint256" }], [NATIVE, MSG_SENDER, hypeOut]),
+    ],
+  };
+}
+
+/**
+ * HYPE to keep for gas when spending native HYPE: twice the gas the transaction is expected to use at today's price
+ * (the wallet re-estimates; this only stops "Max" from leaving the account unable to pay for the transaction).
+ */
+export const gasReserve = (gasPrice: bigint | undefined, gasUnits: bigint) => (gasPrice ?? 0n) * gasUnits * 2n;
+/** Gas used, rounded up (measured on the fork: a HYPE buy ≈ 350k, a HYPE sell ≈ 275k; a launch with a buy and a lock ≤ 2.9M). */
+export const SWAP_GAS = 500_000n;
+export const LAUNCH_GAS = 4_000_000n;
 
 // ───────────── formatting ─────────────
 

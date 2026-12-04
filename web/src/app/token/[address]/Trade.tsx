@@ -3,13 +3,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { formatUnits, maxUint160, maxUint256, parseUnits, type Address } from "viem";
-import { useAccount, useBalance, usePublicClient, useReadContracts } from "wagmi";
+import { useAccount, useBalance, useGasPrice, usePublicClient, useReadContracts } from "wagmi";
 import { Segmented, TxButton, errorText, isRevert } from "@/components/ui";
 import { V4, WHYPE, chain } from "@/lib/chain";
 import { totalCostBps } from "@/lib/economics";
-import { erc20Abi, permit2Abi, quoterAbi, universalRouterAbi, whypeAbi } from "@/lib/external";
+import { erc20Abi, permit2Abi, quoterAbi, universalRouterAbi } from "@/lib/external";
 import { strictReads, useChainNow, type LaunchRow, useWrite } from "@/lib/hooks";
-import { exactInSwap, fmt, fmtNum, pct, poolKey } from "@/lib/mopsy";
+import { exactInSwap, fmt, fmtNum, gasReserve, nativeBuySwap, nativeSellSwap, pct, poolKey, SWAP_GAS } from "@/lib/mopsy";
 
 const SLIPPAGES = ["50", "100", "200"] as const; // bps
 
@@ -31,15 +31,20 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
   const [amount, setAmount] = useState("");
   const [slip, setSlip] = useState<string>("100");
   const [custom, setCustom] = useState("");
-  const [wrapAmt, setWrapAmt] = useState("");
+  // WHYPE pools trade in native HYPE by default: the router wraps on buys and unwraps on sells, in the same
+  // transaction. WHYPE stays available for wallets that already hold it.
+  const canNative = l.quote === WHYPE;
+  const [asset, setAsset] = useState<"HYPE" | "WHYPE">("HYPE");
+  const native = canNative && asset === "HYPE";
+  const quoteLabel = native ? "HYPE" : quoteSymbol;
 
   const key = poolKey(l, hook);
   const quoteIs0 = l.quote.toLowerCase() < l.token.toLowerCase();
   const tokenIn = side === "buy" ? l.quote : l.token;
   const decIn = side === "buy" ? quoteDecimals : 18;
   const decOut = side === "buy" ? 18 : quoteDecimals;
-  const symIn = side === "buy" ? quoteSymbol : symbol;
-  const symOut = side === "buy" ? symbol : quoteSymbol;
+  const symIn = side === "buy" ? quoteLabel : symbol;
+  const symOut = side === "buy" ? symbol : quoteLabel;
   const zeroForOne = (side === "buy") === quoteIs0;
 
   let amountIn = 0n;
@@ -64,9 +69,17 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
     query: { enabled: !!address, select: strictReads },
   });
   const [qBal, tBal, erc20Allow, p2] = state.data?.map((r) => r.result) ?? [];
-  const balIn = (side === "buy" ? qBal : tBal) as bigint | undefined;
   const p2a = p2 as readonly [bigint, number, number] | undefined;
-  const native = useBalance({ address, query: { enabled: !!address && l.quote === WHYPE } });
+  const hype = useBalance({ address, chainId: chain.id, query: { enabled: !!address && canNative } });
+  const gasPrice = useGasPrice({ chainId: chain.id, query: { enabled: native && side === "buy" } });
+  // Spending HYPE: keep enough back to pay for the transaction itself.
+  const reserve = native && side === "buy" ? gasReserve(gasPrice.data, SWAP_GAS) : 0n;
+  const nativeIn = native && side === "buy";
+  // A HYPE sell is exact-out: the seller receives exactly the minimum below and sells at most the tokens entered.
+  const nativeOut = native && side === "sell";
+  const balIn = (nativeIn ? (hype.data ? (hype.data.value > reserve ? hype.data.value - reserve : 0n) : undefined) : side === "buy" ? qBal : tBal) as
+    | bigint
+    | undefined;
 
   // The real V4Quoter runs the swap through the hook: the figure already includes the MOPSY fee and the LP fee.
   const quote = useQuery({
@@ -90,23 +103,42 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
   // Never sign a minimum from a failed refresh: an errored query keeps its old data.
   const out = debounced === amountIn && !quote.isError ? quote.data : undefined;
   const minOut = out !== undefined && slipBps !== undefined ? (out * BigInt(10_000 - slipBps)) / 10_000n : undefined;
+
+  // HYPE sells: the tokens that exactly `minOut` HYPE takes at the live pool (display only; the cap is the amount entered).
+  const sold = useQuery({
+    queryKey: ["quote-out", l.poolId, zeroForOne, minOut?.toString()],
+    enabled: nativeOut && minOut !== undefined && minOut > 0n && !!client,
+    queryFn: async () => {
+      const { result } = await client!.simulateContract({
+        address: V4.quoter,
+        abi: quoterAbi,
+        functionName: "quoteExactOutputSingle",
+        args: [{ poolKey: key, zeroForOne, exactAmount: minOut!, hookData: "0x" }],
+      });
+      return result[0];
+    },
+    retry: (n, e) => n < 2 && !isRevert(e),
+  });
+  // A HYPE sell trades exactly `minOut` for about `sold.data` tokens: price that trade, not the exact-in quote.
+  const [pxIn, pxOut] = nativeOut ? [sold.data, minOut] : [amountIn, out];
   const execPrice =
-    out !== undefined && amountIn > 0n
+    pxOut !== undefined && pxIn !== undefined && pxIn > 0n && pxOut > 0n
       ? side === "buy"
-        ? Number(formatUnits(amountIn, decIn)) / Number(formatUnits(out, decOut))
-        : Number(formatUnits(out, decOut)) / Number(formatUnits(amountIn, decIn))
+        ? Number(formatUnits(pxIn, decIn)) / Number(formatUnits(pxOut, decOut))
+        : Number(formatUnits(pxOut, decOut)) / Number(formatUnits(pxIn, decIn))
       : undefined;
   const impact = execPrice !== undefined && row.price ? (side === "buy" ? execPrice / row.price - 1 : 1 - execPrice / row.price) * 100 : undefined;
 
   // Chain time, not this computer's clock: the router deadline and Permit2 expiry are checked against blocks.
   const now = useChainNow();
-  const needErc20 = amountIn > 0n && ((erc20Allow as bigint | undefined) ?? 0n) < amountIn;
-  const needP2 = amountIn > 0n && (!p2a || p2a[0] < amountIn || p2a[1] <= now + 60);
+  // A HYPE buy pays with the transaction's value: nothing to approve.
+  const needErc20 = !nativeIn && amountIn > 0n && ((erc20Allow as bigint | undefined) ?? 0n) < amountIn;
+  const needP2 = !nativeIn && amountIn > 0n && (!p2a || p2a[0] < amountIn || p2a[1] <= now + 60);
   const short = balIn !== undefined && amountIn > balIn;
 
   const refresh = () => {
     state.refetch();
-    native.refetch();
+    hype.refetch();
   };
 
   let step: { label: string; n: number; send: () => Promise<`0x${string}`> };
@@ -134,13 +166,18 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
       n: 3,
       label: side === "buy" ? `Buy ${symbol ?? ""}` : `Sell ${symbol ?? ""}`,
       send: () => {
-        const { commands, inputs } = exactInSwap(key, zeroForOne, amountIn, minOut!);
+        const swap = !native
+          ? exactInSwap(key, zeroForOne, amountIn, minOut!)
+          : side === "buy"
+            ? nativeBuySwap(key, zeroForOne, WHYPE, amountIn, minOut!)
+            : nativeSellSwap(key, zeroForOne, WHYPE, minOut!, amountIn);
         return writeContractAsync({
           chainId: chain.id,
           address: V4.universalRouter,
           abi: universalRouterAbi,
           functionName: "execute",
-          args: [commands, inputs, BigInt(now + 20 * 60)],
+          args: [swap.commands, swap.inputs, BigInt(now + 20 * 60)],
+          value: nativeIn ? amountIn : undefined, // exactly the amount the router wraps and swaps
         });
       },
     };
@@ -173,9 +210,27 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
         />
       </div>
 
-      <div className="mt-6 rounded-2xl border border-line bg-white/[0.025] p-4 transition-colors focus-within:border-copper">
+      {canNative && (
+        <div className="mt-5 flex items-center justify-between gap-3 text-[12.5px] text-text-3">
+          <span>{side === "buy" ? "Pay with" : "Receive as"}</span>
+          <Segmented
+            label={side === "buy" ? "Pay with" : "Receive as"}
+            value={asset}
+            onChange={(a) => {
+              setAsset(a);
+              if (side === "buy") setAmount("");
+            }}
+            options={[
+              { value: "HYPE", label: "HYPE" },
+              { value: "WHYPE", label: "WHYPE" },
+            ]}
+          />
+        </div>
+      )}
+
+      <div className={`${canNative ? "mt-3" : "mt-6"} rounded-2xl border border-line bg-white/[0.025] p-4 transition-colors focus-within:border-copper`}>
         <label htmlFor="pay" className="flex items-baseline justify-between text-[12.5px] text-text-3">
-          <span>You pay</span>
+          <span>{nativeOut ? "You pay, at most" : "You pay"}</span>
           {balIn !== undefined && (
             <button type="button" className="link num text-text-2 hover:text-text" onClick={() => setAmount(formatUnits(balIn, decIn))}>
               Balance {fmt(balIn, decIn)}
@@ -197,7 +252,7 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
       </div>
 
       <div className="mt-2 rounded-2xl border border-line p-4">
-        <p className="text-[12.5px] text-text-3">You receive, at least</p>
+        <p className="text-[12.5px] text-text-3">{nativeOut ? "You receive, exactly" : "You receive, at least"}</p>
         <p className="num mt-2 text-[24px] leading-none" aria-live="polite">
           {quote.isFetching && minOut === undefined ? <span className="text-text-3">quoting…</span> : minOut !== undefined ? fmt(minOut, decOut, 6) : "—"}{" "}
           <span className="text-[14px] text-text-2">{symOut}</span>
@@ -229,15 +284,20 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
       </div>
 
       <dl id="trade-summary" className="mt-5 border-t border-line pt-3 text-[13px]">
-        {row2("Execution price", execPrice !== undefined ? `${fmtNum(execPrice, 6)} ${quoteSymbol}` : "—")}
+        {row2("Execution price", execPrice !== undefined ? `${fmtNum(execPrice, 6)} ${quoteLabel}` : "—")}
         {row2(
           "Versus pool price",
           impact !== undefined ? <span className={impact > 3 ? "text-down" : ""}>{impact > 0 ? "+" : ""}{impact.toFixed(2)}%</span> : "—",
         )}
+        {nativeOut &&
+          row2(
+            "Tokens sold",
+            sold.data !== undefined ? `≈ ${fmt(sold.data, 18, 4)} ${symbol ?? ""} now, at most ${fmt(amountIn, 18, 4)}` : `at most ${fmt(amountIn, 18, 4)} ${symbol ?? ""}`,
+          )}
         {row2(`MOPSY ${side} fee`, `${pct(tierBps)} in ${quoteSymbol}, incl. 0.4% protocol`)}
         {row2("Uniswap pool fee", side === "buy" ? "1%, to the locked position" : "1% of the tokens, to the locked position")}
         {row2("Fees in total", `≈ ${pct(totalCostBps(tierBps))} before price impact`)}
-        {row2("Route", "Universal Router 2.2.0 · Uniswap v4")}
+        {row2("Route", native ? `Universal Router 2.2.0 · Uniswap v4 · ${side === "buy" ? "wraps" : "unwraps"} HYPE in the same transaction` : "Universal Router 2.2.0 · Uniswap v4")}
       </dl>
       {quote.error && (
         <p className="mt-2 text-[12.5px] text-down">
@@ -246,10 +306,22 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
             : `Could not reach Elysium for a quote (${errorText(quote.error)}). Retrying.`}
         </p>
       )}
-      {short && <p className="mt-2 text-[12.5px] text-down">That is more than your balance.</p>}
+      {nativeOut && amountIn > 0n && (
+        <p className="mt-2 text-[12.5px] text-text-3">
+          You get exactly the HYPE shown and sell only the tokens it takes, never more than you entered. To sell an exact amount or your
+          whole balance, receive WHYPE.
+        </p>
+      )}
+      {short && (
+        <p className="mt-2 text-[12.5px] text-down">
+          {nativeIn && hype.data && amountIn <= hype.data.value
+            ? `That leaves too little HYPE for gas: keep about ${fmt(reserve, 18, 6)} HYPE.`
+            : "That is more than your balance."}
+        </p>
+      )}
       {state.error && <p className="mt-2 text-[12.5px] text-down">Your balances could not be read from Elysium. Retrying automatically.</p>}
 
-      {amountIn > 0n && (
+      {amountIn > 0n && !nativeIn && (
         <ol className="mt-5 flex gap-2 text-[11.5px]" aria-label="Transaction steps">
           {["Permit2", "Router", side === "buy" ? "Buy" : "Sell"].map((s, i) => (
             <li
@@ -272,7 +344,17 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
         label={step.label}
         send={step.send}
         // Balances and allowances must be known: never offer an approval (or a swap) on a failed read.
-        disabled={now === 0 || !state.data || amountIn === 0n || short || slipBps === undefined || (!needErc20 && !needP2 && minOut === undefined)}
+        disabled={
+          now === 0 ||
+          !state.data ||
+          // Paying in HYPE needs the balance and the gas price (for the reserve); a HYPE sell needs a non-zero amount out.
+          (nativeIn && (!hype.data || gasPrice.data === undefined)) ||
+          (nativeOut && minOut === 0n) ||
+          amountIn === 0n ||
+          short ||
+          slipBps === undefined ||
+          (!needErc20 && !needP2 && minOut === undefined)
+        }
         onDone={() => {
           refresh();
           if (!needErc20 && !needP2) {
@@ -284,31 +366,6 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
         }}
       />
 
-      {l.quote === WHYPE && address && (
-        <div className="mt-2 border-t border-line pt-5">
-          <p className="label">Need WHYPE? Wrap HYPE 1:1</p>
-          <div className="mt-3 flex items-start gap-2">
-            <input
-              className="field num"
-              inputMode="decimal"
-              placeholder="HYPE"
-              aria-label="HYPE to wrap"
-              value={wrapAmt}
-              onChange={(e) => setWrapAmt(e.target.value.replace(/[^0-9.]/g, ""))}
-            />
-            <TxButton
-              label="Wrap"
-              disabled={!wrapAmt || Number(wrapAmt) <= 0}
-              send={() => writeContractAsync({ chainId: chain.id, address: WHYPE, abi: whypeAbi, functionName: "deposit", value: parseUnits(wrapAmt || "0", 18) })}
-              onDone={() => {
-                setWrapAmt("");
-                refresh();
-              }}
-            />
-          </div>
-          <p className="num text-[12px] text-text-3">HYPE balance {fmt(native.data?.value)}</p>
-        </div>
-      )}
     </section>
   );
 }

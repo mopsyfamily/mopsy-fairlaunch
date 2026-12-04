@@ -1,7 +1,10 @@
 import { expect, test, type BrowserContext, type Page, type Request } from "@playwright/test";
-import { createWalletClient, getAddress, parseEther, parseAbi, type Address } from "viem";
+import { createWalletClient, decodeAbiParameters, decodeFunctionData, formatEther, getAddress, parseEther, parseAbi, type Address, type Hex } from "viem";
 import { fairLaunchFactoryAbi, fairLaunchHookAbi, launchTokenAbi, protocolFeeVaultAbi, protocolLPLockerAbi, vestingVaultAbi } from "../src/lib/abi";
-import { HOLDER, TRADER, erc20, forkTransport, keeperState, rpc, txDiagnostics, warp } from "./chain";
+import { HOLDER, TRADER, anvil, erc20, forkTransport, keeperState, rpc, txDiagnostics, warp } from "./chain";
+import { V4 } from "../src/lib/chain";
+import { universalRouterAbi } from "../src/lib/external";
+import { fmt } from "../src/lib/mopsy";
 import { injectWallet, permissionRequests, rejectNextTx, sendLog, sentCount, unauthorizeSends } from "./wallet";
 import { runKeeper } from "../scripts/keeper.mjs";
 
@@ -111,11 +114,43 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     await expect(A.getByRole("heading", { level: 1 })).toContainText("Fork Fair");
   });
 
-  test("buy through the Universal Router: wrap, Permit2 approvals, swap", async () => {
-    await A.getByLabel("HYPE to wrap").fill("40");
-    await A.getByRole("button", { name: "Wrap", exact: true }).click();
-    await expect.poll(() => bal(WHYPE, TRADER)).toBe(parseEther("40"));
+  test("buy with native HYPE: one transaction, no wrap, no approvals; stray router balances untouched", async () => {
+    await expect(A.getByRole("radio", { name: "HYPE", exact: true })).toBeChecked(); // the default
+    // Someone else's HYPE and WHYPE left in the router: the buy must not hand them to the buyer.
+    const other = createWalletClient({ account: HOLDER, transport: forkTransport() });
+    await rpc.waitForTransactionReceipt({
+      hash: await other.writeContract({ chain: null, address: WHYPE, abi: parseAbi(["function deposit() payable"]), functionName: "deposit", value: parseEther("2") }),
+    });
+    await rpc.waitForTransactionReceipt({
+      hash: await other.writeContract({ chain: null, address: WHYPE, abi: parseAbi(["function transfer(address,uint256) returns (bool)"]), functionName: "transfer", args: [V4.universalRouter, parseEther("2")] }),
+    });
+    await anvil.setBalance({ address: V4.universalRouter, value: parseEther("3") });
+    const h0 = await rpc.getBalance({ address: TRADER });
+    const sent = await sentCount(A);
+    await A.getByLabel("You pay").fill("1");
+    await expect(A.getByRole("list", { name: "Transaction steps" })).toHaveCount(0); // nothing to approve
+    const buy = A.getByRole("button", { name: "Buy FFAIR" });
+    await expect(buy).toBeEnabled();
+    await buy.click();
+    await expect.poll(() => bal(fair, TRADER)).toBeGreaterThan(0n);
+    expect(await sentCount(A)).toBe(sent + 1);
+    const spent = h0 - (await rpc.getBalance({ address: TRADER }));
+    expect(spent).toBeGreaterThanOrEqual(parseEther("1")); // 1 HYPE plus gas, nothing refunded
+    expect(spent).toBeLessThan(parseEther("1.05"));
+    expect(await bal(WHYPE, TRADER)).toBe(0n);
+    expect(await bal(WHYPE, V4.universalRouter)).toBe(parseEther("2"));
+    expect(await rpc.getBalance({ address: V4.universalRouter })).toBe(parseEther("3"));
+    await anvil.setBalance({ address: V4.universalRouter, value: 0n }); // keep the 2 stray WHYPE for the sell test
+  });
 
+  test("WHYPE still trades as before: Permit2 approvals, then the swap", async () => {
+    const w = createWalletClient({ account: TRADER, transport: forkTransport() });
+    await rpc.waitForTransactionReceipt({
+      hash: await w.writeContract({ chain: null, address: WHYPE, abi: parseAbi(["function deposit() payable"]), functionName: "deposit", value: parseEther("40") }),
+    });
+    await A.reload();
+    await A.getByRole("radio", { name: "WHYPE", exact: true }).click();
+    const t0 = await bal(fair, TRADER);
     await A.getByLabel("You pay").fill("1");
     const step1 = A.getByRole("button", { name: "Allow Permit2 to move WHYPE" });
     await expect(step1).toBeEnabled();
@@ -126,15 +161,15 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     const buy = A.getByRole("button", { name: "Buy FFAIR" });
     await expect(buy).toBeEnabled();
     await buy.click();
-    await expect.poll(() => bal(fair, TRADER)).toBeGreaterThan(0n);
+    await expect.poll(() => bal(fair, TRADER)).toBeGreaterThan(t0);
     expect(await bal(WHYPE, TRADER)).toBe(parseEther("39"));
-    expect(await sentCount(A)).toBeGreaterThanOrEqual(5); // launch, wrap, two approvals, swap
   });
 
-  test("sell back, exact-in, through the same router", async () => {
+  test("sell for exactly the HYPE shown (exact-out, stray router WHYPE untouched), and for WHYPE", async () => {
     const t0 = await bal(fair, TRADER);
     const w0 = await bal(WHYPE, TRADER);
     await A.getByRole("radio", { name: "Sell" }).click();
+    await A.getByRole("radio", { name: "HYPE", exact: true }).click();
     const half = (Number(t0 / 2n) / 1e18).toFixed(2);
     const pay = A.getByLabel("You pay");
     await expect(pay).toHaveValue(""); // switching side clears the amount
@@ -148,9 +183,57 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     await p2.click();
     const sell = A.getByRole("button", { name: "Sell FFAIR" });
     await expect(sell).toBeEnabled();
+    const shown = await A.getByText("You receive, exactly").locator("xpath=following-sibling::p").innerText();
+    expect(shown).toContain("HYPE");
+    await expect(A.getByText("Tokens sold")).toBeVisible();
+    const strayBefore = (await bal(WHYPE, V4.universalRouter)) + (await rpc.getBalance({ address: V4.universalRouter }));
+    expect(strayBefore).toBe(parseEther("2")); // left by the buy test
+    const h0 = await rpc.getBalance({ address: TRADER });
+    await sell.click();
+    await expect.poll(() => rpc.getBalance({ address: TRADER })).toBeGreaterThan(h0);
+    // The HYPE received is exactly the TRANSFER the transaction named (plus the gas it paid), nothing more.
+    const hash = (await sendLog(A)).at(-1)!.hash as Hex;
+    const [tx, receipt] = await Promise.all([rpc.getTransaction({ hash }), rpc.waitForTransactionReceipt({ hash })]);
+    const { args } = decodeFunctionData({ abi: universalRouterAbi, data: tx.input });
+    const [, , paid] = decodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint256" }], (args[1] as Hex[])[2]);
+    const got = (await rpc.getBalance({ address: TRADER })) - h0 + receipt.gasUsed * receipt.effectiveGasPrice;
+    expect(got).toBe(paid);
+    expect(shown).toContain(fmt(paid, 18, 6)); // and it is the figure the form showed
+    const sold = t0 - (await bal(fair, TRADER));
+    expect(sold).toBeGreaterThan(0n);
+    expect(sold).toBeLessThanOrEqual(parseEther(half)); // never more than entered
+    expect(await bal(WHYPE, TRADER)).toBe(w0); // paid out as HYPE, not WHYPE
+    const strayAfter = (await bal(WHYPE, V4.universalRouter)) + (await rpc.getBalance({ address: V4.universalRouter }));
+    expect(strayAfter).toBe(strayBefore); // the stray value stays in the router (as HYPE now)
+
+    // Receive as WHYPE: the approvals above cover it, so it is one transaction.
+    await A.getByRole("radio", { name: "WHYPE", exact: true }).click();
+    const t1 = await bal(fair, TRADER);
+    await pay.fill("1000");
+    await expect(sell).toBeEnabled();
     await sell.click();
     await expect.poll(() => bal(WHYPE, TRADER)).toBeGreaterThan(w0);
-    expect(await bal(fair, TRADER)).toBeLessThan(t0);
+    expect(await bal(fair, TRADER)).toBe(t1 - parseEther("1000"));
+    await A.getByRole("radio", { name: "Buy" }).click();
+    await A.getByRole("radio", { name: "HYPE", exact: true }).click();
+  });
+
+  test("native HYPE buy keeps a gas reserve: Max leaves enough to pay for the transaction", async () => {
+    await A.getByRole("radio", { name: "Buy" }).click();
+    await A.getByRole("radio", { name: "HYPE", exact: true }).click();
+    const h = await rpc.getBalance({ address: TRADER });
+    await A.getByRole("button", { name: /^Balance / }).click();
+    const max = parseEther(await A.getByLabel("You pay").inputValue());
+    expect(max).toBeLessThan(h);
+    expect(max).toBeGreaterThan(0n);
+    // Exactly everything in the wallet is refused for the gas it would leave; one wei more is simply over the balance.
+    await A.getByLabel("You pay").fill(formatEther(h));
+    await expect(A.getByText(/leaves too little HYPE for gas/)).toBeVisible();
+    await expect(A.getByRole("button", { name: "Buy FFAIR" })).toBeDisabled();
+    await A.getByLabel("You pay").fill(formatEther(h + 1n));
+    await expect(A.getByText("That is more than your balance.")).toBeVisible();
+    await expect(A.getByRole("button", { name: "Buy FFAIR" })).toBeDisabled();
+    await A.getByLabel("You pay").fill("");
   });
 
   test("transaction lifecycle: one send per click, dropped RPC, reload recovery, quote outage", async () => {
@@ -223,24 +306,18 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
   });
 
   test("slippage protection: a quote made stale by another trade reverts instead of filling worse", async ({ browser }) => {
-    // B gets ready to buy 20 WHYPE of FFAIR.
+    // B gets ready to buy 20 HYPE of FFAIR.
     const ctxB = await browser.newContext();
     await injectWallet(ctxB, HOLDER);
     const B = await ctxB.newPage();
     await B.goto(`/token/${fair}`);
     await B.getByRole("button", { name: "Connect wallet" }).click();
     await expect(B.getByRole("button", { name: /Connected to Elysium/ })).toBeVisible();
-    await B.getByLabel("HYPE to wrap").fill("30");
-    await B.getByRole("button", { name: "Wrap", exact: true }).click();
-    await expect.poll(() => bal(WHYPE, HOLDER)).toBe(parseEther("30"));
-    await B.getByLabel("You pay").fill("20");
-    await B.getByRole("button", { name: "Allow Permit2 to move WHYPE" }).click();
-    await expect(B.getByRole("button", { name: /Allow the Uniswap router/ })).toBeEnabled();
-    await B.getByRole("button", { name: /Allow the Uniswap router/ }).click();
+    await B.getByLabel("You pay").fill("20"); // native HYPE: no approvals
     const buyB = B.getByRole("button", { name: "Buy FFAIR" });
     await expect(buyB).toBeEnabled();
 
-    // A quotes 1 WHYPE at 0.5% slippage.
+    // A quotes 1 HYPE at 0.5% slippage.
     await A.getByRole("radio", { name: "Buy" }).click();
     await A.getByRole("radio", { name: "0.5%" }).click();
     await A.getByLabel("You pay").fill("1");
@@ -250,12 +327,14 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     // B's trade goes first; A sends a moment later, before any re-quote can see it.
     const t0 = await bal(fair, TRADER);
     const w0 = await bal(WHYPE, TRADER);
+    const h0 = await rpc.getBalance({ address: TRADER });
     await buyB.click();
     await buy.click();
     await expect.poll(() => bal(fair, HOLDER)).toBeGreaterThan(0n);
     await expect(A.getByText(/reverted|TooLittleReceived|execution/i).first()).toBeVisible();
     expect(await bal(fair, TRADER)).toBe(t0);
     expect(await bal(WHYPE, TRADER)).toBe(w0);
+    expect(h0 - (await rpc.getBalance({ address: TRADER }))).toBeLessThan(parseEther("0.05")); // the reverted 1 HYPE came back; only gas spent
     await ctxB.close();
   });
 

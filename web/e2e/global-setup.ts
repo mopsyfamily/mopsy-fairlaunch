@@ -1,6 +1,21 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { mnemonicToAccount } from "viem/accounts";
 import { anvil, rpc } from "./chain";
+
+/**
+ * On Elysium mainnet, anvil's ten public test accounts carry EIP-7702 delegations (code 0xef0100…) to a contract that
+ * forwards any HYPE they receive. A fork copies that, so native HYPE paid to a test wallet (a sell, a refund) would
+ * vanish. Test wallets must be plain accounts: drop the delegation on the fork.
+ */
+async function plainTestAccounts() {
+  const mnemonic = "test test test test test test test test test test test junk"; // anvil's public default
+  for (let i = 0; i < 10; i++) {
+    const address = mnemonicToAccount(mnemonic, { addressIndex: i }).address;
+    const code = await rpc.getCode({ address });
+    if (code?.startsWith("0xef0100")) await anvil.setCode({ address, bytecode: "0x" });
+  }
+}
 
 /**
  * Every run starts from the same fork state: right after MOPSY was deployed, before any launch.
@@ -22,5 +37,6 @@ export default async function globalSetup() {
     const id = readFileSync(file, "utf8").trim() as `0x${string}`;
     await anvil.revert({ id });
   }
+  await plainTestAccounts();
   writeFileSync(file, await anvil.snapshot());
 }
