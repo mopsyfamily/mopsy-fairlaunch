@@ -1,9 +1,10 @@
 import { expect, test, type BrowserContext, type Page, type Request } from "@playwright/test";
-import { createWalletClient, decodeAbiParameters, decodeFunctionData, getAddress, parseEther, parseAbi, type Address, type Hex } from "viem";
+import { createWalletClient, decodeAbiParameters, decodeFunctionData, formatEther, getAddress, parseEther, parseAbi, type Address, type Hex } from "viem";
 import { fairLaunchFactoryAbi, fairLaunchHookAbi, launchTokenAbi, protocolFeeVaultAbi, protocolLPLockerAbi, vestingVaultAbi } from "../src/lib/abi";
 import { HOLDER, TRADER, anvil, erc20, forkTransport, keeperState, rpc, txDiagnostics, warp } from "./chain";
 import { V4 } from "../src/lib/chain";
 import { universalRouterAbi } from "../src/lib/external";
+import { fmt } from "../src/lib/mopsy";
 import { injectWallet, permissionRequests, rejectNextTx, sendLog, sentCount, unauthorizeSends } from "./wallet";
 import { runKeeper } from "../scripts/keeper.mjs";
 
@@ -197,6 +198,7 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     const [, , paid] = decodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint256" }], (args[1] as Hex[])[2]);
     const got = (await rpc.getBalance({ address: TRADER })) - h0 + receipt.gasUsed * receipt.effectiveGasPrice;
     expect(got).toBe(paid);
+    expect(shown).toContain(fmt(paid, 18, 6)); // and it is the figure the form showed
     const sold = t0 - (await bal(fair, TRADER));
     expect(sold).toBeGreaterThan(0n);
     expect(sold).toBeLessThanOrEqual(parseEther(half)); // never more than entered
@@ -224,9 +226,12 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     const max = parseEther(await A.getByLabel("You pay").inputValue());
     expect(max).toBeLessThan(h);
     expect(max).toBeGreaterThan(0n);
-    // Everything in the wallet is refused, with the reason.
-    await A.getByLabel("You pay").fill((Number(h) / 1e18).toString());
+    // Exactly everything in the wallet is refused for the gas it would leave; one wei more is simply over the balance.
+    await A.getByLabel("You pay").fill(formatEther(h));
     await expect(A.getByText(/leaves too little HYPE for gas/)).toBeVisible();
+    await expect(A.getByRole("button", { name: "Buy FFAIR" })).toBeDisabled();
+    await A.getByLabel("You pay").fill(formatEther(h + 1n));
+    await expect(A.getByText("That is more than your balance.")).toBeVisible();
     await expect(A.getByRole("button", { name: "Buy FFAIR" })).toBeDisabled();
     await A.getByLabel("You pay").fill("");
   });

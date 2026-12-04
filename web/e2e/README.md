@@ -108,3 +108,15 @@ $env:E2E_STRESS="1"; npx playwright test e2e/discovery.spec.ts
 ```
 
 The next normal run reverts the fork to the post-deploy snapshot, removing the seeded launches.
+
+`stress-payouts.spec.ts` is the keeper at scale: N holders on one launch, paid exactly once, including after a
+crash. It is skipped unless `E2E_STRESS=<holders>` (at least 600: the crash is simulated after the keeper's third
+payout transaction of 200), and runs on its own:
+
+```powershell
+$env:E2E_STRESS="1000"; npx playwright test stress-payouts
+```
+
+**Skipped in a normal run (6, all on purpose):** `prelaunch.spec.ts` (4, needs `E2E_PRELAUNCH` and the pre-launch
+build), `discovery.spec.ts` (1, needs `E2E_STRESS=1` on a seeded fork) and `stress-payouts.spec.ts` (1, needs
+`E2E_STRESS=<holders>`).

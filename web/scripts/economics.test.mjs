@@ -237,6 +237,7 @@ test("native HYPE routes: buys wrap and settle exactly the amount; sells are exa
     [{ type: "tuple", components: [{ type: "tuple", components: [{ type: "address" }, { type: "address" }, { type: "uint24" }, { type: "int24" }, { type: "address" }] }, { type: "bool" }, { type: "uint128" }, { type: "uint128" }, { type: "uint256" }, { type: "bytes" }] }],
     sp[0],
   );
+  assert.equal(single[1], false, "zeroForOne as given: token (currency1) in, WHYPE (currency0) out");
   assert.deepEqual([single[2], single[3]], [77n, 5n * one], "amountOut, then amountInMaximum");
   assert.deepEqual(ra(sp[1]), [TOKEN, 5n * one], "the seller pays at most the tokens entered (Permit2)");
   assert.deepEqual(

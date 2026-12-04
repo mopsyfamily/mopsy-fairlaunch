@@ -7,6 +7,7 @@ import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {PoolId} from "@uniswap/v4-core/src/types/PoolId.sol";
 import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
 import {Actions} from "@uniswap/v4-periphery/src/libraries/Actions.sol";
+import {IV4Router} from "@uniswap/v4-periphery/src/interfaces/IV4Router.sol";
 import {IAllowanceTransfer} from "permit2/src/interfaces/IAllowanceTransfer.sol";
 import {FairLaunchFactory} from "../src/FairLaunchFactory.sol";
 import {LaunchToken} from "../src/LaunchToken.sol";
@@ -336,7 +337,7 @@ contract UniversalRouterForkTest is ForkBase {
         _seedStray(UR_2_2_0);
         uint256 need = _quote(id, false, false, 0.1 ether);
         uint256 h1 = alice.balance;
-        vm.expectRevert();
+        vm.expectPartialRevert(IV4Router.V4TooMuchRequested.selector);
         this._nativeSell(UR_2_2_0, alice, id, 0.1 ether, uint128(need - 1));
         assertEq(alice.balance, h1);
     }
@@ -346,9 +347,9 @@ contract UniversalRouterForkTest is ForkBase {
         (uint256 id, LaunchToken t) = _launch(_params(Elysium.WHYPE));
         vm.deal(alice, 10 ether);
         uint256 q = _quote(id, true, true, 1 ether);
-        vm.expectRevert();
+        vm.expectPartialRevert(IV4Router.V4TooLittleReceived.selector);
         this._nativeBuy(UR_2_2_0, alice, id, 1 ether, uint128(q + 1), 1 ether);
-        vm.expectRevert();
+        vm.expectRevert(bytes4(keccak256("InsufficientETH()"))); // the router's WRAP_ETH: less sent than the amount
         this._nativeBuy(UR_2_2_0, alice, id, 1 ether, uint128(q), 0.5 ether);
         assertEq(alice.balance, 10 ether);
         assertEq(t.balanceOf(alice), 0);
@@ -357,7 +358,7 @@ contract UniversalRouterForkTest is ForkBase {
         uint256 need = _quote(id, false, false, 0.5 ether);
         uint256 bal = alice.balance;
         uint256 held = t.balanceOf(alice);
-        vm.expectRevert(); // one token under what the named HYPE needs
+        vm.expectPartialRevert(IV4Router.V4TooMuchRequested.selector); // one token under what the HYPE needs
         this._nativeSell(UR_2_2_0, alice, id, 0.5 ether, uint128(need - 1));
         assertEq(alice.balance, bal);
         assertEq(t.balanceOf(alice), held);

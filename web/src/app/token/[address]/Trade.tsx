@@ -70,8 +70,8 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
   });
   const [qBal, tBal, erc20Allow, p2] = state.data?.map((r) => r.result) ?? [];
   const p2a = p2 as readonly [bigint, number, number] | undefined;
-  const hype = useBalance({ address, query: { enabled: !!address && canNative } });
-  const gasPrice = useGasPrice({ query: { enabled: native && side === "buy" } });
+  const hype = useBalance({ address, chainId: chain.id, query: { enabled: !!address && canNative } });
+  const gasPrice = useGasPrice({ chainId: chain.id, query: { enabled: native && side === "buy" } });
   // Spending HYPE: keep enough back to pay for the transaction itself.
   const reserve = native && side === "buy" ? gasReserve(gasPrice.data, SWAP_GAS) : 0n;
   const nativeIn = native && side === "buy";
@@ -103,13 +103,6 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
   // Never sign a minimum from a failed refresh: an errored query keeps its old data.
   const out = debounced === amountIn && !quote.isError ? quote.data : undefined;
   const minOut = out !== undefined && slipBps !== undefined ? (out * BigInt(10_000 - slipBps)) / 10_000n : undefined;
-  const execPrice =
-    out !== undefined && amountIn > 0n
-      ? side === "buy"
-        ? Number(formatUnits(amountIn, decIn)) / Number(formatUnits(out, decOut))
-        : Number(formatUnits(out, decOut)) / Number(formatUnits(amountIn, decIn))
-      : undefined;
-  const impact = execPrice !== undefined && row.price ? (side === "buy" ? execPrice / row.price - 1 : 1 - execPrice / row.price) * 100 : undefined;
 
   // HYPE sells: the tokens that exactly `minOut` HYPE takes at the live pool (display only; the cap is the amount entered).
   const sold = useQuery({
@@ -126,6 +119,15 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
     },
     retry: (n, e) => n < 2 && !isRevert(e),
   });
+  // A HYPE sell trades exactly `minOut` for about `sold.data` tokens: price that trade, not the exact-in quote.
+  const [pxIn, pxOut] = nativeOut ? [sold.data, minOut] : [amountIn, out];
+  const execPrice =
+    pxOut !== undefined && pxIn !== undefined && pxIn > 0n && pxOut > 0n
+      ? side === "buy"
+        ? Number(formatUnits(pxIn, decIn)) / Number(formatUnits(pxOut, decOut))
+        : Number(formatUnits(pxOut, decOut)) / Number(formatUnits(pxIn, decIn))
+      : undefined;
+  const impact = execPrice !== undefined && row.price ? (side === "buy" ? execPrice / row.price - 1 : 1 - execPrice / row.price) * 100 : undefined;
 
   // Chain time, not this computer's clock: the router deadline and Permit2 expiry are checked against blocks.
   const now = useChainNow();
@@ -312,7 +314,9 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
       )}
       {short && (
         <p className="mt-2 text-[12.5px] text-down">
-          {nativeIn && reserve > 0n ? `That leaves too little HYPE for gas: keep about ${fmt(reserve, 18, 6)} HYPE.` : "That is more than your balance."}
+          {nativeIn && hype.data && amountIn <= hype.data.value
+            ? `That leaves too little HYPE for gas: keep about ${fmt(reserve, 18, 6)} HYPE.`
+            : "That is more than your balance."}
         </p>
       )}
       {state.error && <p className="mt-2 text-[12.5px] text-down">Your balances could not be read from Elysium. Retrying automatically.</p>}
@@ -341,7 +345,15 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
         send={step.send}
         // Balances and allowances must be known: never offer an approval (or a swap) on a failed read.
         disabled={
-          now === 0 || !state.data || (nativeIn && !hype.data) || amountIn === 0n || short || slipBps === undefined || (!needErc20 && !needP2 && minOut === undefined)
+          now === 0 ||
+          !state.data ||
+          // Paying in HYPE needs the balance and the gas price (for the reserve); a HYPE sell needs a non-zero amount out.
+          (nativeIn && (!hype.data || gasPrice.data === undefined)) ||
+          (nativeOut && minOut === 0n) ||
+          amountIn === 0n ||
+          short ||
+          slipBps === undefined ||
+          (!needErc20 && !needP2 && minOut === undefined)
         }
         onDone={() => {
           refresh();
