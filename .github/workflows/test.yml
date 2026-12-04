@@ -78,7 +78,7 @@ jobs:
       # No install scripts: dependencies never run code at install time in CI.
       - run: npm ci --ignore-scripts
       - run: npx tsc --noEmit
-      - run: node --test scripts/blockAt.test.mjs scripts/links.test.mjs scripts/supply.test.mjs scripts/economics.test.mjs scripts/image.test.mjs scripts/keeper.test.mjs scripts/check-env.test.mjs
+      - run: node --test scripts/blockAt.test.mjs scripts/links.test.mjs scripts/supply.test.mjs scripts/economics.test.mjs scripts/image.test.mjs scripts/keeper.test.mjs scripts/check-env.test.mjs scripts/lp.test.mjs scripts/social.test.mjs
       - run: npm run lint
       # The same build Vercel runs (vercel.json), in its pre-launch form: env check, then next build.
       - run: npm run build:production
