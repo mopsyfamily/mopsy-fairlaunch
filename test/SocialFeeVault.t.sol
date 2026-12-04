@@ -409,6 +409,56 @@ contract SocialFeeVaultTest is ForkBase {
         vm.stopPrank();
     }
 
+    /// Dual launch, GitHub side: any creator-wallet / GitHub split (1–100% to GitHub) and any holders / GitHub split.
+    /// Every part is paid exactly, the vault is credited exactly the GitHub part and holds it, and the account's owner
+    /// claims exactly that, once, to a wallet of their choice.
+    /// forge-config: default.fuzz.runs = 24
+    function testFuzz_githubSplit_exactPayoutAndClaim(uint16 shareBps, bool withHolders, uint96 buy, uint256 seed)
+        public
+    {
+        shareBps = uint16(bound(shareBps, 1, 10_000));
+        uint16 rewardBps = withHolders && shareBps < 10_000 ? uint16(10_000 - shareBps) : 0;
+        buy = uint96(bound(buy, 0.01 ether, 20 ether));
+        address to = makeAddr(vm.toString(seed)); // the owner's chosen wallet
+        (uint256 id,) = _launch(_socialParams(GH, DEV, shareBps, rewardBps));
+        FairLaunchFactory.Launch memory l = factory.getLaunch(id);
+        assertEq(l.shareKind, GH);
+        assertEq(l.shareSocialId, DEV, "bound to the numeric id");
+        assertEq(l.shareRecipient, address(social));
+        assertEq(l.shareBps, shareBps);
+        assertEq(l.rewardBps, rewardBps);
+
+        _fundWhype(alice, buy);
+        _swap(alice, id, true, -int256(uint256(buy)));
+        uint256 tokenW = IERC20(WHYPE).balanceOf(l.token);
+        uint256 creatorW = IERC20(WHYPE).balanceOf(feeRecipient);
+        (uint256 toR, uint256 toH, uint256 toS) = hook.distribute(l.poolId);
+        assertEq(IERC20(WHYPE).balanceOf(l.token) - tokenW, toH, "holders: exactly their part");
+        assertEq(IERC20(WHYPE).balanceOf(feeRecipient) - creatorW, toR, "creator wallet: exactly its part");
+        assertEq(social.claimable(GH, DEV), toS, "GitHub account: exactly its part");
+        assertEq(IERC20(WHYPE).balanceOf(address(social)), toS, "and the vault holds it");
+        uint256 side = toR + toH + toS;
+        assertApproxEqAbs(toS, (side + 2) * shareBps / 10_000, 2, "the configured share of the creator side");
+        if (rewardBps == 0) assertEq(toH, 0);
+
+        (uint64 d, bytes memory sig) = _auth(GH, DEV, to);
+        vm.prank(to);
+        assertEq(social.claim(GH, DEV, d, sig), toS);
+        assertEq(IERC20(WHYPE).balanceOf(to), toS);
+        assertEq(social.claimable(GH, DEV), 0);
+        vm.prank(to);
+        vm.expectRevert(SocialFeeVault.BadSignature.selector); // the same authorization again
+        social.claim(GH, DEV, d, sig);
+    }
+
+    /// The split's extremes, one after another on the same account: 100% GitHub (creator wallet 0%), 0.01% GitHub,
+    /// and 99.99% holders with 0.01% GitHub. Each pays exactly and is claimed exactly once.
+    function test_githubSplit_extremes() public {
+        testFuzz_githubSplit_exactPayoutAndClaim(10_000, false, 1 ether, 1);
+        testFuzz_githubSplit_exactPayoutAndClaim(1, false, 5 ether, 2);
+        testFuzz_githubSplit_exactPayoutAndClaim(1, true, 5 ether, 3);
+    }
+
     /// forge-config: default.fuzz.runs = 24
     /// Solvency over random trading, distribution and claims: the vault always holds at least what is claimable.
     function testFuzz_solvency(uint96 buyA, uint96 buyB, bool claimMid) public {

@@ -33,7 +33,7 @@ import { FACTORY, HYPE_MARKET, chain } from "@/lib/chain";
 import { useQuoteAssets, useWrite } from "@/lib/hooks";
 import { fdvAtTick, fmtNum, gasReserve, LAUNCH_GAS, pct, startTickFor } from "@/lib/mopsy";
 import { RewardRules } from "@/components/RewardRules";
-import { normalizeHandle, PROVIDER_LABEL, PROVIDERS, type ProviderName } from "@/lib/social";
+import { enabledProviders, normalizeHandle, PROVIDER_LABEL, PROVIDERS, type ProviderName } from "@/lib/social";
 import { MarketField } from "@/components/MarketField";
 import { FeeBreakdown, GraduationPanel, InitialBuyPanel, PoolEconomics } from "@/components/LaunchEconomics";
 import {
@@ -83,10 +83,10 @@ const kUsd = (n: number) => `$${n >= 1000 ? `${n / 1000}K` : n}`;
 // Unfinished launch terms survive a reload of this tab (sessionStorage), and are cleared once the launch confirms.
 const DRAFT = "mopsy:create-draft:v1";
 type ShareKind = "wallet" | ProviderName;
+// Only the providers this site has turned on (X is off until NEXT_PUBLIC_SOCIAL_X=1); a draft naming another falls back.
 const SHARE_KIND_OPTIONS: { value: ShareKind; label: string }[] = [
   { value: "wallet", label: "Wallet" },
-  { value: "github", label: "GitHub" },
-  { value: "x", label: "X" },
+  ...enabledProviders().map((p) => ({ value: p, label: PROVIDER_LABEL[p] })),
 ];
 type Resolved = { provider: ProviderName; id: string; login: string; name?: string };
 const bps = (v: string) => Math.round(Number(v) * 100);
@@ -800,7 +800,7 @@ export default function CreateWizard() {
                 </div>
               ))}
             </dl>
-            <p className="mt-5 text-[12.5px] text-text-3">Plus the Uniswap pool&apos;s 1% fee on every trade, paid to the creator wallet by the locked position. Launching is free.</p>
+            <p className="mt-5 text-[12.5px] text-text-3">Plus the Uniswap pool&apos;s 1% fee on every trade, earned by the locked position and paid to MOPSY, not to the creator. Launching is free.</p>
           </div>
         </aside>
       </div>

@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { formatUnits } from "viem";
 import { buyCost, feeSplit, graduation, totalCostBps, type Split, type initialBuyEstimate } from "@/lib/economics";
 import { fmtNum, pct } from "@/lib/mopsy";
+import { providerNames } from "@/lib/social";
 import { groupDigits } from "@/lib/supply";
 
 const H = "HYPE";
@@ -72,7 +73,7 @@ export function FeeBreakdown({ buyBps, sellBps, rewardBps, shareBps = 0 }: { buy
     ["MOPSY protocol", pct(b.protocol), pct(s.protocol), "Inside the trading fee, never on top"],
     ...(rewardBps + shareBps < 10_000 ? ([["To the creator wallet", pct(b.recipient), pct(s.recipient), "Paid automatically"]] as [string, string, string, string][]) : []),
     ...(rewardBps > 0 ? ([["To holder rewards", pct(b.holders), pct(s.holders), "Streamed over an hour"]] as [string, string, string, string][]) : []),
-    ...(shareBps > 0 ? ([["To the recipient", pct(b.share), pct(s.share), "A wallet is paid automatically; a GitHub or X account claims"]] as [string, string, string, string][]) : []),
+    ...(shareBps > 0 ? ([["To the recipient", pct(b.share), pct(s.share), `A wallet is paid automatically; a ${providerNames()} account claims`]] as [string, string, string, string][]) : []),
     ["Uniswap pool fee", "1%", "1%", "To MOPSY, via the locked position; paid in tokens on sells"],
     ["Trader pays in total", `≈ ${pct(totalCostBps(buyBps))}`, `≈ ${pct(totalCostBps(sellBps))}`, "Before price impact"],
   ];

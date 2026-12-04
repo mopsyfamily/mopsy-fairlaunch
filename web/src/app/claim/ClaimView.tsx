@@ -12,7 +12,7 @@ import { blockAt } from "@/lib/blockAt";
 import { chain, explorer, FACTORY } from "@/lib/chain";
 import { strictReads, useAllLaunches, useWrite } from "@/lib/hooks";
 import { date, fmt } from "@/lib/mopsy";
-import { claimProofMessage, PROVIDER_LABEL, PROVIDERS, SIGNIN_ERRORS, type ProviderName } from "@/lib/social";
+import { claimProofMessage, PROVIDER_LABEL, providerNames, PROVIDERS, SIGNIN_ERRORS, type ProviderName } from "@/lib/social";
 
 type SessionInfo = {
   ready: boolean;
@@ -42,7 +42,7 @@ export default function ClaimView() {
     <PageHead
       kicker="Social fees"
       title="Claim what a launch sent you."
-      dek="Creators can send part of their trading fees to a GitHub or X account. The fees wait in the MOPSY social vault until the account's owner signs in and claims them to a wallet."
+      dek={`Creators can send part of their trading fees to a ${providerNames()} account. The fees wait in the MOPSY social vault until the account's owner signs in and claims them to a wallet.`}
     />
   );
 
@@ -283,7 +283,7 @@ function EdgeCases() {
           </dd>
         </div>
         <div>
-          <dt className="text-text">GitHub or X is down</dt>
+          <dt className="text-text">{providerNames()} is down</dt>
           <dd>Try again later. Nothing is lost while you wait.</dd>
         </div>
       </dl>
