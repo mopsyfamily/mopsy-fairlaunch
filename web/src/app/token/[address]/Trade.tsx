@@ -157,7 +157,7 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
           abi: universalRouterAbi,
           functionName: "execute",
           args: [swap.commands, swap.inputs, BigInt(now + 20 * 60)],
-          value: nativeIn ? amountIn : undefined, // exactly the amount swapped; any excess would come back as HYPE
+          value: nativeIn ? amountIn : undefined, // exactly the amount the router wraps and swaps
         });
       },
     };

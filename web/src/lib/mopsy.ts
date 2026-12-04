@@ -86,7 +86,6 @@ const TAKE_ALL = 0x0f;
 // Router recipient and amount aliases (ActionConstants.sol).
 const MSG_SENDER = "0x0000000000000000000000000000000000000001";
 const ADDRESS_THIS = "0x0000000000000000000000000000000000000002";
-const CONTRACT_BALANCE = 1n << 255n;
 const OPEN_DELTA = 0n;
 
 const singleParams = [
@@ -131,23 +130,29 @@ const v4Input = (actions: number[], params: Hex[]) =>
 const recipientAmount = (to: Address, amount: bigint) => encodeAbiParameters([{ type: "address" }, { type: "uint256" }], [to, amount]);
 
 /**
- * Buy with native HYPE (pool quote WHYPE), sent as the transaction's value (send exactly amountIn): the router wraps everything sent, pays
- * the swap from its own WHYPE, sends the tokens to the buyer, and returns any WHYPE left over as HYPE. No approvals.
+ * Buy with native HYPE (pool quote WHYPE); send exactly amountIn as the transaction's value. The router wraps exactly
+ * amountIn and settles exactly amountIn from its WHYPE (a different debt leaves a delta, and the swap reverts), then
+ * sends the tokens to the buyer. No whole-balance command, so nothing else the router holds can reach the buyer. No
+ * approvals.
  */
 export function nativeBuySwap(key: ReturnType<typeof poolKey>, zeroForOne: boolean, whype: Address, amountIn: bigint, minOut: bigint) {
   const [, cout] = zeroForOne ? [key.currency0, key.currency1] : [key.currency1, key.currency0];
   const params = [
     encodeAbiParameters(singleParams, [{ poolKey: key, zeroForOne, amountIn, amountOutMinimum: minOut, minHopPriceX36: 0n, hookData: "0x" }]),
-    encodeAbiParameters([{ type: "address" }, { type: "uint256" }, { type: "bool" }], [whype, OPEN_DELTA, false]), // router pays
+    encodeAbiParameters([{ type: "address" }, { type: "uint256" }, { type: "bool" }], [whype, amountIn, false]), // router pays, exactly
     recipientAmount(cout, minOut),
   ];
   return {
-    commands: encodePacked(["uint8", "uint8", "uint8"], [WRAP_ETH, V4_SWAP, UNWRAP_WETH]),
-    inputs: [recipientAmount(ADDRESS_THIS, CONTRACT_BALANCE), v4Input([SWAP_EXACT_IN_SINGLE, SETTLE, TAKE_ALL], params), recipientAmount(MSG_SENDER, 0n)],
+    commands: encodePacked(["uint8", "uint8"], [WRAP_ETH, V4_SWAP]),
+    inputs: [recipientAmount(ADDRESS_THIS, amountIn), v4Input([SWAP_EXACT_IN_SINGLE, SETTLE, TAKE_ALL], params)],
   };
 }
 
-/** Sell for native HYPE: the WHYPE out goes to the router, which unwraps it to the seller, checking minOut again. */
+/**
+ * Sell for native HYPE: the WHYPE out goes to the router, which unwraps it to the seller, checking minOut again. The
+ * router can only unwrap its whole WHYPE balance, so WHYPE someone else left in it goes to the seller too (only ever
+ * more than the quote).
+ */
 export function nativeSellSwap(key: ReturnType<typeof poolKey>, zeroForOne: boolean, whype: Address, amountIn: bigint, minOut: bigint) {
   const [cin] = zeroForOne ? [key.currency0, key.currency1] : [key.currency1, key.currency0];
   const params = [

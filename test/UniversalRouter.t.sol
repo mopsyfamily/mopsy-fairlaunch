@@ -177,29 +177,26 @@ contract UniversalRouterForkTest is ForkBase {
     uint8 constant UNWRAP_WETH = 0x0c;
     address constant MSG_SENDER = address(1);
     address constant ADDRESS_THIS = address(2);
-    uint256 constant CONTRACT_BALANCE = 1 << 255;
 
-    /// Buy with HYPE: WRAP_ETH (everything sent) to the router, swap exact-in paid from the router's WHYPE, take the
-    /// tokens to the buyer, then UNWRAP_WETH whatever WHYPE is left back to the buyer as HYPE. No approvals.
+    /// Buy with HYPE: WRAP_ETH exactly the amount into the router, swap exact-in, SETTLE exactly that amount from the
+    /// router's WHYPE (any other debt leaves a delta and reverts), take the tokens to the buyer. No approvals, no
+    /// whole-balance command, so nothing else the router holds can reach the buyer.
     function _nativeBuy(address ur, address who, uint256 id, uint128 amountIn, uint128 minOut, uint256 value) public {
         FairLaunchFactory.Launch memory l = factory.getLaunch(id);
         PoolKey memory key = _key(id);
         bool zeroForOne = l.quote < l.token;
         bytes[] memory params = new bytes[](3);
         params[0] = _single(key, zeroForOne, amountIn, minOut);
-        params[1] = abi.encode(Currency.wrap(l.quote), uint256(0), false); // SETTLE the open debt, router pays
+        params[1] = abi.encode(Currency.wrap(l.quote), uint256(amountIn), false); // SETTLE exactly, router pays
         params[2] = abi.encode(Currency.wrap(l.token), uint256(minOut)); // TAKE_ALL to the caller
-        bytes[] memory inputs = new bytes[](3);
-        inputs[0] = abi.encode(ADDRESS_THIS, CONTRACT_BALANCE);
+        bytes[] memory inputs = new bytes[](2);
+        inputs[0] = abi.encode(ADDRESS_THIS, uint256(amountIn));
         inputs[1] = abi.encode(
             abi.encodePacked(uint8(Actions.SWAP_EXACT_IN_SINGLE), uint8(Actions.SETTLE), uint8(Actions.TAKE_ALL)),
             params
         );
-        inputs[2] = abi.encode(MSG_SENDER, uint256(0));
         vm.prank(who);
-        IUniversalRouter(ur).execute{value: value}(
-            abi.encodePacked(WRAP_ETH, V4_SWAP, UNWRAP_WETH), inputs, block.timestamp
-        );
+        IUniversalRouter(ur).execute{value: value}(abi.encodePacked(WRAP_ETH, V4_SWAP), inputs, block.timestamp);
     }
 
     /// Sell for HYPE: swap exact-in (tokens paid through Permit2), TAKE the WHYPE to the router, UNWRAP_WETH to the
@@ -267,15 +264,58 @@ contract UniversalRouterForkTest is ForkBase {
         _nativeRoundTrip(UR_2_1_2);
     }
 
-    /// HYPE sent beyond the amount swapped comes back in the same transaction (wrapped, then unwrapped).
-    function test_native_excessValueRefunded() public {
+    /// Regression: HYPE or WHYPE already sitting in the router (sent there by mistake, or by someone else) never
+    /// reaches a native buyer. The buyer pays exactly the amount and gets exactly the quote; the router's balances are
+    /// what they were.
+    function test_native_buyNeverTouchesStrayRouterBalances() public {
+        (uint256 id, LaunchToken t) = _launch(_params(Elysium.WHYPE));
+        IERC20 w = IERC20(Elysium.WHYPE);
+        for (uint256 i; i < 2; ++i) {
+            address ur = i == 0 ? UR_2_2_0 : UR_2_1_2;
+            _fundWhype(ur, 2 ether); // stray WHYPE
+            vm.deal(ur, 3 ether); // stray HYPE (after the wrap above, which spent the dealt HYPE)
+            vm.deal(alice, 10 ether);
+            uint256 t0 = t.balanceOf(alice);
+            uint256 q = _quote(id, true, true, 1 ether);
+            _nativeBuy(ur, alice, id, 1 ether, uint128(q), 1 ether);
+            assertEq(alice.balance, 9 ether, "paid exactly 1 HYPE, received nothing back");
+            assertEq(t.balanceOf(alice) - t0, q, "exactly the quote");
+            assertEq(w.balanceOf(alice), 0);
+            assertEq(ur.balance, 3 ether, "stray HYPE untouched");
+            assertEq(w.balanceOf(ur), 2 ether, "stray WHYPE untouched");
+            assertEq(t.balanceOf(ur), 0);
+        }
+    }
+
+    /// HYPE sent beyond the amount stays behind in the router (the app always sends exactly the amount), and the swap
+    /// is still exact: the router can't be made to spend more than the amount for the buyer.
+    function test_native_buySpendsExactlyTheAmount() public {
         (uint256 id, LaunchToken t) = _launch(_params(Elysium.WHYPE));
         vm.deal(alice, 10 ether);
         uint256 q = _quote(id, true, true, 1 ether);
         _nativeBuy(UR_2_2_0, alice, id, 1 ether, uint128(q), 1.5 ether);
-        assertEq(alice.balance, 9 ether, "0.5 HYPE refunded");
         assertEq(t.balanceOf(alice), q);
-        _routerEmpty(UR_2_2_0, t);
+        assertEq(UR_2_2_0.balance, 0.5 ether, "the excess is not swapped or refunded");
+        assertEq(IERC20(Elysium.WHYPE).balanceOf(UR_2_2_0), 0);
+    }
+
+    /// The Universal Router can only unwrap its whole WHYPE balance (v4's exact UNWRAP is PositionManager-only), so a
+    /// native sell also pays out WHYPE someone else left in the router. The seller only ever gets more than the quote;
+    /// the router's stray HYPE is untouched. Pinned here so a change in this behaviour is noticed.
+    function test_native_sellAlsoPaysOutStrayRouterWhype() public {
+        (uint256 id, LaunchToken t) = _launch(_params(Elysium.WHYPE));
+        vm.deal(alice, 10 ether);
+        uint256 q = _quote(id, true, true, 1 ether);
+        _nativeBuy(UR_2_2_0, alice, id, 1 ether, uint128(q), 1 ether);
+        _fundWhype(UR_2_2_0, 2 ether);
+        vm.deal(UR_2_2_0, 3 ether);
+        uint128 sellAmt = uint128(t.balanceOf(alice) / 2);
+        q = _quote(id, false, true, sellAmt);
+        uint256 h0 = alice.balance;
+        _nativeSell(UR_2_2_0, alice, id, sellAmt, uint128(q));
+        assertEq(alice.balance - h0, q + 2 ether, "the quote plus the stray WHYPE");
+        assertEq(UR_2_2_0.balance, 3 ether, "stray HYPE untouched");
+        assertEq(IERC20(Elysium.WHYPE).balanceOf(UR_2_2_0), 0);
     }
 
     /// Slippage holds on both native routes, too little HYPE sent reverts, and a revert moves nothing.

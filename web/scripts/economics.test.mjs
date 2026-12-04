@@ -204,7 +204,7 @@ test("fee destinations: one at 100% or two with any split, matching the factory'
   assert.deepEqual(routeOf(0, 2_500), [{ destination: "creator", bps: 7_500 }, { destination: "recipient", bps: 2_500 }]);
 });
 
-test("native HYPE routes: the router wraps everything sent, pays from its WHYPE, refunds as HYPE; sells unwrap with the minimum", async () => {
+test("native HYPE routes: buys wrap and settle exactly the amount (no whole-balance command); sells unwrap with the minimum", async () => {
   const { decodeAbiParameters } = await import("viem");
   const { nativeBuySwap, nativeSellSwap, exactInSwap, gasReserve } = await import("../src/lib/mopsy.ts");
   const WH = "0xbA876237B0F021A6c6D852d6c26E107997cC5E81";
@@ -215,16 +215,16 @@ test("native HYPE routes: the router wraps everything sent, pays from its WHYPE,
   const one = 10n ** 18n;
 
   const b = nativeBuySwap(key, true, WH, one, 123n);
-  assert.equal(b.commands, "0x0b100c", "WRAP_ETH, V4_SWAP, UNWRAP_WETH");
+  assert.equal(b.commands, "0x0b10", "WRAP_ETH, V4_SWAP: no UNWRAP_WETH, which would pay out the router's whole WHYPE");
+  assert.equal(b.inputs.length, 2);
   const [wrapTo, wrapAmt] = ra(b.inputs[0]);
   assert.equal(wrapTo, "0x0000000000000000000000000000000000000002", "wrap into the router");
-  assert.equal(wrapAmt, 1n << 255n, "everything sent (excess comes back in the unwrap)");
+  assert.equal(wrapAmt, one, "exactly the amount, never CONTRACT_BALANCE");
   const [actions, params] = v4(b.inputs[1]);
   assert.equal(actions, "0x060b0f", "SWAP_EXACT_IN_SINGLE, SETTLE, TAKE_ALL");
   const [settleCur, settleAmt, payerIsUser] = decodeAbiParameters([{ type: "address" }, { type: "uint256" }, { type: "bool" }], params[1]);
-  assert.deepEqual([settleCur, settleAmt, payerIsUser], [WH, 0n, false], "the router pays the whole open debt in WHYPE");
+  assert.deepEqual([settleCur, settleAmt, payerIsUser], [WH, one, false], "the router pays exactly the amount in WHYPE");
   assert.deepEqual(ra(params[2]), [TOKEN, 123n], "tokens to the buyer, at least the minimum");
-  assert.deepEqual(ra(b.inputs[2]), ["0x0000000000000000000000000000000000000001", 0n], "leftover WHYPE back to the buyer as HYPE");
   // The swap itself is the same as the WHYPE route's.
   assert.equal(params[0], v4(exactInSwap(key, true, one, 123n).inputs[0])[1][0]);
 

@@ -1,7 +1,7 @@
 import { expect, test, type BrowserContext, type Page, type Request } from "@playwright/test";
 import { createWalletClient, getAddress, parseEther, parseAbi, type Address } from "viem";
 import { fairLaunchFactoryAbi, fairLaunchHookAbi, launchTokenAbi, protocolFeeVaultAbi, protocolLPLockerAbi, vestingVaultAbi } from "../src/lib/abi";
-import { HOLDER, TRADER, erc20, forkTransport, keeperState, rpc, txDiagnostics, warp } from "./chain";
+import { HOLDER, TRADER, anvil, erc20, forkTransport, keeperState, rpc, txDiagnostics, warp } from "./chain";
 import { V4 } from "../src/lib/chain";
 import { injectWallet, permissionRequests, rejectNextTx, sendLog, sentCount, unauthorizeSends } from "./wallet";
 import { runKeeper } from "../scripts/keeper.mjs";
@@ -112,8 +112,17 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     await expect(A.getByRole("heading", { level: 1 })).toContainText("Fork Fair");
   });
 
-  test("buy with native HYPE: one transaction, no wrap, no approvals; the router keeps nothing", async () => {
+  test("buy with native HYPE: one transaction, no wrap, no approvals; stray router balances untouched", async () => {
     await expect(A.getByRole("radio", { name: "HYPE", exact: true })).toBeChecked(); // the default
+    // Someone else's HYPE and WHYPE left in the router: the buy must not hand them to the buyer.
+    const other = createWalletClient({ account: HOLDER, transport: forkTransport() });
+    await rpc.waitForTransactionReceipt({
+      hash: await other.writeContract({ chain: null, address: WHYPE, abi: parseAbi(["function deposit() payable"]), functionName: "deposit", value: parseEther("2") }),
+    });
+    await rpc.waitForTransactionReceipt({
+      hash: await other.writeContract({ chain: null, address: WHYPE, abi: parseAbi(["function transfer(address,uint256) returns (bool)"]), functionName: "transfer", args: [V4.universalRouter, parseEther("2")] }),
+    });
+    await anvil.setBalance({ address: V4.universalRouter, value: parseEther("3") });
     const h0 = await rpc.getBalance({ address: TRADER });
     const sent = await sentCount(A);
     await A.getByLabel("You pay").fill("1");
@@ -124,11 +133,12 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     await expect.poll(() => bal(fair, TRADER)).toBeGreaterThan(0n);
     expect(await sentCount(A)).toBe(sent + 1);
     const spent = h0 - (await rpc.getBalance({ address: TRADER }));
-    expect(spent).toBeGreaterThanOrEqual(parseEther("1")); // 1 HYPE plus gas
+    expect(spent).toBeGreaterThanOrEqual(parseEther("1")); // 1 HYPE plus gas, nothing refunded
     expect(spent).toBeLessThan(parseEther("1.05"));
     expect(await bal(WHYPE, TRADER)).toBe(0n);
-    expect(await bal(WHYPE, V4.universalRouter)).toBe(0n);
-    expect(await rpc.getBalance({ address: V4.universalRouter })).toBe(0n);
+    expect(await bal(WHYPE, V4.universalRouter)).toBe(parseEther("2"));
+    expect(await rpc.getBalance({ address: V4.universalRouter })).toBe(parseEther("3"));
+    await anvil.setBalance({ address: V4.universalRouter, value: 0n }); // the stray WHYPE goes to the next native sell
   });
 
   test("WHYPE still trades as before: Permit2 approvals, then the swap", async () => {
