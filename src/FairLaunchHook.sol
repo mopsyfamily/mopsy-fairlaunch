@@ -25,6 +25,11 @@ interface ISocialFeeCredit {
     function credit(PoolId poolId, uint256 amount) external;
 }
 
+/// The factory names the bonding-curve contract (Dual Launch): the only caller of chargeCurveFee.
+interface IBondingSource {
+    function bonding() external view returns (address);
+}
+
 /// @title FairLaunchHook (MOPSY, mopsy.family)
 /// @notice Uniswap v4 hook for launch pools. Charges a buy fee and a sell fee, always in WHYPE (the only quote
 /// asset it accepts), each fixed per pool at launch to one of the tiers 1%, 2%, 3% or 5% of the trader's gross
@@ -46,6 +51,9 @@ interface ISocialFeeCredit {
 /// `distribute` and `sweepProtocol` (both permissionless) only move already-allocated quote out of the PoolManager.
 /// Only the factory can register and initialize pools with this hook. No owner, no setters, no upgrade path.
 /// The hook never touches liquidity (no liquidity callbacks), so it cannot affect LP principal.
+/// Dual Launch: a bonding launch trades on the BondingCurve contract until it graduates into its pool. Its pool is
+/// registered here at launch, and each curve trade's fee is handed in through `chargeCurveFee` and booked exactly like
+/// a pool swap's fee, so distribution, holder rewards, GitHub credits and the protocol sweep work the same.
 contract FairLaunchHook is IHooks, IUnlockCallback {
     using PoolIdLibrary for PoolKey;
     using SafeCast for uint256;
@@ -118,6 +126,7 @@ contract FairLaunchHook is IHooks, IUnlockCallback {
     error NotRegistered();
     error HookNotImplemented();
     error PartialFill();
+    error OnlyBonding();
 
     constructor(IPoolManager poolManager_, address factory_, address whype_, address protocolVault_) {
         if (whype_.code.length == 0) revert InvalidConfig();
@@ -265,14 +274,20 @@ contract FairLaunchHook is IHooks, IUnlockCallback {
     ) private returns (uint256 fee) {
         fee = _fee(c, zeroForOne, amount, exactOut);
         if (fee == 0) return 0;
+        Currency quote = c.quoteIs0 ? key.currency0 : key.currency1;
+        poolManager.mint(address(this), quote.toId(), fee);
+        _account(id, c, fee, zeroForOne == c.quoteIs0);
+    }
+
+    /// Books a fee already held as this hook's WHYPE claims: the protocol part, the creator side, holders and the
+    /// share recipient. Shared by pool swaps (_take) and bonding-curve trades (chargeCurveFee).
+    function _account(PoolId id, PoolConfig storage c, uint256 fee, bool isBuy) private {
         // The holder share is streamed by the token over time (LaunchToken.REWARD_DURATION), so balances borrowed
         // for this transaction, from the PoolManager or anywhere else, earn nothing from it. Holders are credited
         // on every route, including multi-hop and pay-first ones.
-        Currency quote = c.quoteIs0 ? key.currency0 : key.currency1;
-        poolManager.mint(address(this), quote.toId(), fee);
         // Protocol part: 0.4% of the gross quote whatever the tier, taken as the same fraction of the fee so it works
         // for exact-out (grossed-up) fees too and can never exceed it. Rounds down; the wei goes to the creator side.
-        uint256 protocol = fee * PROTOCOL_FEE_BPS / _bps(c, zeroForOne);
+        uint256 protocol = fee * PROTOCOL_FEE_BPS / (isBuy ? c.buyFeeBps : c.sellFeeBps);
         pendingProtocol += protocol;
         uint256 creatorSide = fee - protocol;
         Pending memory pend = _pending[id];
@@ -288,7 +303,21 @@ contract FairLaunchHook is IHooks, IUnlockCallback {
             pend.holders += toHolders.toUint128();
         }
         _pending[id] = pend;
-        emit FeeTaken(id, zeroForOne == c.quoteIs0, fee, protocol);
+        emit FeeTaken(id, isBuy, fee, protocol);
+    }
+
+    /// @notice Dual Launch: a bonding-curve trade's fee, `fee` WHYPE taken from the bonding contract (the only allowed
+    /// caller) and booked for the launch's pool exactly like a pool swap's fee. Before graduation the pool exists only
+    /// as a registered key, so the fee is turned into this hook's WHYPE claims, the same form `distribute` and
+    /// `sweepProtocol` pay out from.
+    function chargeCurveFee(PoolId id, uint256 fee, bool isBuy) external {
+        if (msg.sender != IBondingSource(factory).bonding()) revert OnlyBonding();
+        PoolConfig storage c = _configs[id];
+        if (c.launchToken == address(0)) revert NotRegistered();
+        if (fee == 0) return;
+        IERC20(whype).safeTransferFrom(msg.sender, address(this), fee);
+        poolManager.unlock(abi.encode(Currency.wrap(whype), fee, address(0))); // to = 0: deposit as claims
+        _account(id, c, fee, isBuy);
     }
 
     /// The fee is always `bps` of the trader's gross quote amount. Exact-in amounts (and exact-in sell output) are
@@ -355,6 +384,14 @@ contract FairLaunchHook is IHooks, IUnlockCallback {
 
     function unlockCallback(bytes calldata data) external onlyPoolManager returns (bytes memory) {
         (Currency quote, uint256 amount, address to) = abi.decode(data, (Currency, uint256, address));
+        if (to == address(0)) {
+            // A bonding-curve fee: settle the WHYPE this hook holds into the PoolManager as this hook's claims.
+            poolManager.sync(quote);
+            IERC20(Currency.unwrap(quote)).safeTransfer(address(poolManager), amount);
+            poolManager.settle();
+            poolManager.mint(address(this), quote.toId(), amount);
+            return "";
+        }
         poolManager.burn(address(this), quote.toId(), amount);
         poolManager.take(quote, to, amount);
         return "";

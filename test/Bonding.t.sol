@@ -1,0 +1,500 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.26;
+
+import {Test} from "forge-std/Test.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+import {IERC721} from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
+import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
+import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
+import {PoolId} from "@uniswap/v4-core/src/types/PoolId.sol";
+import {ForkBase, IWHYPE} from "./Base.t.sol";
+import {FairLaunchFactory} from "../src/FairLaunchFactory.sol";
+import {FairLaunchHook} from "../src/FairLaunchHook.sol";
+import {BondingCurve} from "../src/BondingCurve.sol";
+import {BondingCurveMath as B} from "../src/BondingCurveMath.sol";
+import {LaunchToken} from "../src/LaunchToken.sol";
+import {Elysium} from "../src/Elysium.sol";
+
+/// Shared setup for bonding launches on the Elysium fork: a fresh reference start market cap of 50 WHYPE.
+abstract contract BondingBase is ForkBase {
+    using StateLibrary for IPoolManager;
+
+    uint256 constant REF = 50 ether;
+    IERC20 whype = IERC20(Elysium.WHYPE);
+    BondingCurve bonding;
+
+    function setUp() public virtual override {
+        super.setUp();
+        bonding = factory.bonding();
+        vm.prank(owner);
+        factory.setRefStartMcap(REF);
+    }
+
+    function _bondingParams() internal view returns (FairLaunchFactory.LaunchParams memory p) {
+        p = _params(Elysium.WHYPE);
+        p.startTick = 0;
+    }
+
+    function _launchBonding(FairLaunchFactory.LaunchParams memory p) internal returns (uint256 id, address token) {
+        vm.prank(creator);
+        (id, token,) = factory.launchBonding(p);
+    }
+
+    function _buy(address who, address token, uint256 hype) internal returns (uint256 out) {
+        vm.deal(who, who.balance + hype);
+        vm.prank(who);
+        out = bonding.buy{value: hype}(token, 0, 0, block.timestamp);
+    }
+
+    function _sell(address who, address token, uint256 amount, bool unwrap) internal returns (uint256 out) {
+        vm.startPrank(who);
+        IERC20(token).approve(address(bonding), amount);
+        out = bonding.sell(token, amount, 0, block.timestamp, unwrap);
+        vm.stopPrank();
+    }
+
+    function _hookClaims() internal view returns (uint256) {
+        return pm.balanceOf(address(hook), uint256(uint160(Elysium.WHYPE)));
+    }
+
+    /// The bonding contract's books for one launch match its balances and the curve.
+    function _assertBooks(address token) internal view {
+        BondingCurve.Sale memory s = bonding.saleOf(token);
+        if (s.state == bonding.GRADUATED()) return;
+        assertEq(IERC20(token).balanceOf(address(bonding)), s.supply - (s.curve.t0 - s.t), "tokens held = unsold");
+        assertGe(whype.balanceOf(address(bonding)), bonding.totalReserves(), "WHYPE covers every reserve");
+        assertGe(s.t, s.curve.tGrad, "never past graduation");
+    }
+}
+
+contract BondingLaunchForkTest is BondingBase {
+    using StateLibrary for IPoolManager;
+
+    function test_launchBonding_putsTheWholeSupplyOnTheCurve() public {
+        (uint256 id, address token) = _launchBonding(_bondingParams());
+        FairLaunchFactory.Launch memory l = factory.getLaunch(id);
+        assertTrue(l.bonding);
+        assertFalse(l.pureFair);
+        assertEq(l.positionId, 0, "no pool position before graduation");
+        assertEq(IERC20(token).balanceOf(address(bonding)), SUPPLY);
+        assertEq(IERC20(token).balanceOf(address(factory)), 0);
+        BondingCurve.Sale memory s = bonding.saleOf(token);
+        B.Curve memory c = B.init(SUPPLY, REF);
+        assertEq(s.curve.q0, c.q0);
+        assertEq(s.curve.t0, c.t0);
+        assertEq(s.curve.tGrad, c.tGrad);
+        assertEq(s.state, bonding.TRADING());
+        assertEq(PoolId.unwrap(hook.poolOf(token)), PoolId.unwrap(l.poolId), "fees registered with the hook");
+        // The curve holds the unsold supply: excluded from holder rewards.
+        assertTrue(LaunchToken(token).isExcluded(address(bonding)));
+    }
+
+    function test_launchBonding_refusals() public {
+        FairLaunchFactory.LaunchParams memory p = _bondingParams();
+        p.totalSupply = SUPPLY - 1;
+        vm.expectRevert(FairLaunchFactory.BadSupply.selector);
+        _launchBonding(p);
+        p = _bondingParams();
+        p.startTick = 200;
+        vm.expectRevert(FairLaunchFactory.BadTick.selector);
+        _launchBonding(p);
+        p = _bondingParams();
+        p.quote = Elysium.quoteAssets()[1] == Elysium.WHYPE ? Elysium.quoteAssets()[0] : Elysium.quoteAssets()[1];
+        vm.expectRevert(FairLaunchFactory.QuoteNotAllowed.selector);
+        _launchBonding(p);
+        // A stale reference stops bonding launches; Direct launches are unaffected.
+        vm.warp(block.timestamp + factory.REF_MAX_AGE() + 1);
+        vm.expectRevert(FairLaunchFactory.StaleRef.selector);
+        _launchBonding(_bondingParams());
+        _launch(_params(Elysium.WHYPE));
+    }
+
+    function test_refStartMcap_ownerOnlyAndBounded() public {
+        vm.prank(eve);
+        vm.expectRevert();
+        factory.setRefStartMcap(REF);
+        vm.startPrank(owner);
+        vm.expectRevert(FairLaunchFactory.BadRef.selector);
+        factory.setRefStartMcap(1e16 - 1);
+        vm.expectRevert(FairLaunchFactory.BadRef.selector);
+        factory.setRefStartMcap(1e24 + 1);
+        // At most 2x per update.
+        vm.expectRevert(FairLaunchFactory.BadRef.selector);
+        factory.setRefStartMcap(REF * 2 + 1);
+        vm.expectRevert(FairLaunchFactory.BadRef.selector);
+        factory.setRefStartMcap(REF / 2 - 1);
+        factory.setRefStartMcap(REF * 2);
+        factory.setRefStartMcap(REF);
+        factory.setRefStartMcap(REF / 2);
+        vm.stopPrank();
+        assertEq(factory.refStartMcap(), REF / 2);
+    }
+
+    function test_noRefSet_refuses() public {
+        // A factory whose owner never set the reference (fresh deployment) refuses bonding launches.
+        vm.store(address(factory), bytes32(_refSlot()), 0);
+        vm.expectRevert(FairLaunchFactory.StaleRef.selector);
+        _launchBonding(_bondingParams());
+    }
+
+    function _refSlot() internal view returns (uint256 slot) {
+        // Find refStartMcap's slot by its value.
+        for (slot = 0; slot < 20; ++slot) {
+            if (uint256(vm.load(address(factory), bytes32(slot))) == REF) return slot;
+        }
+        revert("slot not found");
+    }
+
+    function test_buyNative_feeToHook_tokensToBuyer() public {
+        (uint256 id, address token) = _launchBonding(_bondingParams());
+        PoolId pid = factory.getLaunch(id).poolId;
+        (uint256 quoted, uint256 spent) = bonding.quoteBuy(token, 1 ether);
+        uint256 fees0 = _fees(pid);
+        uint256 claims0 = _hookClaims();
+        uint256 out = _buy(alice, token, 1 ether);
+        assertEq(out, quoted);
+        assertEq(spent, 1 ether);
+        assertEq(IERC20(token).balanceOf(alice), out);
+        uint256 fee = 1 ether * 200 / 10_000;
+        assertEq(_fees(pid) - fees0, fee, "the buy fee is booked by the hook");
+        assertEq(_hookClaims() - claims0, fee, "and held as its WHYPE claims");
+        assertEq(bonding.totalReserves(), 1 ether - fee, "reserves hold only what moved the curve");
+        assertEq(whype.balanceOf(address(bonding)), bonding.totalReserves(), "no fee stays in the curve");
+        (uint256 q0,,) = _curve(token);
+        assertEq(bonding.saleOf(token).q - q0, 1 ether - fee);
+        _assertBooks(token);
+    }
+
+    function test_buyWithWhype_andSellBothWays() public {
+        (uint256 id, address token) = _launchBonding(_bondingParams());
+        PoolId pid = factory.getLaunch(id).poolId;
+        _fundWhype(bob, 2 ether);
+        vm.startPrank(bob);
+        whype.approve(address(bonding), 2 ether);
+        uint256 out = bonding.buy(token, 2 ether, 0, block.timestamp);
+        vm.stopPrank();
+        assertEq(whype.balanceOf(bob), 0);
+
+        uint256 quoted = bonding.quoteSell(token, out / 2);
+        uint256 fees0 = _fees(pid);
+        uint256 got = _sell(bob, token, out / 2, false);
+        assertEq(got, quoted);
+        assertEq(whype.balanceOf(bob), got, "paid in WHYPE");
+        uint256 gross = got * 10_000 / (10_000 - 300);
+        assertApproxEqAbs(_fees(pid) - fees0, gross - got, 1, "sell fee to the hook");
+
+        uint256 hype0 = bob.balance;
+        uint256 got2 = _sell(bob, token, out - out / 2, true);
+        assertEq(bob.balance - hype0, got2, "paid in native HYPE");
+        assertEq(IERC20(token).balanceOf(bob), 0);
+        assertLt(got + got2, 2 ether, "a round trip never profits");
+        _assertBooks(token);
+    }
+
+    function test_slippageAndDeadline() public {
+        (, address token) = _launchBonding(_bondingParams());
+        (uint256 quoted,) = bonding.quoteBuy(token, 1 ether);
+        vm.deal(alice, 3 ether);
+        vm.startPrank(alice);
+        vm.expectRevert(BondingCurve.Slippage.selector);
+        bonding.buy{value: 1 ether}(token, 0, quoted + 1, block.timestamp);
+        vm.expectRevert(BondingCurve.Expired.selector);
+        bonding.buy{value: 1 ether}(token, 0, 0, block.timestamp - 1);
+        vm.expectRevert(BondingCurve.BadValue.selector);
+        bonding.buy{value: 1 ether}(token, 2 ether, 0, block.timestamp);
+        uint256 out = bonding.buy{value: 1 ether}(token, 0, quoted, block.timestamp);
+        IERC20(token).approve(address(bonding), out);
+        uint256 q = bonding.quoteSell(token, out);
+        vm.expectRevert(BondingCurve.Slippage.selector);
+        bonding.sell(token, out, q + 1, block.timestamp, false);
+        vm.expectRevert(BondingCurve.Expired.selector);
+        bonding.sell(token, out, 0, block.timestamp - 1, false);
+        vm.stopPrank();
+        // Nothing to sell back that was never bought; unknown tokens don't trade.
+        vm.prank(eve);
+        vm.expectRevert(B.SellTooLarge.selector);
+        bonding.sell(token, 2 * SUPPLY, 0, block.timestamp, false);
+        vm.deal(eve, 1 ether);
+        vm.prank(eve);
+        vm.expectRevert(BondingCurve.NotTrading.selector);
+        bonding.buy{value: 1 ether}(address(0xBEEF), 0, 0, block.timestamp);
+    }
+
+    function test_onlyFactoryOpens_onlyBondingCharges_onlyBondingGraduates() public {
+        vm.expectRevert(BondingCurve.OnlyFactory.selector);
+        bonding.open(address(1), 0, PoolId.wrap(0), SUPPLY, REF, 200, 200);
+        vm.expectRevert(FairLaunchHook.OnlyBonding.selector);
+        hook.chargeCurveFee(PoolId.wrap(0), 1, true);
+        vm.expectRevert(FairLaunchFactory.OnlyBonding.selector);
+        factory.graduateBonding(0, 1, 1);
+        vm.expectRevert(BondingCurve.OnlySelf.selector);
+        bonding.graduateFrom(address(1));
+        vm.expectRevert(BondingCurve.NotPending.selector);
+        bonding.graduate(address(1));
+    }
+
+    function test_graduation_atomic_lockedAtTheCurvePrice() public {
+        (uint256 id, address token) = _launchBonding(_bondingParams());
+        _buy(alice, token, 10 ether);
+        BondingCurve.Sale memory before = bonding.saleOf(token);
+        (uint256 needOut, uint256 needSpent) = bonding.quoteBuy(token, 1_000 ether);
+        uint256 hype0 = bob.balance + 1_000 ether;
+        uint256 out = _buy(bob, token, 1_000 ether);
+        assertEq(out, needOut);
+        assertEq(out, before.t - before.curve.tGrad, "takes exactly the tokens left");
+        assertEq(hype0 - bob.balance, needSpent, "refunded everything it didn't need");
+
+        BondingCurve.Sale memory s = bonding.saleOf(token);
+        assertEq(s.state, bonding.GRADUATED());
+        assertEq(bonding.totalReserves(), 0, "every reserve moved to the pool");
+        FairLaunchFactory.Launch memory l = factory.getLaunch(id);
+        (uint256 lpT, uint256 lpQ) = B.graduationLiquidity(s.curve, SUPPLY, s.q);
+        assertEq(l.liquidityTokens + l.burnedDust, lpT, "every pool token accounted for");
+        assertLt(l.burnedDust, 1e12, "dust only");
+        assertGt(l.positionId, 0);
+        assertEq(
+            IERC721(address(posm)).ownerOf(l.positionId), address(locker), "position owned by the permanent locker"
+        );
+        assertEq(posm.getPositionLiquidity(l.positionId), l.liquidity);
+        assertEq(IERC20(token).balanceOf(address(bonding)), 0);
+        assertEq(IERC20(token).balanceOf(address(factory)), 0);
+        assertEq(whype.balanceOf(address(factory)), 0);
+        // Opens at the curve's last price (quote per token).
+        (uint160 sqrtP,,,) = pm.getSlot0(l.poolId);
+        uint256 curvePriceX = Math.mulDiv(s.q, 1e36, s.t);
+        uint256 poolPriceX = token < Elysium.WHYPE
+            ? Math.mulDiv(uint256(sqrtP) * uint256(sqrtP), 1e36, 1 << 192)
+            : Math.mulDiv(1e36, 1 << 192, uint256(sqrtP) * uint256(sqrtP));
+        assertApproxEqRel(poolPriceX, curvePriceX, 1e10, "no price jump at graduation");
+        assertApproxEqRel(Math.mulDiv(lpQ, 1e36, lpT), curvePriceX, 1e10);
+
+        // The curve is closed; trading continues in the pool with the same fees.
+        vm.deal(alice, 1 ether);
+        vm.prank(alice);
+        vm.expectRevert(BondingCurve.NotTrading.selector);
+        bonding.buy{value: 1 ether}(token, 0, 0, block.timestamp);
+        _fundWhype(carol(), 1 ether);
+        uint256 f0 = _fees(l.poolId);
+        _swap(carol(), id, true, -1 ether);
+        assertGt(IERC20(token).balanceOf(carol()), 0);
+        assertEq(_fees(l.poolId) - f0, 1 ether * 200 / 10_000, "pool buys pay the same tier to the hook");
+        // And holders can sell into the pool.
+        _swap(alice, id, false, -int256(IERC20(token).balanceOf(alice) / 2));
+    }
+
+    function carol() internal returns (address) {
+        return makeAddr("carol");
+    }
+
+    /// If graduation fails inside the buy, the buy still settles and anyone can graduate afterwards.
+    function test_graduationFallback_pendingThenPermissionless() public {
+        (uint256 id, address token) = _launchBonding(_bondingParams());
+        vm.mockCallRevert(
+            address(factory), abi.encodeWithSelector(FairLaunchFactory.graduateBonding.selector), "forced"
+        );
+        uint256 out = _buy(bob, token, 1_000 ether);
+        assertGt(out, 0);
+        assertEq(bonding.saleOf(token).state, bonding.PENDING());
+        assertEq(IERC20(token).balanceOf(bob), out, "the buy settled");
+        // Nobody can trade the curve while it waits; nothing is lost.
+        vm.deal(alice, 1 ether);
+        vm.prank(alice);
+        vm.expectRevert(BondingCurve.NotTrading.selector);
+        bonding.buy{value: 1 ether}(token, 0, 0, block.timestamp);
+        _assertBooks(token);
+        vm.clearMockedCalls();
+        vm.prank(eve); // anyone
+        bonding.graduate(token);
+        assertEq(bonding.saleOf(token).state, bonding.GRADUATED());
+        assertGt(factory.getLaunch(id).positionId, 0);
+        vm.expectRevert(BondingCurve.NotPending.selector);
+        bonding.graduate(token);
+    }
+
+    /// The graduating buy with any gas limit: it reverts whole, or settles with the launch graduated or pending, and a
+    /// pending launch always graduates afterwards. Also measures the graduating buy against the block gas limit.
+    function test_graduatingBuy_anyGas_neverStuck() public {
+        (, address token) = _launchBonding(_bondingParams());
+        vm.deal(bob, 2_000 ether);
+        uint256 g = gasleft();
+        uint256 snap = vm.snapshotState();
+        vm.prank(bob);
+        bonding.buy{value: 1_000 ether}(token, 0, 0, block.timestamp);
+        uint256 full = g - gasleft();
+        // With --isolate the buy runs as its own transaction (cold storage): the figure a real graduating buy pays.
+        emit log_named_uint("graduating buy gas (last call)", vm.lastCallGas().gasTotalUsed);
+        emit log_named_uint("graduating buy gas (warm fork)", full);
+        emit log_named_uint("block gas limit", block.gaslimit);
+        assertLt(full, block.gaslimit, "fits a block");
+        assertLt(full, 3_000_000);
+        assertEq(bonding.saleOf(token).state, bonding.GRADUATED());
+
+        uint256 pendings;
+        for (uint256 gasLimit = 150_000; gasLimit < full + 200_000; gasLimit += 25_000) {
+            vm.revertToState(snap);
+            snap = vm.snapshotState();
+            vm.prank(bob);
+            try bonding.buy{value: 1_000 ether, gas: gasLimit}(token, 0, 0, block.timestamp) {
+                uint8 state = bonding.saleOf(token).state;
+                assertTrue(
+                    state == bonding.GRADUATED() || state == bonding.PENDING(), "settled buy leaves no stuck curve"
+                );
+                if (state == bonding.PENDING()) {
+                    ++pendings;
+                    bonding.graduate(token);
+                    assertEq(bonding.saleOf(token).state, bonding.GRADUATED());
+                }
+            } catch {
+                assertEq(bonding.saleOf(token).state, bonding.TRADING(), "a failed buy changes nothing");
+            }
+        }
+        emit log_named_uint("gas limits that left graduation pending", pendings);
+    }
+
+    /// The creator's launch buy goes through the curve, with the same 10% cap and lock as Direct.
+    function test_creatorBuy_throughTheCurve_cappedAndLocked() public {
+        FairLaunchFactory.LaunchParams memory p = _bondingParams();
+        p.lockBps = 5_000;
+        p.lockDuration = 30 days;
+        vm.deal(creator, 100 ether);
+        vm.prank(creator);
+        (uint256 id, address token, uint256 bought) = factory.launchBonding{value: 1 ether}(p);
+        FairLaunchFactory.Launch memory l = factory.getLaunch(id);
+        assertEq(l.initialBuyTokens, bought);
+        assertEq(l.lockedTokens, bought / 2);
+        assertEq(IERC20(token).balanceOf(creator), bought - bought / 2);
+        assertEq(IERC20(token).balanceOf(address(factory.vault())), bought / 2);
+        _assertBooks(token);
+        // Over 10% of supply: refused whole.
+        vm.prank(creator);
+        vm.expectRevert(FairLaunchFactory.BuyTooLarge.selector);
+        factory.launchBonding{value: 20 ether}(_bondingParams());
+    }
+
+    /// A GitHub recipient on a bonding launch: its share of curve fees is booked exactly as for pool fees.
+    function test_githubShare_onCurveFees() public {
+        FairLaunchFactory.LaunchParams memory p = _bondingParams();
+        p.rewardBps = 0;
+        p.shareKind = 1;
+        p.shareSocialId = 12345;
+        p.shareBps = 10_000;
+        (uint256 id, address token) = _launchBonding(p);
+        PoolId pid = factory.getLaunch(id).poolId;
+        _buy(alice, token, 5 ether);
+        uint256 fee = 5 ether * 200 / 10_000;
+        uint256 protocol = fee * 40 / 200;
+        assertEq(hook.pendingShareFees(pid), fee - protocol, "all of the creator side to the GitHub account");
+    }
+
+    /// Direct launches are untouched by Dual Launch.
+    function test_directLaunch_unchanged() public {
+        (uint256 id,) = _launch(_params(Elysium.WHYPE));
+        FairLaunchFactory.Launch memory l = factory.getLaunch(id);
+        assertFalse(l.bonding);
+        assertTrue(l.pureFair);
+        assertGt(l.positionId, 0);
+        assertEq(IERC721(address(posm)).ownerOf(l.positionId), address(locker));
+    }
+
+    function _curve(address token) internal view returns (uint256 q0, uint256 t0, uint256 tGrad) {
+        BondingCurve.Sale memory s = bonding.saleOf(token);
+        return (s.curve.q0, s.curve.t0, s.curve.tGrad);
+    }
+
+    function testFuzz_buyThenSell_neverProfits_feesBooked(uint256 pre, uint256 amount) public {
+        (uint256 id, address token) = _launchBonding(_bondingParams());
+        PoolId pid = factory.getLaunch(id).poolId;
+        pre = bound(pre, 0, 80 ether);
+        if (pre != 0) _buy(bob, token, pre);
+        amount = bound(amount, 1e9, 60 ether);
+        if (bonding.saleOf(token).state != bonding.TRADING()) return;
+        uint256 f0 = _fees(pid);
+        uint256 out = _buy(alice, token, amount);
+        if (bonding.saleOf(token).state != bonding.TRADING()) return;
+        uint256 back = _sell(alice, token, out, true);
+        assertLe(back, amount, "never profits");
+        assertGe(_fees(pid) - f0, amount * 200 / 10_000, "at least the buy fee was booked");
+        _assertBooks(token);
+    }
+}
+
+/// Random buys and sells, native and WHYPE, from several traders on one bonding launch, through graduation.
+contract BondingHandler is Test {
+    BondingCurve public immutable bonding;
+    address public immutable token;
+    IERC20 immutable whype;
+    address[3] traders = [address(0xA11CE), address(0xB0B), address(0xCA401)];
+    uint256 public calls;
+
+    constructor(BondingCurve b, address t) {
+        bonding = b;
+        token = t;
+        whype = IERC20(b.whype());
+    }
+
+    function buy(uint256 who, uint256 amount, bool native) external {
+        if (bonding.saleOf(token).state != bonding.TRADING()) return;
+        address a = traders[who % 3];
+        amount = bound(amount, 1e12, 8 ether);
+        vm.deal(a, amount);
+        vm.startPrank(a);
+        if (native) {
+            bonding.buy{value: amount}(token, 0, 0, block.timestamp);
+        } else {
+            IWHYPE(address(whype)).deposit{value: amount}();
+            whype.approve(address(bonding), amount);
+            bonding.buy(token, amount, 0, block.timestamp);
+        }
+        vm.stopPrank();
+        calls++;
+    }
+
+    function sell(uint256 who, uint256 amount, bool unwrap) external {
+        if (bonding.saleOf(token).state != bonding.TRADING()) return;
+        address a = traders[who % 3];
+        uint256 bal = IERC20(token).balanceOf(a);
+        if (bal == 0) return;
+        amount = bound(amount, 1, bal);
+        vm.startPrank(a);
+        IERC20(token).approve(address(bonding), amount);
+        bonding.sell(token, amount, 0, block.timestamp, unwrap);
+        vm.stopPrank();
+        calls++;
+    }
+}
+
+contract BondingInvariantForkTest is BondingBase {
+    BondingHandler handler;
+    address token;
+    uint256 k0;
+
+    function setUp() public override {
+        super.setUp();
+        (, token) = _launchBonding(_bondingParams());
+        handler = new BondingHandler(bonding, token);
+        BondingCurve.Sale memory s = bonding.saleOf(token);
+        k0 = s.q * s.t;
+        targetContract(address(handler));
+    }
+
+    function afterInvariant() public view {
+        assertGe(handler.calls(), 10, "the run traded");
+    }
+
+    /// forge-config: default.invariant.runs = 24
+    /// forge-config: default.invariant.depth = 40
+    function invariant_reservesSeparateAndSolvent() public view {
+        BondingCurve.Sale memory s = bonding.saleOf(token);
+        if (s.state == bonding.GRADUATED()) {
+            assertEq(bonding.totalReserves(), 0);
+            assertEq(IERC20(token).balanceOf(address(bonding)), 0);
+            return;
+        }
+        assertEq(s.state, bonding.TRADING(), "never pending without a forced failure");
+        assertEq(bonding.totalReserves(), s.q - s.curve.q0, "reserves = real quote on the curve");
+        assertEq(whype.balanceOf(address(bonding)), bonding.totalReserves(), "fees never stay with the reserves");
+        assertGe(s.q * s.t, k0, "q*t never falls");
+        _assertBooks(token);
+    }
+}

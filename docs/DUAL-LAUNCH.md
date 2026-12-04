@@ -1,7 +1,7 @@
 # MOPSY Dual Launch: Direct and Bonding
 
-Status: **Stage 1 of 4.** The curve math, its tests and this design are done. No launch path, contract deployment or
-UI change uses them yet.
+Status: **Stage 2 of 4.** The curve math (Stage 1) and the contracts (Stage 2) are done and tested on an Elysium fork.
+Nothing is deployed, and the app doesn't use them yet (Stage 3).
 
 ## What the creator chooses
 
@@ -81,16 +81,79 @@ A constant-product curve on **virtual reserves** (q, t), with price = q / t:
   - the refusal to price without a validated quote price;
   - exact pricing at any quote price, sub-cent included.
 
-## Bonding mode: graduation (Stage 2)
+## Bonding mode: the contracts (Stage 2)
 
-Graduation happens atomically, inside the buy that reaches it:
-- the factory creates the MOPSY-hooked v4 pool, initialized at the curve's last price;
-- it mints one **full-range, two-sided** position from the tokens and quote the curve holds for it;
-- that position goes to the **ProtocolLPLocker**: locked forever, with its LP fees going to the protocol (v2,
-  unchanged);
-- rounding dust is burned (tokens) or sent to the protocol fee vault (quote).
+**`src/BondingCurve.sol`**, created by the factory in its constructor (like the locker and the vesting vault):
+- **Holds** every bonding launch's supply and its real quote. `totalReserves` is the WHYPE all curves hold, and the
+  contract's WHYPE balance never falls below it.
+- **`buy(token, amountIn, minOut, deadline)`:**
+  - pays in native HYPE (msg.value, wrapped automatically) or WHYPE;
+  - the fee is the launch's buy tier of what is spent;
+  - the buy that reaches graduation takes exactly the tokens left, pays only for those plus their fee, and gets the
+    rest back in what it paid with.
+- **`sell(token, tokensIn, minOut, deadline, unwrap)`:** pays out WHYPE, or native HYPE when `unwrap`. The fee is the
+  sell tier of the quote paid out, and `minOut` is checked after it.
+- **Every trade:** a deadline, slippage limit, and reentrancy guard; quotes come from `quoteBuy` and `quoteSell`.
 
-After graduation, trading moves to the pool with the same hook, fees and split, and native HYPE routes (v2).
+**Fees go through the hook, not around it.**
+- Each curve trade hands its fee to the hook at once, through `FairLaunchHook.chargeCurveFee`. Only the bonding
+  contract can call it.
+- The hook turns the WHYPE into its PoolManager claims and books it with the same code as a pool swap's fee:
+  - the 0.4% protocol part;
+  - the creator wallet;
+  - holder rewards through `notifyReward`;
+  - the GitHub share through the social vault.
+- So `LaunchToken` and `SocialFeeVault` need no change. `distribute`, `sweepProtocol`, the keeper and GitHub claims
+  work as they do for pools.
+- The curve never holds a fee, so its reserves are only ever the curve's.
+
+**Start market cap: the owner's reference, exactly.**
+- The factory stores `refStartMcap` in WHYPE wei. The owner sets it to $3,000 from a validated HYPE/USD price.
+- **Bounds:** 0.01 to 1,000,000 WHYPE, and at most 2x up or down per update.
+- **Staleness:** bonding launches are refused when it is unset or older than 7 days. Direct launches are unaffected.
+- **No creator input.** This is stricter than the ±10% band proposed: a creator can't choose a cheaper or dearer start.
+  In Stage 3 the app will warn when the reference is more than a few percent off the live price.
+- **Supply:** fixed at 1B (`BONDING_SUPPLY`). The quote is WHYPE only.
+
+**Graduation is atomic, inside the buy that reaches it:**
+- the curve sends the pool its amounts, from its accounting (`graduationLiquidity`), never from balances;
+- `FairLaunchFactory.graduateBonding` (bonding only) opens the MOPSY-hooked pool at their ratio, which is the curve's
+  last price;
+- it mints one **full-range** position to the **ProtocolLPLocker**: locked forever, its LP fees to the protocol;
+- token dust is burned; any WHYPE left in the factory (a few wei of sizing dust, or donations) goes to the protocol fee
+  vault.
+- Curve trades pay the launch's fee tier but not the pool's 1% LP fee: that starts at graduation, as protocol revenue
+  through the locker.
+
+**Graduation can't freeze a launch.**
+- A graduating buy needs at least 1.5M gas left before it graduates, or it reverts whole. So a low gas limit, by
+  accident or on purpose, can't defer graduation.
+- The buy calls graduation on itself in a try/catch. If graduation still fails, the buy settles and the launch is
+  marked **pending**.
+- Anyone can then call `graduate(token)` to finish it.
+- While pending, the curve doesn't trade and nothing can be lost.
+- Measured on the fork: the graduating buy costs about **1.14M gas** as its own transaction. Elysium's RPC reports a
+  block gas limit of 2^50.
+
+**The creator's launch buy** (msg.value on `launchBonding`) goes through the curve with the same fee, the same 10%
+cap and the same lock options as Direct.
+
+**Tests (`test/Bonding.t.sol`, Elysium fork):**
+- launch, refusals, and reference bounds and age;
+- native and WHYPE buys and sells, with fees booked by the hook and none left in the curve;
+- slippage and deadlines;
+- access control;
+- atomic graduation: exact amounts, the locked position, opening at the curve price, then trading in the pool with the
+  same tier;
+- the forced-failure fallback;
+- the graduating buy at every gas limit from 150k up: it reverts whole or settles graduated (pending only on a real
+  failure, which `graduate` then finishes);
+- the creator's buy, cap and lock;
+- a GitHub share on curve fees;
+- Direct unchanged;
+- a fuzzed round trip;
+- an invariant run (random native and WHYPE buys and sells by three traders, through graduation): reserves equal the
+  curve's real quote, no fee stays in the curve, q·t never falls, every token is accounted for.
 
 ## Direct mode (Stage 3)
 
@@ -108,58 +171,20 @@ The current v2 launch, unchanged on chain: a single-sided v4 position from the o
 - **Trading:** native HYPE trading.
 - **LP and admin:** protocol LP fees through the locker, and the admin and owner controls.
 
-## Stage 2 requirements (from the Stage 1 security review)
+## Decisions taken for Stage 2
 
-An independent review found no exploitable bug in the Stage 1 math. It confirmed:
-- the derivation and that every rounding goes against the trader;
-- the graduation cap and solvency;
-- that the TypeScript matches the contract to the wei;
-- that nobody can pre-initialize the v4 pool, because the hook accepts only the factory, for a registered key.
-
-It set these requirements for Stage 2:
-- **Graduation must never freeze the curve.** Once the curve is near the end, every buy graduates, so a revert there
-  would block all buys. External calls in the trade path must not be able to revert: fees accrue in the bonding
-  contract and recipients pull them. A permissionless `graduate()` is the fallback, and fork tests must show the
-  graduating buy succeeds and fits the chain's block gas limit.
-- **Fee routing needs contract changes, not just calls.**
-  - `LaunchToken.notifyReward` and `SocialFeeVault.credit` accept the hook only.
-  - `LaunchToken`'s excluded set must include the bonding contract, which holds most of the supply. Otherwise it would
-    soak up holder rewards.
-  - The social account must be bound to the pool id at launch, and funds transferred before `credit` is called.
-  - There must be a rule for the holder share when too little is sold for `notifyReward`.
-- **Slippage and deadlines on every curve trade:** `buy(minOut, deadline)` and `sell(minQuoteOut, deadline)`. The fee
-  is charged on the quote actually used, and the rest is refunded.
-- **Pool sizing from internal accounting** (`graduationLiquidity`), never from balances, so donations can't move the
-  opening price. Any excess balance goes to the protocol.
-- **External audit:** the bonding contract, the token and vault changes, and the graduation path.
-
-## Decisions needed before Stage 2
-
-1. **Fee routing on the curve.** Before graduation there is no v4 pool, so the hook can't collect fees.
-   - **Proposed:** the bonding contract applies the same split at trade time.
-     - 0.4% to the protocol fee vault;
-     - the creator wallet part transferred directly;
-     - the holder part through `LaunchToken.notifyReward`;
-     - the GitHub part to the social vault.
-   - **Contract change this needs:** `SocialFeeVault.credit` accepts the hook only today. It would also accept the
-     bonding contract, fixed at deployment.
-2. **Quote assets.** The hook refuses any quote but WHYPE: protocol revenue is WHYPE-only. More verified Elysium assets
-   and the MOPSY token need per-asset protocol-fee handling and a validated USD price for each.
-   - **Proposed:** WHYPE only in this work.
-   - **The MOPSY token:** behind an owner switch, after its deployment and verification.
-3. **On-chain bounds for the start market cap.** The app prices $3,000 from USD, but a direct contract call could pass
-   any value, and a fixed range goes stale as HYPE moves.
-   - **Proposed:** the factory stores an owner-set reference start market cap (in HYPE) and accepts the caller's value
-     only within a small band (e.g. ±10%).
-   - **Supply:** the factory enforces the fixed 1B on chain.
-4. **Graduation gas.** The graduating buyer pays it: pool creation, the mint and locking, roughly 1M gas. The app
-   warns on that buy.
+1. **Fee routing:** through the hook (above), not by the curve paying recipients itself. Same split, no change to the
+   token or vaults.
+2. **Quote assets:** WHYPE only. The curve takes its quote from the hook, so another verified asset (Kinetiq, the MOPSY
+   token) needs the hook's per-asset protocol fee and a validated USD price first.
+3. **Start market cap:** the owner's reference exactly, bounded and refused when stale (above).
+4. **Graduation gas:** the graduating buyer pays it (about 1.14M), with the permissionless fallback.
 
 ## Stages
 
-1. **Done here:** the math, the app mirror, tests and this design.
-2. **Contracts:** the bonding contract (buy, sell, fees, graduation), the factory mode switch, the vault's crediting
-   change, and Foundry unit, fuzz, invariant and fork tests.
+1. **Done:** the math, the app mirror, tests and this design.
+2. **Done:** the bonding contract (buy, sell, fees, graduation), the factory's bonding mode, the hook's curve-fee entry,
+   and Foundry unit, fuzz, invariant and fork tests.
 3. **App:** the simplified wizard (mode, fixed pricing), curve trading with native HYPE, graduation, Direct
    auto-pricing, and fork E2E.
 4. **Review:** an independent security review, fixes, and the full suites.

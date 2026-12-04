@@ -9,6 +9,7 @@ import {FairLaunchHook} from "../src/FairLaunchHook.sol";
 import {ProtocolLPLocker} from "../src/ProtocolLPLocker.sol";
 import {SocialFeeVault} from "../src/SocialFeeVault.sol";
 import {VestingVault} from "../src/VestingVault.sol";
+import {BondingCurve} from "../src/BondingCurve.sol";
 import {ProtocolFeeVault} from "../src/ProtocolFeeVault.sol";
 import {Elysium} from "../src/Elysium.sol";
 
@@ -198,6 +199,8 @@ library DeployChecks {
             );
         }
 
+        _checkBonding(factory, hook, fresh);
+
         // Ownership: the owner is set directly, with no transfer pending.
         require(factory.owner() == owner, "owner: factory owner is not OWNER");
         require(factory.pendingOwner() == address(0), "owner: an ownership transfer is pending");
@@ -225,6 +228,20 @@ library DeployChecks {
             require(social.attester() == roles.attester, "social vault: attester is not ATTESTER");
             require(!social.claimsPaused(), "social vault: claims paused at deployment");
         }
+    }
+
+    /// The bonding curve: this build's code, wired to this factory, hook and WHYPE, and able to pay the hook its fees.
+    function _checkBonding(FairLaunchFactory factory, FairLaunchHook hook, bool fresh) private view {
+        BondingCurve bonding = factory.bonding();
+        require(matchesArtifact(address(bonding), "BondingCurve"), "bytecode: bonding curve differs from this build");
+        require(bonding.factory() == address(factory), "bonding: factory");
+        require(address(bonding.hook()) == address(hook), "bonding: hook");
+        require(bonding.whype() == Elysium.WHYPE, "bonding: whype");
+        require(
+            IERC20Metadata(Elysium.WHYPE).allowance(address(bonding), address(hook)) == type(uint256).max,
+            "bonding: hook allowance"
+        );
+        if (fresh) require(bonding.totalReserves() == 0, "bonding: reserves exist");
     }
 
     /// Runtime code at `at` equals the compiled artifact `name`, except inside the artifact's immutable slots.
