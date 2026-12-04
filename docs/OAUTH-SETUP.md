@@ -55,51 +55,101 @@ Both test keys expire within a minute. It prints `shared store OK at <host>` or 
 
 ## 3. Preview deployment (you run these; they need your Vercel login)
 
-From the repository root, on the commit to test. Vercel's Root Directory is `web`, and the preview is built from a
-clean `git archive`, like production:
+Rehearsed locally with the same settings: a `VERCEL=1`, `VERCEL_ENV=preview` pre-launch build, the real GitHub app
+and the real Upstash database.
+- **Build:** `check:env` passed.
+- **Sign-in:** GitHub sign-in worked, `/claim` showed the sign-in-only view, and claims, look-ups and uploads answered
+  503.
+- **Sign-out:** it wrote its record to Upstash.
+
+Production isn't touched by any step below: none uses `--prod`, and every variable is scoped to **Preview**.
+
+**3.1 Pick the fixed address.** For example `mopsy-oauth-preview.vercel.app`. If step 3.6 says it is taken, pick
+another and update the OAuth app's two URLs to match.
+
+**3.2 Create the preview OAuth app** (section 1, "Preview app" column, with that address). Keep its client ID and
+secret ready; you'll paste each one into a prompt.
+
+**3.3 Sign in to Vercel and link a clean copy of the branch:**
 
 ```powershell
 npx vercel@latest login
 ```
 
 ```powershell
-New-Item -ItemType Directory -Force $env:TEMP\mopsy-preview | Out-Null; git archive --format=tar HEAD | tar -x -C $env:TEMP\mopsy-preview; cd $env:TEMP\mopsy-preview
+$d = "$env:TEMP\mopsy-preview"; Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue; New-Item -ItemType Directory $d | Out-Null; git archive --format=tar origin/feat/v2-oauth-phase3 | tar -x -C $d; cd $d
 ```
 
 ```powershell
 npx vercel@latest link --project modesenyapszn
 ```
 
-Set these for the **Preview** environment only. `vercel env add NAME preview` prompts for each value, so nothing is
-echoed:
+**3.4 Preview-only variables.** Run each command. When asked for a Git branch, leave it empty: the repository isn't
+connected, so the value applies to all previews. Values go in at the prompt (the session secret
+is generated and piped straight in), so none is shown or saved in your shell history.
 
-| Variable | Value |
-|---|---|
-| `MOPSY_PRELAUNCH` | `1` (already set for Preview) |
-| `SOCIAL_SIGNIN_PREVIEW` | `1` |
-| `SOCIAL_SESSION_SECRET` | 48 random bytes, e.g. from `node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"`, pasted straight into the prompt |
-| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | from the **preview** OAuth app |
-| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | only if you used the Upstash console; the Marketplace sets `KV_REST_API_*` itself |
+```powershell
+npx vercel@latest env add SOCIAL_SIGNIN_PREVIEW preview
+```
+
+(type `1` at the prompt)
+
+```powershell
+node -e "process.stdout.write(require('crypto').randomBytes(48).toString('base64'))" | npx vercel@latest env add SOCIAL_SESSION_SECRET preview
+```
+
+```powershell
+npx vercel@latest env add GITHUB_CLIENT_ID preview
+```
+
+```powershell
+npx vercel@latest env add GITHUB_CLIENT_SECRET preview
+```
+
+```powershell
+npx vercel@latest env add UPSTASH_REDIS_REST_URL preview
+```
+
+```powershell
+npx vercel@latest env add UPSTASH_REDIS_REST_TOKEN preview
+```
+
+**What to paste where:**
+- The two GitHub values come from the **preview** OAuth app, not the local one.
+- The two Upstash values can be the database you already tested.
+  - Paste them without quotes.
+  - Production should get its own database later.
+- `MOPSY_PRELAUNCH=1` is already set for Preview.
 
 Leave unset:
 - `ATTESTER_PRIVATE_KEY`, because claims stay closed;
 - `NEXT_PUBLIC_FACTORY`, so there's no trading;
 - every `X_*` variable, because X is deferred.
 
-Then deploy the preview, which is never `--prod`, and give it the fixed alias:
+Check two project settings in Vercel → `modesenyapszn` → Settings:
+- **Environment Variables:** "Automatically expose System Environment Variables" must stay **on** (the default). The
+  production refusal and the shared-store requirement read `VERCEL` and `VERCEL_ENV`.
+- **Deployment Protection:** Vercel Authentication must cover **Preview** deployments.
+
+**3.5 Deploy a preview** (never `--prod`):
 
 ```powershell
 npx vercel@latest deploy
 ```
 
+**3.6 Give it the fixed address**, using the deployment URL the last command printed:
+
 ```powershell
-npx vercel@latest alias set <deployment URL printed above> mopsy-oauth-preview.vercel.app
+npx vercel@latest alias set <deployment URL> mopsy-oauth-preview.vercel.app
 ```
 
 **Safety checks:**
-- Deployment Protection (Vercel Authentication on Preview) keeps the preview behind a Vercel login.
+- Deployment Protection keeps the preview behind your Vercel login.
 - `check:env` fails the build if `SOCIAL_SIGNIN_PREVIEW` is ever set for Production.
-- It also fails a Vercel build that has social settings but no shared store.
+- `check:env` also fails a Vercel build that has social settings but no shared store.
+
+**3.7 Verify** (section 4, "Preview"). Afterwards, you can remove the preview variables with
+`npx vercel@latest env rm NAME preview`. Nothing has to be undone in production.
 
 ## 4. Checks once a credential is in place
 
