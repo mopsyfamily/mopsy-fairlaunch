@@ -4,6 +4,7 @@ pragma solidity 0.8.26;
 import {Test} from "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {IERC721} from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
@@ -112,10 +113,10 @@ contract BondingLaunchForkTest is BondingBase {
     }
 
     function test_refStartMcap_ownerOnlyAndBounded() public {
+        skip(factory.REF_COOLDOWN()); // so only onlyOwner can refuse eve
         vm.prank(eve);
-        vm.expectRevert();
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, eve));
         factory.setRefStartMcap(REF);
-        skip(factory.REF_COOLDOWN());
         vm.startPrank(owner);
         vm.expectRevert(FairLaunchFactory.BadRef.selector);
         factory.setRefStartMcap(1e16 - 1);
@@ -508,6 +509,57 @@ contract BondingLaunchForkTest is BondingBase {
         assertEq(posm.getPositionLiquidity(l.positionId), l.liquidity);
         assertEq(bonding.totalReserves(), 0);
         assertEq(whype.balanceOf(address(factory)), 0);
+    }
+
+    /// Tokens and WHYPE anyone sends the factory before graduation can't block it, on the graduating buy or on a later
+    /// permissionless graduate: extra tokens are burned with the dust, extra WHYPE goes to the protocol vault, and the
+    /// pool gets what the curve put in.
+    /// forge-config: default.fuzz.runs = 16
+    function testFuzz_donationsToTheFactory_neverBlockGraduation(uint256 tokens, uint256 wh, bool pending) public {
+        (uint256 id, address token) = _launchBonding(_bondingParams());
+        uint256 got = _buy(alice, token, 50 ether);
+        tokens = bound(tokens, 0, got);
+        wh = bound(wh, 0, 10_000 ether);
+        vm.deal(alice, wh);
+        vm.startPrank(alice);
+        IERC20(token).transfer(address(factory), tokens);
+        IWHYPE(address(whype)).deposit{value: wh}();
+        whype.transfer(address(factory), wh);
+        vm.stopPrank();
+        uint256 vault0 = whype.balanceOf(address(feeVault));
+
+        if (pending) {
+            vm.mockCallRevert(
+                address(factory), abi.encodeWithSelector(FairLaunchFactory.graduateBonding.selector), "forced"
+            );
+        }
+        _buy(bob, token, 2_000 ether);
+        if (pending) {
+            assertEq(bonding.saleOf(token).state, bonding.PENDING());
+            vm.clearMockedCalls();
+            vm.prank(eve);
+            bonding.graduate(token);
+        }
+        assertEq(bonding.saleOf(token).state, bonding.GRADUATED());
+        FairLaunchFactory.Launch memory l = factory.getLaunch(id);
+        assertEq(posm.getPositionLiquidity(l.positionId), l.liquidity);
+        assertEq(bonding.totalReserves(), 0);
+        assertEq(whype.balanceOf(address(factory)), 0, "factory keeps no WHYPE");
+        assertEq(IERC20(token).balanceOf(address(factory)), 0, "factory keeps no tokens");
+        assertGe(l.burnedDust, tokens, "donated tokens are burned");
+        assertGe(whype.balanceOf(address(feeVault)) - vault0, wh, "donated WHYPE goes to the vault");
+    }
+
+    /// The donations that froze graduation before balances were measured: more tokens than the mint leaves, more WHYPE
+    /// than it takes.
+    function test_donationsToTheFactory_extremes() public {
+        testFuzz_donationsToTheFactory_neverBlockGraduation(type(uint256).max, 0, false);
+        testFuzz_donationsToTheFactory_neverBlockGraduation(0, type(uint256).max, true);
+    }
+
+    /// A dust donation on the pending path.
+    function test_donationsToTheFactory_oneWeiWhype_pending() public {
+        testFuzz_donationsToTheFactory_neverBlockGraduation(0, 1, true);
     }
 
     /// The creator's launch buy goes through the curve, with the same 10% cap and lock as Direct.

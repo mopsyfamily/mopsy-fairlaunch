@@ -128,9 +128,15 @@ A constant-product curve on **virtual reserves** (q, t), with price = q / t:
   last price;
 - it mints one **full-range** position to the **ProtocolLPLocker**: locked forever, its LP fees to the protocol;
 - token dust is burned; any WHYPE left in the factory (a few wei of sizing dust, or donations) goes to the protocol fee
-  vault.
+  vault. What the pool received is measured from the factory's balances around the mint, so tokens or WHYPE anyone
+  sent the factory beforehand are burned or sent to the vault the same way and can't make graduation revert.
 - Curve trades pay the launch's fee tier but not the pool's 1% LP fee: that starts at graduation, as protocol revenue
   through the locker.
+
+**Trading elsewhere before graduation** is allowed: the token is a plain ERC-20, and nothing restricts transfers.
+It can't affect the curve: reserves and prices come from the curve's own accounting, never from balances, so tokens or
+WHYPE sent to the bonding contract are only the sender's loss. The MOPSY-hooked pool can't be opened early (only the
+factory can initialise it). A pool someone opens on another venue pays no curve fee, as any secondary market would.
 
 **Graduation can't freeze a launch.**
 - A graduating buy needs at least 1.5M gas left before it graduates, or it reverts whole. So a low gas limit, by
@@ -160,6 +166,9 @@ cap and the same lock options as Direct.
 - atomic graduation: exact amounts, the locked position, opening at the curve price, then trading in the pool with the
   same tier;
 - the forced-failure fallback;
+- tokens and WHYPE donated to the factory before graduation, on the graduating buy and on a later `graduate` (fuzzed,
+  plus the amounts that froze graduation before the fix): it graduates, the factory keeps nothing, the donated tokens
+  are burned and the donated WHYPE reaches the vault;
 - the graduating buy at every gas limit from 150k up: it reverts whole or settles graduated (pending only on a real
   failure, which `graduate` then finishes);
 - the creator's buy, cap and lock;
@@ -191,6 +200,8 @@ cap and the same lock options as Direct.
   - **curve trading** (`CurveTrade.tsx`): buy and sell in native HYPE or WHYPE. Quotes come from the contract's
     `quoteBuy` and `quoteSell`, re-read every 4 s, and the signed minimum is the quote less the slippage limit;
   - **deadlines:** every trade carries a 20-minute deadline;
+  - **approvals:** selling, or buying with WHYPE, approves exactly the trade's amount, never an unlimited allowance;
+    the curve pulls exactly that amount, so nothing is left approved afterwards;
   - **the graduating buy:** the panel says it completes the curve, shows the refund, and keeps HYPE back for its gas.
 - **Pending graduation:** the panel switches to **Finish graduation**, a permissionless `graduate()` anyone can send.
 - **After graduation:** the page is the Direct page:
@@ -212,7 +223,7 @@ cap and the same lock options as Direct.
   - a native-HYPE curve buy books exactly the tier fee, with no pool fee;
   - quotes refresh as the curve moves;
   - a buy whose minimum no longer holds is refused before anything is sent;
-  - a native-HYPE sell;
+  - a native-HYPE sell, approving exactly the amount sold, with no allowance left after it;
   - a graduation failed by fault injection stays pending with every reserve held, and is finished from the page;
   - after graduation, trading goes through the Universal Router and the 1% pool fee starts;
   - fee distribution;

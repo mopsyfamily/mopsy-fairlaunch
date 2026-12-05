@@ -399,6 +399,7 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard, IUnlockCallback {
     /// @notice The bonding contract only, when a launch's curve graduates, after sending it `tokens` and `quote` (from
     /// its reserve accounting): opens the pool at their ratio, which is the curve's last price, with one full-range
     /// position owned by the permanent locker. Token dust is burned; any WHYPE left here goes to the protocol vault.
+    /// Tokens or WHYPE sent here beforehand go the same way and can't block it.
     function graduateBonding(uint256 id, uint256 tokens, uint256 quote) external {
         if (msg.sender != address(bonding)) revert OnlyBonding();
         Launch storage l = _launches[id];
@@ -409,6 +410,10 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard, IUnlockCallback {
         uint128 liquidity = LiquidityAmounts.getLiquidityForAmounts(
             sqrtP, TickMath.getSqrtPriceAtTick(-maxUsable), TickMath.getSqrtPriceAtTick(maxUsable), a0, a1
         );
+        // What the mint takes is measured from balances, never as `tokens - leftover`: anyone can send this factory
+        // tokens or WHYPE before graduation, and a leftover larger than the amounts would revert every attempt.
+        uint256 tokensHeld = IERC20(l.token).balanceOf(address(this));
+        uint256 quoteHeld = IERC20(l.quote).balanceOf(address(this));
         uint256 positionId =
             _mintLocked(_poolKey(l.token, l.quote, tokenIs0), sqrtP, -maxUsable, maxUsable, liquidity, a0, a1);
         uint256 dust = IERC20(l.token).balanceOf(address(this));
@@ -417,9 +422,9 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard, IUnlockCallback {
         if (quoteLeft != 0) IERC20(l.quote).transfer(FairLaunchHook(address(hook)).protocolVault(), quoteLeft);
         l.positionId = positionId;
         l.liquidity = liquidity;
-        l.liquidityTokens = tokens - dust;
+        l.liquidityTokens = tokensHeld - dust;
         l.burnedDust = dust;
-        emit BondingGraduated(id, positionId, liquidity, tokens - dust, quote - quoteLeft);
+        emit BondingGraduated(id, positionId, liquidity, tokensHeld - dust, quoteHeld - quoteLeft);
     }
 
     /// The creator's launch buy, after it bought `out` tokens with msg.value: through the pool (Direct; the hook

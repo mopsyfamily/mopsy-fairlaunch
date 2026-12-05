@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { formatUnits, maxUint256, parseUnits, type Address } from "viem";
+import { formatUnits, parseUnits, type Address } from "viem";
 import { useAccount, useBalance, useGasPrice, useReadContract, useReadContracts } from "wagmi";
 import { Segmented, TxButton, errorText, isRevert } from "@/components/ui";
 import { bondingCurveAbi } from "@/lib/abi";
@@ -93,7 +93,8 @@ export default function CurveTrade({ row, bonding, onTraded }: { row: LaunchRow;
   const deadline = BigInt(now + 20 * 60);
 
   const send = needApprove
-    ? () => write({ chainId: chain.id, address: tokenIn, abi: erc20Abi, functionName: "approve", args: [bonding, maxUint256] })
+    ? // Exactly this trade's amount: the curve pulls exactly amountIn, so no allowance outlives the trade.
+      () => write({ chainId: chain.id, address: tokenIn, abi: erc20Abi, functionName: "approve", args: [bonding, amountIn] })
     : buying
       ? () =>
           write({

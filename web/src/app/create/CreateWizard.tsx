@@ -458,7 +458,8 @@ export default function CreateWizard() {
     }
     const call = { address: FACTORY!, abi: fairLaunchFactoryAbi, functionName: launchFn, args: args(minOut), dataSuffix, value } as const;
     await refChanged(client!.simulateContract({ ...call, account: address }));
-    // The wallet's gas estimate runs against pending transactions too: a repricing waiting there is caught the same way.
+    // A wallet that estimates gas against pending state catches a repricing still waiting to land the same way. One that
+    // estimates at latest sends the launch, and the contract's bounds revert it on chain: only gas is lost.
     return refChanged(writeContractAsync({ ...call, chainId: chain.id }));
   }
 

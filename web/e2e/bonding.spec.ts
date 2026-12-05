@@ -2,7 +2,7 @@ import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { createWalletClient, getAddress, parseAbi, parseEther, zeroAddress, type Address, type Hex } from "viem";
 import { bondingCurveAbi, fairLaunchFactoryAbi, fairLaunchHookAbi, socialFeeVaultAbi } from "../src/lib/abi";
 import { V4 } from "../src/lib/chain";
-import { positionManagerAbi, stateViewAbi } from "../src/lib/external";
+import { erc20Abi, positionManagerAbi, stateViewAbi } from "../src/lib/external";
 import { collectibleFees, positionSalt, positionTicks } from "../src/lib/lp";
 import { cookieName, newSessionId, seal, SESSION_COOKIE } from "../src/lib/server/social";
 import { anvil, erc20, forkTransport, rpc, warp } from "./chain";
@@ -229,7 +229,7 @@ test.describe.serial("Dual Launch: bonding curve to locked pool", () => {
     await expect(A.getByLabel("You pay")).toHaveValue("");
   });
 
-  test("curve sell for native HYPE: approve once, then sell", async () => {
+  test("curve sell for native HYPE: approve exactly the amount, then sell", async () => {
     await A.getByRole("radiogroup", { name: "Side" }).getByRole("radio", { name: "Sell" }).click();
     await expect(A.getByRole("radiogroup", { name: "Receive as" }).getByRole("radio", { name: "HYPE", exact: true })).toBeChecked();
     const t0 = await bal(token, TRADER);
@@ -238,10 +238,15 @@ test.describe.serial("Dual Launch: bonding curve to locked pool", () => {
     await A.getByRole("button", { name: /Allow the curve/ }).click();
     const sell = A.getByRole("button", { name: "Sell FCURVE" });
     await expect(sell).toBeEnabled({ timeout: 30_000 });
+    const allowed = () => rpc.readContract({ address: token, abi: erc20Abi, functionName: "allowance", args: [TRADER, bonding] });
+    const amount = await allowed();
+    expect(amount).toBeGreaterThan(0n);
+    expect(amount).toBeLessThanOrEqual(half); // the amount typed (rounded to 6 decimals), never unlimited
     const h0 = await rpc.getBalance({ address: TRADER });
     await sell.click();
     await expect.poll(() => bal(token, TRADER), { timeout: 30_000 }).toBeLessThan(t0);
     expect(await rpc.getBalance({ address: TRADER })).toBeGreaterThan(h0); // paid in HYPE, net of gas
+    expect(await allowed()).toBe(0n); // nothing left approved after the trade
     const s = await sale();
     expect(await rpc.readContract({ address: bonding, abi: bondingCurveAbi, functionName: "totalReserves" })).toBe(s.q - s.curve.q0);
   });
