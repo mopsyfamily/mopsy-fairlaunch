@@ -64,6 +64,8 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard, IUnlockCallback {
     uint256 public constant MIN_REF_START_MCAP = 1e16;
     uint256 public constant MAX_REF_START_MCAP = 1e24;
     uint256 public constant REF_MAX_AGE = 7 days;
+    /// Least time between two reference updates, so chained 2x steps can't move it far in one block.
+    uint256 public constant REF_COOLDOWN = 24 hours;
 
     IPoolManager public immutable poolManager;
     IPositionManager public immutable positionManager;
@@ -177,6 +179,8 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard, IUnlockCallback {
     error BadShares();
     error BadRef();
     error StaleRef();
+    error RefCooldown();
+    error RefOutOfBounds();
     error OnlyBonding();
 
     constructor(
@@ -220,6 +224,7 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard, IUnlockCallback {
     /// The bonding reference start market cap, in WHYPE wei, for future bonding launches only.
     function setRefStartMcap(uint256 startMcap) external onlyOwner {
         uint256 old = refStartMcap;
+        if (old != 0 && block.timestamp < refUpdatedAt + REF_COOLDOWN) revert RefCooldown();
         // Within bounds, and at most 2x up or down per update, so one update can't reprice launches wildly.
         if (
             startMcap < MIN_REF_START_MCAP || startMcap > MAX_REF_START_MCAP
@@ -278,8 +283,10 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard, IUnlockCallback {
     /// @notice Dual Launch, bonding mode: the token trades on the BondingCurve contract from the reference start market
     /// cap until it graduates into its v4 pool. Same parameters as `launch`, with the supply fixed at BONDING_SUPPLY,
     /// WHYPE as quote and startTick 0 (the curve sets every price). The creator's launch buy (msg.value) goes through
-    /// the curve with the same cap and lock options.
-    function launchBonding(LaunchParams calldata p)
+    /// the curve with the same cap and lock options. The launch reverts unless the reference start market cap at
+    /// execution is within the creator's [minStartMcap, maxStartMcap], so a reference changed after signing can't
+    /// reprice it.
+    function launchBonding(LaunchParams calldata p, uint256 minStartMcap, uint256 maxStartMcap)
         external
         payable
         nonReentrant
@@ -290,6 +297,7 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard, IUnlockCallback {
         if (p.startTick != 0) revert BadTick();
         uint256 startMcap = refStartMcap;
         if (startMcap == 0 || block.timestamp > refUpdatedAt + REF_MAX_AGE) revert StaleRef();
+        if (startMcap < minStartMcap || startMcap > maxStartMcap) revert RefOutOfBounds();
         PoolKey memory key;
         Launch storage l;
         (id, token, key,, l) = _start(p);

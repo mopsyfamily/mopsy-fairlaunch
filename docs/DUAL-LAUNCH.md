@@ -110,8 +110,15 @@ A constant-product curve on **virtual reserves** (q, t), with price = q / t:
 **Start market cap: the owner's reference, exactly.**
 - The factory stores `refStartMcap` in WHYPE wei. The owner sets it to $3,000 from a validated HYPE/USD price.
 - **Bounds:** 0.01 to 1,000,000 WHYPE, and at most 2x up or down per update.
+- **Cooldown:** at least 24 hours between updates (`REF_COOLDOWN`), so chained 2x steps can't move it far in one block.
+  The fastest possible move is one halving or doubling a day. The first update after deployment has no cooldown.
 - **Staleness:** bonding launches are refused when it is unset or older than 7 days. Direct launches are unaffected.
-- **No creator input.** This is stricter than the ±10% band proposed: a creator can't choose a cheaper or dearer start.
+  A refresh to the same value is an update: allowed once the cooldown has passed, so freshness can always be kept.
+- **The creator's bounds:** `launchBonding(p, minStartMcap, maxStartMcap)` reverts (`RefOutOfBounds`) unless the
+  reference at execution is within the creator's range, inclusive. The app passes exactly the value it showed, so an
+  owner update between signing and execution (a front-run) reverts the launch, the creator's launch buy included.
+  Both protections are needed: the cooldown alone would still let one 2x step land just before a launch.
+- **No creator price.** A creator can't choose a cheaper or dearer start; the bounds only refuse a changed one.
   The app warns when the reference is more than 10% off $3,000 at the live price, and refuses when it is stale.
 - **Supply:** fixed at 1B (`BONDING_SUPPLY`). The quote is WHYPE only.
 
@@ -140,6 +147,13 @@ cap and the same lock options as Direct.
 
 **Tests (`test/Bonding.t.sol`, Elysium fork):**
 - launch, refusals, and reference bounds and age;
+- owner repricing: the 24-hour cooldown at its boundary (one second short, exactly at it), chained updates in one
+  block (only the first lands), the first update after deployment, refreshes that keep the reference fresh;
+- the creator's bounds: below, above, an empty range, inclusive ends, fuzzed ranges, staleness still enforced, and the
+  front-run (owner halves, then raises, before the launch executes: the launch and its buy revert whole);
+- graduation at any accepted start market cap after fuzzed trading (fork), and `test/GraduationRounding.t.sol`: the
+  mint never needs more than graduation holds (20,000 fuzzed cases across the whole range, both token orders, and
+  far more rounding drift than any real path, plus the extremes), so rounding can't leave a launch pending;
 - native and WHYPE buys and sells, with fees booked by the hook and none left in the curve;
 - slippage and deadlines;
 - access control;
@@ -167,6 +181,9 @@ cap and the same lock options as Direct.
     $3,000 at the live price.
 - **The creator's launch buy:** estimated with the contract's own quote rules, then simulated exactly
   (`launchBonding`) before signing.
+- **The start market cap the creator saw is the one they get:** the wizard sends it as both bounds. If the reference
+  changed (even in a transaction still pending), the launch is refused before anything is sent: "MOPSY's start market
+  cap changed since this page loaded", and the page shows the new value.
 
 **Token page:**
 - **Before graduation:**
@@ -190,7 +207,8 @@ cap and the same lock options as Direct.
 - `scripts/bonding.test.mjs`: the quote rules match the contract's, including the fee and refund on the graduating
   buy.
 - `e2e/bonding.spec.ts`, on the local fork:
-  - the wizard launches at the reference;
+  - the wizard launches at the reference, after refusing a launch whose reference was changed by a pending owner
+    update (nothing sent);
   - a native-HYPE curve buy books exactly the tier fee, with no pool fee;
   - quotes refresh as the curve moves;
   - a buy whose minimum no longer holds is refused before anything is sent;

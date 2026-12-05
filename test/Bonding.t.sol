@@ -37,8 +37,9 @@ abstract contract BondingBase is ForkBase {
     }
 
     function _launchBonding(FairLaunchFactory.LaunchParams memory p) internal returns (uint256 id, address token) {
+        // The creator accepts exactly the reference it saw (a constant: a view call here would take a pending expectRevert).
         vm.prank(creator);
-        (id, token,) = factory.launchBonding(p);
+        (id, token,) = factory.launchBonding(p, REF, REF);
     }
 
     function _buy(address who, address token, uint256 hype) internal returns (uint256 out) {
@@ -114,6 +115,7 @@ contract BondingLaunchForkTest is BondingBase {
         vm.prank(eve);
         vm.expectRevert();
         factory.setRefStartMcap(REF);
+        skip(factory.REF_COOLDOWN());
         vm.startPrank(owner);
         vm.expectRevert(FairLaunchFactory.BadRef.selector);
         factory.setRefStartMcap(1e16 - 1);
@@ -124,8 +126,11 @@ contract BondingLaunchForkTest is BondingBase {
         factory.setRefStartMcap(REF * 2 + 1);
         vm.expectRevert(FairLaunchFactory.BadRef.selector);
         factory.setRefStartMcap(REF / 2 - 1);
+        skip(factory.REF_COOLDOWN());
         factory.setRefStartMcap(REF * 2);
+        skip(factory.REF_COOLDOWN());
         factory.setRefStartMcap(REF);
+        skip(factory.REF_COOLDOWN());
         factory.setRefStartMcap(REF / 2);
         vm.stopPrank();
         assertEq(factory.refStartMcap(), REF / 2);
@@ -352,6 +357,159 @@ contract BondingLaunchForkTest is BondingBase {
         emit log_named_uint("gas limits that left graduation pending", pendings);
     }
 
+    // ───────────── owner repricing: update cooldown + creator start-market-cap bounds ─────────────
+
+    function test_refCooldown_boundaries() public {
+        uint256 cd = factory.REF_COOLDOWN();
+        assertEq(cd, 24 hours);
+        vm.startPrank(owner);
+        // Same block, then one second short of the cooldown: refused.
+        vm.expectRevert(FairLaunchFactory.RefCooldown.selector);
+        factory.setRefStartMcap(REF);
+        skip(cd - 1);
+        vm.expectRevert(FairLaunchFactory.RefCooldown.selector);
+        factory.setRefStartMcap(REF * 2);
+        // Exactly at the cooldown: allowed, and the cooldown restarts from this update.
+        skip(1);
+        factory.setRefStartMcap(REF * 2);
+        assertEq(factory.refUpdatedAt(), block.timestamp);
+        vm.expectRevert(FairLaunchFactory.RefCooldown.selector);
+        factory.setRefStartMcap(REF);
+        // A refused update changes nothing.
+        assertEq(factory.refStartMcap(), REF * 2);
+        // Refreshing to the same value is an update too: it keeps the reference fresh, once per cooldown.
+        skip(cd);
+        factory.setRefStartMcap(REF * 2);
+        vm.stopPrank();
+    }
+
+    /// The attack: chained 2x updates in one block to push the start market cap to the floor. Only the first lands.
+    function test_refUpdates_sameBlockChain_refused() public {
+        skip(factory.REF_COOLDOWN());
+        vm.startPrank(owner);
+        factory.setRefStartMcap(REF / 2);
+        for (uint256 i; i < 5; ++i) {
+            vm.expectRevert(FairLaunchFactory.RefCooldown.selector);
+            factory.setRefStartMcap(REF / (4 << i));
+        }
+        vm.stopPrank();
+        assertEq(factory.refStartMcap(), REF / 2);
+        // The fastest possible descent is one halving per day: 1e24 to the 1e16 floor takes 27 days, not one block.
+    }
+
+    function test_firstRefSet_hasNoCooldown() public {
+        vm.store(address(factory), bytes32(_refSlot()), 0); // a fresh factory: never set
+        vm.prank(owner);
+        factory.setRefStartMcap(REF / 4); // not bound by the 2x rule or the cooldown either: there is no previous value
+        assertEq(factory.refStartMcap(), REF / 4);
+    }
+
+    /// The reference must stay fresh (7 days) yet can only move once a day: both hold together.
+    function test_refreshWithinMaxAge_isAlwaysPossible() public {
+        vm.startPrank(owner);
+        for (uint256 i; i < 4; ++i) {
+            skip(factory.REF_MAX_AGE());
+            factory.setRefStartMcap(REF);
+        }
+        vm.stopPrank();
+        _launchBonding(_bondingParams());
+        skip(factory.REF_MAX_AGE() + 1);
+        vm.expectRevert(FairLaunchFactory.StaleRef.selector);
+        _launchBonding(_bondingParams());
+    }
+
+    function test_creatorBounds_enforced() public {
+        FairLaunchFactory.LaunchParams memory p = _bondingParams();
+        uint256 n = factory.launchCount();
+        vm.startPrank(creator);
+        vm.expectRevert(FairLaunchFactory.RefOutOfBounds.selector);
+        factory.launchBonding(p, REF + 1, REF * 2); // reference below the creator's minimum
+        vm.expectRevert(FairLaunchFactory.RefOutOfBounds.selector);
+        factory.launchBonding(p, REF / 2, REF - 1); // above the maximum
+        vm.expectRevert(FairLaunchFactory.RefOutOfBounds.selector);
+        factory.launchBonding(p, REF + 1, REF - 1); // an empty range accepts nothing
+        vm.expectRevert(FairLaunchFactory.RefOutOfBounds.selector);
+        factory.launchBonding(p, 0, 0);
+        assertEq(factory.launchCount(), n); // nothing launched
+        // Inclusive at both ends, and a wider range is the creator's choice.
+        factory.launchBonding(p, REF, REF);
+        factory.launchBonding(p, REF, type(uint256).max);
+        factory.launchBonding(p, 0, REF);
+        vm.stopPrank();
+        assertEq(factory.launchCount(), n + 3);
+    }
+
+    /// A stale reference is refused even when the creator's bounds accept its value.
+    function test_creatorBounds_doNotOverrideStaleness() public {
+        skip(factory.REF_MAX_AGE() + 1);
+        vm.prank(creator);
+        vm.expectRevert(FairLaunchFactory.StaleRef.selector);
+        factory.launchBonding(_bondingParams(), 0, type(uint256).max);
+    }
+
+    /// The front-run: the creator signs at the reference it saw; the owner reprices first. The launch reverts whole,
+    /// the creator's launch buy included, so no token opens at the new price.
+    function test_frontRun_ownerReprice_revertsTheLaunch() public {
+        skip(factory.REF_COOLDOWN());
+        FairLaunchFactory.LaunchParams memory p = _bondingParams();
+        uint256 n = factory.launchCount();
+        vm.deal(creator, 10 ether);
+        uint256 hype0 = creator.balance;
+        // Front-run: the owner halves the reference (the most one update can do).
+        vm.prank(owner);
+        factory.setRefStartMcap(REF / 2);
+        vm.prank(creator);
+        vm.expectRevert(FairLaunchFactory.RefOutOfBounds.selector);
+        factory.launchBonding{value: 1 ether}(p, REF, REF);
+        assertEq(factory.launchCount(), n);
+        assertEq(creator.balance, hype0);
+        // A creator who signed at the halved value is protected the same way when the owner raises it again.
+        skip(factory.REF_COOLDOWN());
+        vm.prank(owner);
+        factory.setRefStartMcap(REF);
+        vm.prank(creator);
+        vm.expectRevert(FairLaunchFactory.RefOutOfBounds.selector);
+        factory.launchBonding{value: 1 ether}(p, REF / 2, REF / 2);
+        assertEq(factory.launchCount(), n);
+        // Signed at the current reference, it launches, and the curve opens exactly there.
+        vm.prank(creator);
+        (, address token,) = factory.launchBonding{value: 1 ether}(p, REF, REF);
+        assertEq(bonding.saleOf(token).curve.q0, B.init(SUPPLY, REF).q0);
+        _assertBooks(token);
+    }
+
+    function testFuzz_creatorBounds(uint256 lo, uint256 hi) public {
+        FairLaunchFactory.LaunchParams memory p = _bondingParams();
+        bool ok = lo <= REF && REF <= hi;
+        vm.prank(creator);
+        if (!ok) vm.expectRevert(FairLaunchFactory.RefOutOfBounds.selector);
+        factory.launchBonding(p, lo, hi);
+    }
+
+    /// Graduation rounding, end to end: at any start market cap the factory accepts, after any buy and sell, the
+    /// graduating buy opens and locks the pool. Nothing is left pending. (The pure fuzz in GraduationRounding.t.sol
+    /// covers the mint arithmetic over 20,000 cases; this runs the real contracts.)
+    /// forge-config: default.fuzz.runs = 24
+    function testFuzz_graduation_anyStartMcap_neverStuck(uint256 startMcap, uint256 pre, uint256 back) public {
+        startMcap = bound(startMcap, factory.MIN_REF_START_MCAP(), factory.MAX_REF_START_MCAP());
+        vm.store(address(factory), bytes32(_refSlot()), bytes32(startMcap));
+        vm.prank(creator);
+        (uint256 id, address token,) = factory.launchBonding(_bondingParams(), startMcap, startMcap);
+        B.Curve memory c = B.init(SUPPLY, startMcap);
+        uint256 need = Math.mulDiv(c.q0, c.t0, c.tGrad, Math.Rounding.Ceil) - c.q0; // quote to reach graduation
+        // Some trading first, which only ever rounds the reserves up.
+        uint256 got = _buy(alice, token, bound(pre, 1e9, need / 2));
+        back = bound(back, 0, got);
+        if (back != 0) _sell(alice, token, back, true);
+        _buy(bob, token, need * 2); // fees included, the rest refunded
+        assertEq(bonding.saleOf(token).state, bonding.GRADUATED());
+        FairLaunchFactory.Launch memory l = factory.getLaunch(id);
+        assertGt(l.positionId, 0);
+        assertEq(posm.getPositionLiquidity(l.positionId), l.liquidity);
+        assertEq(bonding.totalReserves(), 0);
+        assertEq(whype.balanceOf(address(factory)), 0);
+    }
+
     /// The creator's launch buy goes through the curve, with the same 10% cap and lock as Direct.
     function test_creatorBuy_throughTheCurve_cappedAndLocked() public {
         FairLaunchFactory.LaunchParams memory p = _bondingParams();
@@ -359,7 +517,7 @@ contract BondingLaunchForkTest is BondingBase {
         p.lockDuration = 30 days;
         vm.deal(creator, 100 ether);
         vm.prank(creator);
-        (uint256 id, address token, uint256 bought) = factory.launchBonding{value: 1 ether}(p);
+        (uint256 id, address token, uint256 bought) = factory.launchBonding{value: 1 ether}(p, REF, REF);
         FairLaunchFactory.Launch memory l = factory.getLaunch(id);
         assertEq(l.initialBuyTokens, bought);
         assertEq(l.lockedTokens, bought / 2);
@@ -369,7 +527,7 @@ contract BondingLaunchForkTest is BondingBase {
         // Over 10% of supply: refused whole.
         vm.prank(creator);
         vm.expectRevert(FairLaunchFactory.BuyTooLarge.selector);
-        factory.launchBonding{value: 20 ether}(_bondingParams());
+        factory.launchBonding{value: 20 ether}(_bondingParams(), REF, REF);
     }
 
     /// A GitHub recipient on a bonding launch: its share of curve fees is booked exactly as for pool fees.

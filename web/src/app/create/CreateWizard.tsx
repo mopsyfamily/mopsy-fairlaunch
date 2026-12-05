@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import gsap from "gsap";
 import { useGSAP } from "@gsap/react";
-import { formatEther, isAddress, parseEther, parseEventLogs, zeroAddress, type Address } from "viem";
+import { BaseError, ContractFunctionRevertedError, formatEther, isAddress, parseEther, parseEventLogs, zeroAddress, type Address } from "viem";
 import { useBalance, useGasPrice, usePublicClient } from "wagmi";
 import { useQuery } from "@tanstack/react-query";
 import { Field, NotDeployed, PageHead, Segmented, TxButton } from "@/components/ui";
@@ -439,6 +439,10 @@ export default function CreateWizard() {
     lockDuration: buyWei > 0n && lockPctN > 0 ? Math.round(lockDaysN * DAY) : 0,
     minTokensOut,
   });
+  // Bonding: the creator accepts exactly the reference start market cap shown here. If MOPSY's owner changes it before
+  // the launch executes, the factory reverts (RefOutOfBounds) instead of opening at a price the creator didn't see.
+  const args = (minTokensOut = 0n) =>
+    (bondingMode ? [params(minTokensOut), ref ?? 0n, ref ?? 0n] : [params(minTokensOut)]) as unknown as readonly [ReturnType<typeof params>];
 
   async function send() {
     // Simulate first: contract errors (BadTick, FeeTooHigh, …) surface by name before the wallet opens.
@@ -449,22 +453,36 @@ export default function CreateWizard() {
     if (value > 0n) {
       // The exact amount first, then the guard below it: the pool is created in this same transaction, so the
       // simulated amount is what the buy returns unless the transaction itself changes.
-      const sim = await client!.simulateContract({ address: FACTORY!, abi: fairLaunchFactoryAbi, functionName: launchFn, args: [params(0n)], value, account: address });
+      const sim = await refChanged(client!.simulateContract({ address: FACTORY!, abi: fairLaunchFactoryAbi, functionName: launchFn, args: args(0n), value, account: address }));
       minOut = (sim.result[2] * BigInt(10_000 - Number(slip))) / 10_000n;
     }
-    const call = { address: FACTORY!, abi: fairLaunchFactoryAbi, functionName: launchFn, args: [params(minOut)], dataSuffix, value } as const;
-    await client!.simulateContract({ ...call, account: address });
-    return writeContractAsync({ ...call, chainId: chain.id });
+    const call = { address: FACTORY!, abi: fairLaunchFactoryAbi, functionName: launchFn, args: args(minOut), dataSuffix, value } as const;
+    await refChanged(client!.simulateContract({ ...call, account: address }));
+    // The wallet's gas estimate runs against pending transactions too: a repricing waiting there is caught the same way.
+    return refChanged(writeContractAsync({ ...call, chainId: chain.id }));
+  }
+
+  /** A simulation or gas estimate refused because the reference start market cap changed: say so plainly, and show the new value. */
+  async function refChanged<T>(sim: Promise<T>): Promise<T> {
+    try {
+      return await sim;
+    } catch (e) {
+      if (e instanceof BaseError && e.walk((x) => x instanceof ContractFunctionRevertedError && x.data?.errorName === "RefOutOfBounds")) {
+        protocol.refetch();
+        throw new Error("MOPSY's start market cap changed since this page loaded. Check the new value, then launch again. Nothing was sent.");
+      }
+      throw e;
+    }
   }
 
   // Exact tokens for the buy as configured, from simulating the launch (a connected wallet is needed to send value).
   const readyToSimulate = !!address && !!client && !!FACTORY && buyWei > 0n && [0, 1, 2].every(stepOk) && !errors.buy;
   const exact = useQuery({
-    queryKey: ["launch-buy", mode, JSON.stringify(params(0n), (_, v) => (typeof v === "bigint" ? v.toString() : v)), buyWei.toString(), address],
+    queryKey: ["launch-buy", mode, JSON.stringify(params(0n), (_, v) => (typeof v === "bigint" ? v.toString() : v)), buyWei.toString(), address, String(ref)],
     enabled: readyToSimulate && step >= 3,
     retry: false,
     queryFn: async () =>
-      (await client!.simulateContract({ address: FACTORY!, abi: fairLaunchFactoryAbi, functionName: launchFn, args: [params(0n)], value: buyWei, account: address })).result[2],
+      (await client!.simulateContract({ address: FACTORY!, abi: fairLaunchFactoryAbi, functionName: launchFn, args: args(0n), value: buyWei, account: address })).result[2],
   });
   const exactOut = readyToSimulate ? exact.data : undefined;
 

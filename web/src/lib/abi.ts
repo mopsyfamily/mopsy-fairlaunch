@@ -887,6 +887,19 @@ export const fairLaunchFactoryAbi = [
   },
   {
     "type": "function",
+    "name": "REF_COOLDOWN",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "REF_MAX_AGE",
     "inputs": [],
     "outputs": [
@@ -1372,6 +1385,16 @@ export const fairLaunchFactoryAbi = [
             "internalType": "uint256"
           }
         ]
+      },
+      {
+        "name": "minStartMcap",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "maxStartMcap",
+        "type": "uint256",
+        "internalType": "uint256"
       }
     ],
     "outputs": [
@@ -1938,6 +1961,16 @@ export const fairLaunchFactoryAbi = [
   {
     "type": "error",
     "name": "ReentrancyGuardReentrantCall",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "RefCooldown",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "RefOutOfBounds",
     "inputs": []
   },
   {

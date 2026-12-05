@@ -5,7 +5,7 @@ import { V4 } from "../src/lib/chain";
 import { positionManagerAbi, stateViewAbi } from "../src/lib/external";
 import { collectibleFees, positionSalt, positionTicks } from "../src/lib/lp";
 import { cookieName, newSessionId, seal, SESSION_COOKIE } from "../src/lib/server/social";
-import { anvil, erc20, forkTransport, rpc } from "./chain";
+import { anvil, erc20, forkTransport, rpc, warp } from "./chain";
 import { injectWallet, rejectNextTx, sentCount } from "./wallet";
 
 /**
@@ -31,6 +31,8 @@ const GH_ID = 583232n; // synthetic GitHub user id, distinct from v2-protocol-so
 const bal = (t: Address, a: Address) => rpc.readContract({ address: t, abi: erc20, functionName: "balanceOf", args: [a] });
 const getLaunch = (id: bigint) => rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "getLaunch", args: [id] });
 const launchCount = () => rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "launchCount" });
+// Chain time: this spec warps the fork ahead of the wall clock.
+const chainDeadline = async () => (await rpc.getBlock()).timestamp + 600n;
 const sendAs = (who: Address) => createWalletClient({ account: who, transport: forkTransport() });
 async function done(hash: Hex) {
   const r = await rpc.waitForTransactionReceipt({ hash });
@@ -106,6 +108,38 @@ test.describe.serial("Dual Launch: bonding curve to locked pool", () => {
     await A.getByRole("button", { name: "Continue" }).click();
     await A.getByRole("button", { name: "Continue" }).click(); // fees: 1% / 1%, creator wallet
     await A.getByRole("button", { name: "Continue" }).click(); // no launch buy
+
+    // Front-run: a day after the last update, the owner reprices while this launch is about to be sent. The repricing
+    // waits in the mempool (mining paused): the page still shows 60 HYPE, but the launch is checked against it, so the
+    // app refuses before anything is sent, and the factory would revert it anyway (RefOutOfBounds).
+    await warp(86_400);
+    const sent0 = await sentCount(A);
+    await anvil.setAutomine(false);
+    await anvil.setIntervalMining({ interval: 0 });
+    try {
+      await sendAs(OWNER).writeContract({
+        chain: null,
+        address: FACTORY,
+        abi: fairLaunchFactoryAbi,
+        functionName: "setRefStartMcap",
+        args: [REF * 2n],
+        gas: 200_000n,
+        maxFeePerGas: parseEther("0.00001"),
+        maxPriorityFeePerGas: parseEther("0.000001"),
+      });
+      await A.getByRole("button", { name: "Launch on Elysium" }).click();
+      await expect(A.getByText(/start market cap changed since this page loaded/)).toBeVisible({ timeout: 20_000 });
+      expect(await sentCount(A)).toBe(sent0);
+      await anvil.mine({ blocks: 1 });
+    } finally {
+      await anvil.setIntervalMining({ interval: 1 });
+    }
+    expect(await launchCount()).toBe(before);
+    await expect(A.getByText("120 HYPE", { exact: true }).first()).toBeVisible({ timeout: 20_000 }); // the new value, shown
+    // A day later the owner restores the reference this spec uses; the page follows, and the launch goes through.
+    await warp(86_400);
+    await done(await sendAs(OWNER).writeContract({ chain: null, address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "setRefStartMcap", args: [REF] }));
+    await expect(A.getByText("60 HYPE", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
     await A.getByRole("button", { name: "Launch on Elysium" }).click();
     await A.waitForURL(/\/token\/0x[0-9a-fA-F]{40}$/);
     token = getAddress(A.url().split("/token/")[1]);
@@ -153,7 +187,7 @@ test.describe.serial("Dual Launch: bonding curve to locked pool", () => {
     const first = await out.textContent();
     // Someone else buys 10 HYPE: the next refresh quotes fewer tokens for the same HYPE.
     await anvil.setBalance({ address: HOLDER, value: parseEther("100") });
-    const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
+    const deadline = await chainDeadline();
     await done(await sendAs(HOLDER).writeContract({ chain: null, address: bonding, abi: bondingCurveAbi, functionName: "buy", args: [token, 0n, 0n, deadline], value: parseEther("10") }));
     await expect(out).not.toHaveText(first!, { timeout: 15_000 });
 
@@ -217,7 +251,7 @@ test.describe.serial("Dual Launch: bonding curve to locked pool", () => {
     const posmCode = await rpc.getCode({ address: V4.positionManager });
     await anvil.setCode({ address: V4.positionManager, bytecode: "0x60006000fd" });
     await anvil.setBalance({ address: HOLDER, value: parseEther("2000") });
-    const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
+    const deadline = await chainDeadline();
     await done(
       await sendAs(HOLDER).writeContract({ chain: null, address: bonding, abi: bondingCurveAbi, functionName: "buy", args: [token, 0n, 0n, deadline], value: parseEther("1000"), gas: 5_000_000n }),
     );
@@ -273,6 +307,7 @@ test.describe.serial("Dual Launch: bonding curve to locked pool", () => {
     test.skip(!SECRET, "E2E_SOCIAL_SECRET not set (e2e/README.md)");
     await anvil.setBalance({ address: CREATOR, value: parseEther("10") });
     const n = await launchCount();
+    const ref = await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "refStartMcap" });
     await done(
       await sendAs(CREATOR).writeContract({
         chain: null,
@@ -298,11 +333,13 @@ test.describe.serial("Dual Launch: bonding curve to locked pool", () => {
             lockDuration: 0,
             minTokensOut: 0n,
           },
+          ref,
+          ref,
         ],
       }),
     );
     const l = await getLaunch(n);
-    const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
+    const deadline = await chainDeadline();
     await anvil.setBalance({ address: HOLDER, value: parseEther("100") });
     await done(await sendAs(HOLDER).writeContract({ chain: null, address: bonding, abi: bondingCurveAbi, functionName: "buy", args: [l.token, 0n, 0n, deadline], value: parseEther("5") }));
     await done(await sendAs(HOLDER).writeContract({ chain: null, address: hook, abi: fairLaunchHookAbi, functionName: "distribute", args: [l.poolId] }));
