@@ -10,6 +10,6 @@ if (a.toLowerCase() !== process.env.MOPSY_EXPECTED.toLowerCase()) {
 console.log(`OK    keystore opens to ${a}`);
 if (process.env.MOPSY_DRY === "1") { console.log("dry run: nothing sent to Vercel"); process.exit(0); }
 const r = require("child_process").spawnSync("npx",
-  ["vercel@latest", "env", "add", "ATTESTER_PRIVATE_KEY", process.env.MOPSY_TARGET, "--sensitive"],
+  ["vercel@latest", "env", "add", "ATTESTER_PRIVATE_KEY", "production", "--sensitive"],
   { input: k, stdio: ["pipe", "inherit", "inherit"], shell: true });
 process.exit(r.status ?? 1);
