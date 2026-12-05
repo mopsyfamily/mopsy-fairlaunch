@@ -7,7 +7,7 @@ here has been done. Procedure details: [GO-LIVE.md](GO-LIVE.md) (order and comma
 
 ## 1. Decisions before anything is sent
 
-- [ ] **Audit:** go live without an external audit of the v2 contracts (deferred by the owner), with the residual
+- [x] **Audit (decided 2026-12-05 by the owner: go live without one, Direct and Bonding together):** go live without an external audit of the v2 contracts (deferred by the owner), with the residual
       risks below accepted in writing. v2 adds new custody: curve reserves in `BondingCurve` and social balances in
       `SocialFeeVault`. Contracts can't be paused or upgraded.
 - [ ] **Role wallets**, each distinct, and who holds each (`DeployChecks` refuses zero, duplicate, deployer, owner,

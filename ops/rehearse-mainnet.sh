@@ -57,17 +57,17 @@ R=$R bash ops/safe-check.sh "$TREASURY" "$DEPLOYER" "$OWNER" || { echo "FAIL: tr
 echo "== B1 dry run: every gate enforced (no ALLOW_* overrides)"
 PLAN=deployments/rehearsal-plan.json
 DEPLOY_PLAN=$PLAN forge script script/Deploy.s.sol --rpc-url "$R" --sender "$DEPLOYER" >/dev/null
-FEE_VAULT=$(j protocolFeeVault $PLAN); HOOK=$(j hook $PLAN); FACTORY=$(j factory $PLAN)
-echo "plan at block $(j planBlock $PLAN): fee vault $FEE_VAULT, hook $HOOK, factory $FACTORY"
+FEE_VAULT=$(j protocolFeeVault $PLAN); SOCIAL_VAULT=$(j socialVault $PLAN); HOOK=$(j hook $PLAN); FACTORY=$(j factory $PLAN)
+echo "plan at block $(j planBlock $PLAN): fee vault $FEE_VAULT, social vault $SOCIAL_VAULT, hook $HOOK, factory $FACTORY"
 
 echo "== B4 gates"
 if forge script script/Deploy.s.sol --rpc-url "$R" --sender "$DEPLOYER" --unlocked --broadcast >/dev/null 2>&1; then echo "FAIL: broadcast without approval"; exit 1; fi
 echo "refused without MOPSY_DEPLOY_APPROVED (expected)"
-if MOPSY_DEPLOY_APPROVED=99901 EXPECTED_DEPLOYER=$DEPLOYER EXPECTED_HOOK=$HOOK EXPECTED_FACTORY=$FEE_VAULT EXPECTED_FEE_VAULT=$FEE_VAULT \
+if MOPSY_DEPLOY_APPROVED=99901 EXPECTED_DEPLOYER=$DEPLOYER EXPECTED_HOOK=$HOOK EXPECTED_FACTORY=$FEE_VAULT EXPECTED_FEE_VAULT=$FEE_VAULT EXPECTED_SOCIAL_VAULT=$SOCIAL_VAULT \
   forge script script/Deploy.s.sol --rpc-url "$R" --sender "$DEPLOYER" --unlocked --broadcast >/dev/null 2>&1; then echo "FAIL: wrong plan accepted"; exit 1; fi
 echo "refused with a wrong EXPECTED_FACTORY (expected)"
 # Output is captured before matching: `grep -q` in a pipe would cut forge off and, with pipefail, read as a failure.
-out=$(MOPSY_DEPLOY_APPROVED=99901 EXPECTED_DEPLOYER=$DEPLOYER EXPECTED_HOOK=$HOOK EXPECTED_FACTORY=$FACTORY EXPECTED_FEE_VAULT=$FEE_VAULT DEPLOY_PLAN=$PLAN \
+out=$(MOPSY_DEPLOY_APPROVED=99901 EXPECTED_DEPLOYER=$DEPLOYER EXPECTED_HOOK=$HOOK EXPECTED_FACTORY=$FACTORY EXPECTED_FEE_VAULT=$FEE_VAULT EXPECTED_SOCIAL_VAULT=$SOCIAL_VAULT DEPLOY_PLAN=$PLAN \
   forge script script/Deploy.s.sol --rpc-url "$R" --sender "$DEPLOYER" --unlocked --broadcast --slow 2>&1) || { tail -5 <<<"$out"; echo "FAIL: broadcast"; exit 1; }
 grep -q "post-deploy checks passed" <<<"$out" || { echo "FAIL: post-deploy checks"; exit 1; }
 echo "deployed on the fork; deployer nonce now $(cast nonce "$DEPLOYER" --rpc-url "$R")"
