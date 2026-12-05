@@ -1,0 +1,83 @@
+# MOPSY v2 (Dual Launch) go-live checklist
+
+v2 is a **new deployment**: fee vault reused, new social vault, hook, factory (with its bonding curve) and LP locker.
+The live v1 factory keeps running unchanged. Every **GO** step needs the owner's explicit written approval; nothing
+here has been done. Procedure details: [GO-LIVE.md](GO-LIVE.md) (order and commands), [V2.md](V2.md#deployment)
+(v2 inputs and checks), [OAUTH-SETUP.md](OAUTH-SETUP.md), [GO-LIVE-REMAINING.md](GO-LIVE-REMAINING.md) (legal, QA).
+
+## 1. Decisions before anything is sent
+
+- [ ] **Audit:** go live without an external audit of the v2 contracts (deferred by the owner), with the residual
+      risks below accepted in writing. v2 adds new custody: curve reserves in `BondingCurve` and social balances in
+      `SocialFeeVault`. Contracts can't be paused or upgraded.
+- [ ] **Role wallets**, each distinct, and who holds each (`DeployChecks` refuses zero, duplicate, deployer, owner,
+      treasury and MOPSY addresses):
+  - Owner Safe (existing, 2 of 3) and Treasury Safe (existing);
+  - `LP_COLLECTOR` (admin wallet that triggers LP-fee collection);
+  - `LP_RECIPIENT` (wallet that receives the LP fees);
+  - `ATTESTER` (address of the server's attester key).
+- [ ] **v1 factory:** keep it open, or close it to new launches later (a separate GO; not part of this release).
+
+## 2. Deployment (GO #1, SENDS)
+
+- [ ] Rehearse on a fork with the real role addresses (`ops/rehearse-mainnet.sh`): must end `REHEARSAL PASSED`.
+- [ ] Plan read-only (`Deploy.s.sol` without `--broadcast`); second person reviews `deployments/99901.plan.json`.
+- [ ] **GO:** deploy from a fresh deployer, then `Verify.s.sol` (`bytecode, wiring and ownership: OK`), commit the
+      record, publish sources on the explorer.
+- [ ] Factory runtime size at the deployed commit: 24,165 B (limit 24,576 B).
+
+## 3. Owner reference pricing (bonding launches only)
+
+- [ ] **GO (Safe tx):** `setRefStartMcap` = $3,000 in WHYPE wei from a validated HYPE/USD price. Until then bonding
+      launches revert; Direct launches work.
+- [ ] Weekly Safe transaction (2 of 3) while bonding is offered: refused when older than 7 days, at most 2x per update,
+      at least 24 h between updates. Put it on a calendar with a named signer quorum.
+- [ ] Every update reverts launches signed at the old value (the creator loses gas only), so update only when needed.
+
+## 4. Website: production OAuth, Upstash, attester (GO #2, production change)
+
+- [ ] **GitHub OAuth app** for the production origin, callback `https://<site>/api/social/oauth/github/callback`.
+      X stays off (deferred).
+- [ ] **Upstash Redis** (or Vercel KV) connected to Production: `UPSTASH_REDIS_REST_URL` / `_TOKEN`. Without it the
+      build fails on Vercel; if it is unreachable, social routes answer 503 (fail closed).
+- [ ] **Secrets, Production only, never `NEXT_PUBLIC_`:** `SOCIAL_SESSION_SECRET` (48+ random bytes),
+      `ATTESTER_PRIVATE_KEY` (its address = the vault's `ATTESTER`), `GITHUB_CLIENT_ID` / `_SECRET`, `PINATA_JWT`.
+      The attester key is a hot key that decides who may claim: generate it fresh, store only in Vercel, plan rotation
+      (`setAttester`, Safe) and the emergency brake (`setClaimsPaused`, Safe).
+- [ ] `NEXT_PUBLIC_FACTORY` = the v2 factory; `NEXT_PUBLIC_RPC_URL` = the dedicated RPC.
+- [ ] Round-trip on a preview with its own callback first (sign in, cancel, sign out then reuse cookie, one claim).
+- [ ] **GO:** remove `MOPSY_PRELAUNCH` from Production only, then `vercel deploy --prod` from a clean export;
+      `check:env` must pass. Rollback: put `MOPSY_PRELAUNCH` back and redeploy.
+- [ ] Vercel Firewall rate limit on `/api/upload`; check security headers.
+
+## 5. Real-wallet smoke tests on production (GO #3, small amounts, SENDS)
+
+MetaMask, Rabby and one phone wallet; the first launches are permanent, so name them honestly.
+- [ ] Direct launch: buy and sell in native HYPE and WHYPE; fees and locked position shown.
+- [ ] Bonding launch at the shown start market cap; curve buy and sell; the wallet shows an **exact** approval amount
+      (not unlimited) and no allowance remains after.
+- [ ] Graduation of a small test curve: pool opens, position owned by the locker, trading continues in the pool.
+- [ ] GitHub fee recipient: sign in, claim to a wallet; sign out.
+- [ ] Keeper (GO #4, [GO-LIVE.md](GO-LIVE.md) §7): fund, enable, first pass in `status.json`.
+
+## 6. Legal (operator only; not legal advice)
+
+- [ ] Operator identity and contact (`NEXT_PUBLIC_LEGAL_CONTACT`), governing law and disputes, eligibility (age,
+      restricted countries), privacy rights and retention: see [GO-LIVE-REMAINING.md](GO-LIVE-REMAINING.md) §2.
+- [ ] v2 sets session cookies and stores provider account ids: the "no cookies" statement there is v1 only. Review
+      `/terms` and `/privacy` for v2 (social sign-in, Upstash, GitHub as a data source) with counsel.
+
+## Residual risks (accepted by going live without an audit)
+
+- **No external audit** of v2; internal reviews only ([FINAL-SECURITY-REVIEW.md](FINAL-SECURITY-REVIEW.md),
+  [V2.md](V2.md#security-review-independent-read-only)). After launch the only lever is disallowing WHYPE for new
+  launches and deploying a new factory.
+- **Attester hot key:** whoever holds it can authorize claims of social balances until rotated or paused.
+- **Owner Safe trust:** it can set itself as attester; it sets the bonding reference (bounded: 2x per update, 24 h
+  cooldown, creator-side bounds on every launch).
+- **Reference freshness:** if the weekly update is missed, bonding launches stop (Direct continues).
+- **WHYPE** is an upgradeable external token.
+- **Low/informational:** tokens or WHYPE sent to the factory before graduation are burned or go to the protocol vault
+  (sender's loss); a pre-graduation pool on another venue skips curve fees; wallets that estimate gas at latest may
+  send a launch that then reverts on a repricing (gas only); the start value shown can refresh just before the click;
+  Direct-pool trading uses the standard unlimited Permit2 approval.

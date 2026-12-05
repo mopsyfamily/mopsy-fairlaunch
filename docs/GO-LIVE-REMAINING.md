@@ -109,7 +109,7 @@ Re-check if any of these change:
 
 ## 6. Repository and housekeeping
 
-- [ ] **PR #22** (pins `ws` 8.23.1 for `ops/safe-ui`, a Dependabot alert): merge decision.
+- [x] **PR #22** (pins `ws` 8.23.1 for `ops/safe-ui`, a Dependabot alert): merged.
 - [ ] **Dependabot PRs #1–#6:** TypeScript 7 and ESLint 10 are major bumps. Leave them until after launch, or test
       them on their own.
 - [ ] **Branch protection** on `main` (needs GitHub Pro or Team), and a decision on connecting Vercel's Git
