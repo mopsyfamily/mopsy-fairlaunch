@@ -10,18 +10,19 @@ here has been done. Procedure details: [GO-LIVE.md](GO-LIVE.md) (order and comma
 - [x] **Audit (decided 2026-12-05 by the owner: go live without one, Direct and Bonding together):** go live without an external audit of the v2 contracts (deferred by the owner), with the residual
       risks below accepted in writing. v2 adds new custody: curve reserves in `BondingCurve` and social balances in
       `SocialFeeVault`. Contracts can't be paused or upgraded.
-- [ ] **Role wallets**, each distinct, and who holds each (`DeployChecks` refuses zero, duplicate, deployer, owner,
+- [x] **Role wallets (done 2026-12-06, [V2-ROLES-99901.md](V2-ROLES-99901.md); LP_RECIPIENT Safe live and tested)**, each distinct, and who holds each (`DeployChecks` refuses zero, duplicate, deployer, owner,
       treasury and MOPSY addresses):
   - Owner Safe (existing, 2 of 3) and Treasury Safe (existing);
   - `LP_COLLECTOR` (admin wallet that triggers LP-fee collection);
   - `LP_RECIPIENT` (wallet that receives the LP fees);
   - `ATTESTER` (address of the server's attester key).
-- [ ] **v1 factory:** keep it open, or close it to new launches later (a separate GO; not part of this release).
+- [x] **v1 factory (decided 2026-12-06 by the owner: keep it open):** keep it open, or close it to new launches later (a separate GO; not part of this release).
 
 ## 2. Deployment (GO #1, SENDS)
 
-- [ ] Rehearse on a fork with the real role addresses (`ops/rehearse-mainnet.sh`): must end `REHEARSAL PASSED`.
-- [ ] Plan read-only (`Deploy.s.sol` without `--broadcast`); second person reviews `deployments/99901.plan.json`.
+- [x] Rehearse on a fork with the real role addresses (`ops/rehearse-mainnet.sh`): must end `REHEARSAL PASSED` (passed 2026-12-05).
+- [x] Plan read-only (`Deploy.s.sol` without `--broadcast`): done 2026-12-06, [V2-ROLES-99901.md](V2-ROLES-99901.md#v2-deployment-plan-read-only-2026-12-06-mainnet-block-17993006-commit-c58a747).
+- [ ] Second person reviews the plan (same section: 4 read-only checks).
 - [ ] **GO:** deploy from a fresh deployer, then `Verify.s.sol` (`bytecode, wiring and ownership: OK`), commit the
       record, publish sources on the explorer.
 - [ ] Factory runtime size at the deployed commit: 24,165 B (limit 24,576 B).
