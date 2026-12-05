@@ -2,6 +2,13 @@
   "name": "mopsy-safe-ui",
   "private": true,
   "type": "module",
-  "scripts": { "start": "node server.mjs" },
-  "dependencies": { "ethers": "6.17.0" }
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "ethers": "6.17.0"
+  },
+  "overrides": {
+    "ws": "8.23.1"
+  }
 }
