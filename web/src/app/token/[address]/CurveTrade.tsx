@@ -222,8 +222,8 @@ export default function CurveTrade({ row, bonding, onTraded }: { row: LaunchRow;
       {graduates && spent !== undefined && (
         <p className="mt-2 rounded-xl border border-copper/40 p-3 text-[12.5px] text-text-2" role="status">
           This buy completes the curve. It takes the last {fmt(out, 18, 2)} {symbol}, spends {fmt(spent, 18, 6)} {asset} and refunds the other{" "}
-          {fmt(amountIn - spent, 18, 6)}. In the same transaction it opens the Uniswap v4 pool and locks its liquidity forever, so it needs about
-          1.2M more gas.
+          {fmt(amountIn - spent, 18, 6)}. In the same transaction it opens the Uniswap v4 pool and locks its liquidity forever, so it needs at least
+          1.5M more gas.
         </p>
       )}
       {quote.error && (

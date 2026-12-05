@@ -112,7 +112,7 @@ A constant-product curve on **virtual reserves** (q, t), with price = q / t:
 - **Bounds:** 0.01 to 1,000,000 WHYPE, and at most 2x up or down per update.
 - **Staleness:** bonding launches are refused when it is unset or older than 7 days. Direct launches are unaffected.
 - **No creator input.** This is stricter than the ±10% band proposed: a creator can't choose a cheaper or dearer start.
-  In Stage 3 the app will warn when the reference is more than a few percent off the live price.
+  The app warns when the reference is more than 10% off $3,000 at the live price, and refuses when it is stale.
 - **Supply:** fixed at 1B (`BONDING_SUPPLY`). The quote is WHYPE only.
 
 **Graduation is atomic, inside the buy that reaches it:**
