@@ -299,7 +299,7 @@ function Launched({
                 value={liveLiq === undefined ? "…" : <Exact shown={sci(liveLiq)} exact={liveLiq.toString()} label="liquidity now" />}
                 note={intact ? "intact, read live from the PositionManager" : undefined}
               />
-              <Figure label="Tokens seeded" value={fmt(l.liquidityTokens, 18, 2)} note={`${l.burnedDust.toString()} wei rounding dust burned`} />
+              <Figure label="Tokens seeded" value={fmt(l.liquidityTokens, 18, 2)} note={`${l.burnedDust.toString()} wei left over and burned`} />
             </dl>
             <p className="mt-6 text-[13px] text-text-3">
               Locker <Addr a={locker} /> · Position Manager <Addr a={V4.positionManager} />

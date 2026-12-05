@@ -557,6 +557,43 @@ contract BondingLaunchForkTest is BondingBase {
         testFuzz_donationsToTheFactory_neverBlockGraduation(0, type(uint256).max, true);
     }
 
+    /// Two curves side by side, with donations to the factory: one graduating takes only its own reserve, and the other
+    /// keeps trading both ways and graduates in turn. Both positions end in the permanent locker.
+    function test_twoCurves_isolated_bothLocked() public {
+        (uint256 idA, address a) = _launchBonding(_bondingParams());
+        (uint256 idB, address b) = _launchBonding(_bondingParams());
+        _buy(alice, a, 10 ether);
+        uint256 r0 = bonding.totalReserves();
+        uint256 gotB = _buy(alice, b, 30 ether);
+        uint256 reserveB = bonding.totalReserves() - r0;
+        vm.prank(alice);
+        IERC20(b).transfer(address(factory), gotB / 10);
+        _fundWhype(eve, 5 ether);
+        vm.prank(eve);
+        whype.transfer(address(factory), 5 ether);
+        BondingCurve.Sale memory b0 = bonding.saleOf(b);
+
+        _buy(bob, a, 2_000 ether);
+        assertEq(bonding.saleOf(a).state, bonding.GRADUATED());
+        BondingCurve.Sale memory b1 = bonding.saleOf(b);
+        assertEq(b1.state, bonding.TRADING());
+        assertEq(b1.q, b0.q, "B's curve untouched");
+        assertEq(b1.t, b0.t, "B's curve untouched");
+        assertEq(bonding.totalReserves(), reserveB, "only B's reserve is left");
+        _assertBooks(b);
+        _sell(alice, b, gotB / 2, true);
+        _assertBooks(b);
+        _buy(bob, b, 2_000 ether);
+        assertEq(bonding.saleOf(b).state, bonding.GRADUATED());
+        assertEq(bonding.totalReserves(), 0);
+        uint256[2] memory ids = [idA, idB];
+        for (uint256 i; i < 2; ++i) {
+            FairLaunchFactory.Launch memory l = factory.getLaunch(ids[i]);
+            assertEq(IERC721(address(posm)).ownerOf(l.positionId), address(locker), "locked forever");
+            assertEq(posm.getPositionLiquidity(l.positionId), l.liquidity);
+        }
+    }
+
     /// A dust donation on the pending path.
     function test_donationsToTheFactory_oneWeiWhype_pending() public {
         testFuzz_donationsToTheFactory_neverBlockGraduation(0, 1, true);

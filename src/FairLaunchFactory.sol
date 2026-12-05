@@ -112,7 +112,7 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard, IUnlockCallback {
         uint256 positionId;
         uint128 liquidity;
         uint256 liquidityTokens; // tokens actually deposited in the LP
-        uint256 burnedDust; // rounding remainder of the LP share, sent to DEAD
+        uint256 burnedDust; // LP-share tokens the mint left (rounding, plus any sent to the factory before), sent to DEAD
         uint16 liquidityBps;
         uint16 buyFeeBps;
         uint16 sellFeeBps;
