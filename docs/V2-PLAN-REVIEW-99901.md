@@ -4,6 +4,9 @@ You are the second person who confirms the v2 deployment plan before the owner g
 **read-only**: no wallet, no key, no password, nothing is sent. If any result differs from the expected one, stop and
 report it; the deployment stays blocked.
 
+**Review commit:** `83d5546e5f07380c166136570e9a59096fd0040b` (PR #31, branch `prep/v2-go-live`). Later commits on the
+branch may only change docs.
+
 **Never** add `--broadcast`, `--account`, `--private-key`, `--ledger` or `--unlocked`, never set
 `MOPSY_DEPLOY_APPROVED` or any `EXPECTED_*` variable, and never run `cast send`.
 
@@ -13,7 +16,8 @@ Needs git, Node 20+ and Foundry 1.x (`foundryup`). Bash (Linux, macOS or Git Bas
 
 ```bash
 git clone https://github.com/mopsyfamily/mopsy-fairlaunch.git mopsy-review && cd mopsy-review
-git fetch origin prep/v2-go-live && git checkout FETCH_HEAD
+git fetch origin prep/v2-go-live && git checkout 83d5546e5f07380c166136570e9a59096fd0040b
+git diff --stat 83d5546 FETCH_HEAD                # expected: only docs/*.md, if anything
 git submodule update --init --recursive
 R=https://rpc.elysium.kinetiq.xyz
 cast chain-id --rpc-url $R                       # expected: 99901
@@ -102,6 +106,6 @@ addresses have moved: stop.
 
 ## Report
 
-Send the owner: your name, the date, `git rev-parse HEAD`, the block (`cast block-number --rpc-url $R`), and PASS or
+Send the owner: your name, the date, `git rev-parse HEAD` (expected `83d5546e…40b`), the block (`cast block-number --rpc-url $R`), and PASS or
 FAIL for each check with any difference copied verbatim. Then `rm deployments/review.plan.json`. Approval to deploy
 (GO #1) is the owner's alone and is not part of this review.
