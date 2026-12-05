@@ -61,8 +61,12 @@ test.describe.serial("discovery at scale", () => {
     expect(ex.readyMs).toBeLessThan(30_000);
 
     // Search still finds the oldest launch.
+    // "Stress 2" also matches Stress 20–29 and 200–299, newer and listed first: page through to the oldest.
     await page.getByRole("searchbox").first().fill("Stress 2");
-    await expect(page.getByText(/Stress 2\b/).first()).toBeVisible();
+    const oldest = page.getByText(/Stress 2$/).first();
+    const more = page.getByRole("button", { name: /^Show \d+ more$/ });
+    while (!(await oldest.isVisible()) && (await more.isVisible())) await more.click();
+    await expect(oldest).toBeVisible();
 
     const p2 = await ctx.newPage();
     await p2.goto("/");
