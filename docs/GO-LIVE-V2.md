@@ -22,7 +22,9 @@ here has been done. Procedure details: [GO-LIVE.md](GO-LIVE.md) (order and comma
 
 - [x] Rehearse on a fork with the real role addresses (`ops/rehearse-mainnet.sh`): must end `REHEARSAL PASSED` (passed 2026-12-05).
 - [x] Plan read-only (`Deploy.s.sol` without `--broadcast`): done 2026-12-06, [V2-ROLES-99901.md](V2-ROLES-99901.md#v2-deployment-plan-read-only-2026-12-06-mainnet-block-17993006-commit-c58a747).
-- [ ] Second person reviews the plan (same section: 4 read-only checks).
+- [ ] Second person (human) reviews the plan: [V2-PLAN-REVIEW-99901.md](V2-PLAN-REVIEW-99901.md), 4 read-only checks
+      with expected results. An independent agent run passed all four on 2026-12-06 (block ~18,004,000); the human
+      review is still required before GO #1.
 - [ ] **GO:** deploy from a fresh deployer, then `Verify.s.sol` (`bytecode, wiring and ownership: OK`), commit the
       record, publish sources on the explorer.
 - [ ] Factory runtime size at the deployed commit: 24,165 B (limit 24,576 B).
