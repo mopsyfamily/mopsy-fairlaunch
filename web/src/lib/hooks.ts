@@ -5,7 +5,8 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { useAccount, useBlock, useConfig, usePublicClient, useReadContract, useReadContracts, useWriteContract } from "wagmi";
 import { readContracts } from "wagmi/actions";
 import { BaseError, UnauthorizedProviderError, UserRejectedRequestError, type Address } from "viem";
-import { fairLaunchFactoryAbi } from "./abi";
+import { bondingCurveAbi, fairLaunchFactoryAbi } from "./abi";
+import { GRADUATED, TRADING, saleProgress, salePrice, type Sale } from "./bonding";
 import { erc20Abi, stateViewAbi } from "./external";
 import { FACTORY, QUOTE_CANDIDATES, V4 } from "./chain";
 import { priceFromSqrt, type Launch } from "./mopsy";
@@ -30,18 +31,25 @@ export function useProtocol() {
           { ...factory, functionName: "locker" },
           { ...factory, functionName: "vault" },
           { ...factory, functionName: "launchCount" },
+          { ...factory, functionName: "bonding" },
+          { ...factory, functionName: "refStartMcap" },
+          { ...factory, functionName: "refUpdatedAt" },
         ]
       : [],
     // New launches from anyone appear without a reload.
     query: { enabled: !!factory, refetchInterval: 12_000, select: strictReads },
   });
-  const [hook, locker, vault, count] = q.data?.map((r) => r.result) ?? [];
+  const [hook, locker, vault, count, bonding, refStartMcap, refUpdatedAt] = q.data?.map((r) => r.result) ?? [];
   return {
     deployed: !!factory,
     hook: hook as Address | undefined,
     locker: locker as Address | undefined,
     vault: vault as Address | undefined,
     count: count as bigint | undefined,
+    /** Dual Launch: the BondingCurve contract, and the owner's reference start market cap (WHYPE wei) and its time. */
+    bonding: bonding as Address | undefined,
+    refStartMcap: refStartMcap as bigint | undefined,
+    refUpdatedAt: refUpdatedAt as bigint | undefined,
     isLoading: q.isLoading,
     error: q.error,
     refetch: q.refetch,
@@ -56,8 +64,10 @@ export type LaunchRow = {
   supply?: bigint;
   quoteSymbol?: string;
   quoteDecimals?: number;
-  /** quote per token, from the pool's current sqrtPrice */
+  /** quote per token: the curve's price before graduation, the pool's current sqrtPrice after */
   price?: number;
+  /** Bonding launches: the curve's live state (graduated once sale.state is GRADUATED). */
+  sale?: Sale;
   fdv?: number;
 };
 
@@ -137,6 +147,28 @@ export function useLaunchRows(ids: number[]) {
     },
   });
 
+  // Bonding launches change until they graduate: their curve and their launch record (the locked position is set at
+  // graduation) are read live, every 10 s, in one multicall.
+  const bondingIds = known.filter((s) => s.launch.bonding);
+  const bondingKey = bondingIds.map((s) => s.id).join(",");
+  const curves = useQuery({
+    queryKey: ["bonding-live", FACTORY, bondingKey],
+    enabled: !!bondingKey,
+    staleTime: 5_000,
+    refetchInterval: 10_000,
+    queryFn: async () => {
+      const bonding = (await readContracts(config, { allowFailure: false, contracts: [{ ...factory!, functionName: "bonding" }] }))[0] as Address;
+      const r = await readContracts(config, {
+        allowFailure: false,
+        contracts: bondingIds.flatMap((s) => [
+          { address: bonding, abi: bondingCurveAbi, functionName: "saleOf", args: [s.launch.token] } as const,
+          { ...factory!, functionName: "getLaunch", args: [BigInt(s.id)] } as const,
+        ]),
+      });
+      return Object.fromEntries(bondingIds.map((s, i) => [s.id, { sale: r[i * 2] as Sale, launch: r[i * 2 + 1] as Launch }]));
+    },
+  });
+
   // Live: one slot0 per pool, in a single batched multicall, refreshed every 30 s.
   const poolKey = known.map((s) => s.launch.poolId).join(",");
   const prices = useQuery({
@@ -154,12 +186,16 @@ export function useLaunchRows(ids: number[]) {
 
   const rows: LaunchRow[] = known.map((s) => {
     const q = quotes.data?.[s.launch.quote.toLowerCase()];
+    const live = curves.data?.[s.id];
+    const onCurve = s.launch.bonding && live?.sale.state !== GRADUATED;
     const sqrt = prices.data?.[s.launch.poolId];
     const tokenIs0 = s.launch.token.toLowerCase() < s.launch.quote.toLowerCase();
-    const price = sqrt !== undefined && q ? priceFromSqrt(sqrt, tokenIs0, q.decimals) : undefined;
+    // Before graduation a bonding launch's pool doesn't exist (slot0 is zero): its price is the curve's.
+    const price = onCurve ? (live ? salePrice(live.sale) : undefined) : sqrt && q ? priceFromSqrt(sqrt, tokenIs0, q.decimals) : undefined;
     return {
       id: s.id,
-      launch: s.launch,
+      launch: live?.launch ?? s.launch,
+      sale: live?.sale,
       name: s.name,
       symbol: s.symbol,
       supply: s.supply,
@@ -172,10 +208,12 @@ export function useLaunchRows(ids: number[]) {
 
   return {
     rows,
-    isLoading: statics.some((q) => q.isLoading) || quotes.isLoading,
-    error: statics.find((q) => q.error)?.error ?? quotes.error ?? prices.error,
+    isLoading: statics.some((q) => q.isLoading) || quotes.isLoading || curves.isLoading,
+    error: statics.find((q) => q.error)?.error ?? quotes.error ?? prices.error ?? curves.error,
     refetch: () => {
       prices.refetch();
+      // refetch() runs even a disabled query: on a Direct launch that would flip isLoading and remount the page.
+      if (bondingKey) curves.refetch();
     },
   };
 }
@@ -294,4 +332,13 @@ export function useWrite() {
     [writeContractAsync, client, address, connector],
   );
   return write as typeof writeContractAsync;
+}
+
+/** The liquidity column for a launch: the locked share for Direct, the curve's progress until a bonding launch graduates. */
+export function liquidityText(r: LaunchRow): string {
+  if (!r.launch.bonding) return `${(r.launch.liquidityBps / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })}%`;
+  if (!r.sale) return "…";
+  if (r.sale.state === GRADUATED) return "Graduated";
+  if (r.sale.state !== TRADING) return "Graduating";
+  return `Curve ${(saleProgress(r.sale) * 100).toFixed(1)}%`;
 }

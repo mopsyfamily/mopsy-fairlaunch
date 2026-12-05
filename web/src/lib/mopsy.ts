@@ -34,6 +34,8 @@ export type Launch = {
   lockedTokens: bigint;
   lockScheduleId: bigint;
   lockUntil: bigint;
+  /** A bonding launch (BondingCurve until graduation). positionId, liquidity and liquidityTokens are 0 until it graduates. */
+  bonding: boolean;
 };
 
 export function poolKey(l: Pick<Launch, "token" | "quote">, hook: Address) {

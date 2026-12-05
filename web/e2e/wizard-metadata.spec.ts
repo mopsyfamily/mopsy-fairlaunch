@@ -40,7 +40,7 @@ test.describe.serial("wizard metadata, presets and revenue share", () => {
     await p.getByRole("radiogroup", { name: "Opening valuation" }).getByRole("radio", { name: "Starter" }).click();
     await cont(p).click();
     await expect(p.getByText("HYPE's USD price isn't confirmed right now. Pick Custom and enter the opening value in HYPE.")).toBeVisible();
-    await expect(p.getByRole("heading", { name: "The pool", level: 2 })).toBeVisible();
+    await expect(p.getByRole("heading", { name: "The launch", level: 2 })).toBeVisible();
     await ctx.close();
   });
 

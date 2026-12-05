@@ -409,11 +409,14 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     const owed = await rpc.readContract({ address: hook, abi: fairLaunchHookAbi, functionName: "pendingProtocol" });
     expect(owed).toBeGreaterThan(0n);
     const t0 = await bal(WHYPE, treasury);
+    // The vault may already hold WHYPE from other launches (a bonding graduation's rounding leftover): forward sends it all.
+    const v0 = await bal(WHYPE, vault);
     const stranger = createWalletClient({ account: HOLDER, transport: forkTransport() });
     await rpc.waitForTransactionReceipt({ hash: await stranger.writeContract({ chain: null, address: hook, abi: fairLaunchHookAbi, functionName: "sweepProtocol" }) });
     expect(await rpc.readContract({ address: hook, abi: fairLaunchHookAbi, functionName: "pendingProtocol" })).toBe(1n); // 1 wei stays, keeping the slot warm
     await rpc.waitForTransactionReceipt({ hash: await stranger.writeContract({ chain: null, address: vault, abi: protocolFeeVaultAbi, functionName: "forward" }) });
-    expect(await bal(WHYPE, treasury)).toBe(t0 + owed - 1n);
+    expect(await bal(WHYPE, treasury)).toBe(t0 + v0 + owed - 1n);
+    expect(await bal(WHYPE, vault)).toBe(0n);
     expect(await rpc.readContract({ address: vault, abi: protocolFeeVaultAbi, functionName: "totalForwarded", args: [WHYPE] })).toBeGreaterThanOrEqual(owed - 1n);
     // Nobody, creator included, can move the position out of the locker.
     const locker = await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "locker" });

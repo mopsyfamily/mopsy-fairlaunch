@@ -23,13 +23,15 @@ import { RewardRules } from "@/components/RewardRules";
 import { DESTINATION_LABEL, routeOf } from "@/lib/economics";
 import { accountLabel } from "@/lib/social";
 import Trade from "./Trade";
+import CurveTrade from "./CurveTrade";
+import { GRADUATED, PENDING, saleProgress, salePrice } from "@/lib/bonding";
 
 type Schedule = { token: Address; beneficiary: Address; total: bigint; released: bigint; start: bigint; cliff: bigint; end: bigint };
 
 export default function TokenView() {
   const { address: raw } = useParams<{ address: string }>();
   const token = isAddress(raw) ? getAddress(raw) : undefined;
-  const { hook, locker, vault } = useProtocol();
+  const { hook, locker, vault, bonding } = useProtocol();
   const idQ = useLaunchIdOf(token);
   const id = idQ.data ? Number(idQ.data) - 1 : undefined;
   const { rows, isLoading, refetch } = useLaunchRows(id !== undefined ? [id] : []);
@@ -62,7 +64,7 @@ export default function TokenView() {
       </Notice>,
     );
 
-  return <Launched row={row} hook={hook!} locker={locker!} vault={vault!} refetch={refetch} />;
+  return <Launched row={row} hook={hook!} locker={locker!} vault={vault!} bonding={bonding} refetch={refetch} />;
 }
 
 function Panel({ title, kicker, children }: { title: string; kicker?: string; children: React.ReactNode }) {
@@ -75,8 +77,28 @@ function Panel({ title, kicker, children }: { title: string; kicker?: string; ch
   );
 }
 
-function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook: Address; locker: Address; vault: Address; refetch: () => void }) {
+function Launched({
+  row,
+  hook,
+  locker,
+  vault,
+  bonding,
+  refetch,
+}: {
+  row: LaunchRow;
+  hook: Address;
+  locker: Address;
+  vault: Address;
+  bonding?: Address;
+  refetch: () => void;
+}) {
   const l = row.launch;
+  const sale = row.sale;
+  // A bonding launch trades on its curve until it graduates; only then does it have a pool and a locked position.
+  const onCurve = l.bonding && sale?.state !== GRADUATED;
+  const hasPosition = l.positionId > 0n;
+  // The curve's graduation price, q0*t0/tGrad^2 (quote per token).
+  const gradPrice = sale ? (Number(sale.curve.q0) * Number(sale.curve.t0)) / Number(sale.curve.tGrad) ** 2 : undefined;
   const { address } = useAccount();
   const writeContractAsync = useWrite(); // estimate + headroom (lib/hooks.ts)
   const qd = row.quoteDecimals ?? 18;
@@ -112,7 +134,7 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
   // Same formula the PoolManager applies when the locker collects, so the preview is exact at the block it was read.
   const posInfo = useReadContracts({
     contracts: [{ address: V4.positionManager, abi: positionManagerAbi, functionName: "getPoolAndPositionInfo", args: [l.positionId] }] as const,
-    query: { select: strictReads, staleTime: Infinity },
+    query: { enabled: hasPosition, select: strictReads, staleTime: Infinity },
   });
   const pos = posInfo.data?.[0]?.result as readonly [{ currency0: Address }, bigint] | undefined;
   const ticks = pos ? positionTicks(pos[1]) : undefined;
@@ -173,7 +195,7 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
       <header className="grid gap-8 pb-10 lg:grid-cols-12">
         <div className="lg:col-span-8">
           <p className="label">
-            Launch No. {String(row.id + 1).padStart(3, "0")} · {l.initialBuyTokens > 0n ? "Creator bought at launch" : "No creator buy"} · {date(l.launchedAt)}
+            Launch No. {String(row.id + 1).padStart(3, "0")} · {l.bonding ? (onCurve ? "Bonding curve" : "Graduated") : "Direct"} · {l.initialBuyTokens > 0n ? "Creator bought at launch" : "No creator buy"} · {date(l.launchedAt)}
           </p>
           <h1 className="display mt-5 break-words text-[clamp(56px,9vw,140px)]">
             <Words text={row.name ?? "…"} />
@@ -193,10 +215,19 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
             fig
             label="Buy / sell fee"
             value={`${pct(l.buyFeeBps)} / ${pct(l.sellFeeBps)}`}
-            note={`+1% pool fee to MOPSY · 0.4% to MOPSY · the rest: ${routeOf(l.rewardBps, l.shareBps).map((x) => `${DESTINATION_LABEL[x.destination].toLowerCase()} ${pct(x.bps)}`).join(", ")}`}
+            note={`${onCurve ? "No pool fee on the curve (1% to MOPSY after graduation)" : "+1% pool fee to MOPSY"} · 0.4% to MOPSY · the rest: ${routeOf(l.rewardBps, l.shareBps).map((x) => `${DESTINATION_LABEL[x.destination].toLowerCase()} ${pct(x.bps)}`).join(", ")}`}
           />
-          <Figure fig label="Liquidity" value={pct(l.liquidityBps)} note="of supply, locked forever" />
-          {grad && (
+          {onCurve ? (
+            <Figure
+              fig
+              label="Curve"
+              value={sale ? `${(saleProgress(sale) * 100).toFixed(1)}%` : "…"}
+              note={sale?.state === PENDING ? "sold out: graduation pending" : "of the curve sold; graduates into a locked Uniswap v4 pool at 100%"}
+            />
+          ) : (
+            <Figure fig label="Liquidity" value={l.bonding ? "Full range" : pct(l.liquidityBps)} note={l.bonding ? "graduated from the curve, locked forever" : "of supply, locked forever"} />
+          )}
+          {grad && !l.bonding && (
             <Figure
               fig
               label="Graduation"
@@ -213,6 +244,47 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
             <PriceChart points={history.data ?? []} quote={row.quoteSymbol} loading={history.isLoading} error={history.error} />
           </div>
 
+          {onCurve && sale && (
+            <Panel kicker="Bonding curve" title={sale.state === PENDING ? "Sold out. Graduating." : "Trading on the curve."}>
+              <p className="max-w-[60ch] text-[14.5px] text-text-2">
+                The whole supply started on the MOPSY bonding curve. Each buy raises the price and each sell lowers it, along one fixed curve.
+                When about 80.3% of the supply is sold, the market cap is 50/3 of the start, and the buy that gets there graduates the
+                launch. It opens the Uniswap v4 pool at the curve&apos;s last price, with everything the curve raised and the rest of the
+                supply, in one full-range position locked forever. Trading fees on the curve are the same as in the pool. The 1% pool fee
+                only starts after graduation.
+              </p>
+              <div
+                className="mt-6 h-2 overflow-hidden rounded-full bg-white/10"
+                role="progressbar"
+                aria-label="Curve sold"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(saleProgress(sale) * 100)}
+              >
+                <div className="h-full rounded-full bg-copper" style={{ width: `${Math.min(100, saleProgress(sale) * 100)}%` }} />
+              </div>
+              <dl className="mt-6 grid gap-6 sm:grid-cols-3">
+                <Figure label="Raised · HYPE" value={fmt(sale.q - sale.curve.q0, 18, 4)} note="held for the pool, separate from fees" />
+                <Figure
+                  label="Price now · HYPE"
+                  value={fmtNum(salePrice(sale), 8)}
+                  note={hypeUsd ? `≈ $${Math.round((salePrice(sale) * hypeUsd * Number(sale.supply)) / 1e18).toLocaleString("en-US")} market cap` : undefined}
+                />
+                <Figure
+                  label="Graduates at · HYPE"
+                  value={gradPrice !== undefined ? fmtNum(gradPrice, 8) : "…"}
+                  note={hypeUsd && gradPrice !== undefined ? `≈ $${Math.round((gradPrice * hypeUsd * Number(sale.supply)) / 1e18).toLocaleString("en-US")} market cap` : undefined}
+                />
+              </dl>
+              {bonding && (
+                <p className="mt-6 text-[13px] text-text-3">
+                  Bonding curve <Addr a={bonding} />
+                </p>
+              )}
+            </Panel>
+          )}
+
+          {hasPosition && (
           <Panel kicker="Permanent lock" title="The liquidity cannot leave.">
             <p className="max-w-[60ch] text-[14.5px] text-text-2">
               The launch position is Uniswap v4 position <span className="num text-text">#{l.positionId.toString()}</span>, held by the
@@ -227,12 +299,13 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
                 value={liveLiq === undefined ? "…" : <Exact shown={sci(liveLiq)} exact={liveLiq.toString()} label="liquidity now" />}
                 note={intact ? "intact, read live from the PositionManager" : undefined}
               />
-              <Figure label="Tokens seeded" value={fmt(l.liquidityTokens, 18, 2)} note={`${l.burnedDust.toString()} wei rounding dust burned`} />
+              <Figure label="Tokens seeded" value={fmt(l.liquidityTokens, 18, 2)} note={`${l.burnedDust.toString()} wei left over and burned`} />
             </dl>
             <p className="mt-6 text-[13px] text-text-3">
               Locker <Addr a={locker} /> · Position Manager <Addr a={V4.positionManager} />
             </p>
           </Panel>
+          )}
 
           <Panel kicker="Fees" title="Where the trading fees go.">
             <p className="max-w-[60ch] text-[14.5px] text-text-2">
@@ -326,7 +399,16 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
                   ["Quote asset", <Addr key="q" a={l.quote} href={explorer("token", l.quote)} full />],
                   ["Pool id", <span key="p" className="num break-all text-text-2">{l.poolId}</span>],
                   ["Hook", <Addr key="h" a={hook} full />],
-                  ["Liquidity", <span key="m">100% of supply in the pool, locked forever</span>],
+                  [
+                    "Liquidity",
+                    <span key="m">
+                      {l.bonding
+                        ? onCurve
+                          ? "Bonding curve; at graduation the raised HYPE and the unsold supply go into one full-range pool position, locked forever"
+                          : "Graduated: one full-range pool position, locked forever"
+                        : "100% of supply in the pool, locked forever"}
+                    </span>,
+                  ],
                 ] as const
               ).map(([k, v]) => (
                 <div key={k} className="grid gap-1 py-3 sm:grid-cols-[9rem_1fr]">
@@ -341,7 +423,11 @@ function Launched({ row, hook, locker, vault, refetch }: { row: LaunchRow; hook:
         <aside className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-6 lg:sticky lg:top-24 lg:col-span-4 lg:self-start">
           {meta.data?.links && <TokenLinksView links={meta.data.links} tx={meta.data.tx} />}
           <div data-panel>
-            <Trade row={row} hook={hook} onTraded={all} />
+            {onCurve ? (
+              bonding && sale ? <CurveTrade row={row} bonding={bonding} onTraded={all} /> : <Skeleton rows={3} />
+            ) : (
+              <Trade row={row} hook={hook} onTraded={all} />
+            )}
           </div>
           {address && (
             <section data-panel className="glass rounded-[28px] p-6" aria-labelledby="holding">

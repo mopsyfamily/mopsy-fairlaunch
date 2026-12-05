@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { getAddress } from "viem";
 import { fairLaunchFactoryAbi } from "../src/lib/abi";
+import { erc20Abi } from "../src/lib/external";
 import { TRADER, rpc } from "./chain";
 import { injectWallet } from "./wallet";
 
@@ -60,9 +61,19 @@ test.describe.serial("discovery at scale", () => {
     }, n);
     expect(ex.readyMs).toBeLessThan(30_000);
 
-    // Search still finds the oldest launch.
-    await page.getByRole("searchbox").first().fill("Stress 2");
-    await expect(page.getByText(/Stress 2\b/).first()).toBeVisible();
+    // Search still finds the oldest seeded launch. The seeder numbers from the launch count it found, so read the name.
+    let first = "";
+    for (let i = 0n; i < BigInt(n) && !first; i++) {
+      const { token } = await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "getLaunch", args: [i] });
+      const name = await rpc.readContract({ address: token, abi: erc20Abi, functionName: "name" });
+      if (name.startsWith("Stress ")) first = name;
+    }
+    // "Stress 22" also matches Stress 220–229, newer and listed first: page through to the oldest.
+    await page.getByRole("searchbox").first().fill(first);
+    const oldest = page.getByText(new RegExp(`${first}$`)).first();
+    const more = page.getByRole("button", { name: /^Show \d+ more$/ });
+    while (!(await oldest.isVisible()) && (await more.isVisible())) await more.click();
+    await expect(oldest).toBeVisible();
 
     const p2 = await ctx.newPage();
     await p2.goto("/");

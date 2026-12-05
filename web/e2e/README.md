@@ -36,6 +36,10 @@ $env:E2E_FACTORY="<FACTORY from step 2>"; npm run e2e
 On a fresh fork, step 2 deploys the factory to `0x998abeb3E57409262aE5b751f60747921B33613E` (v2: the social vault
 takes the deployer nonce before the hook and the factory).
 
+**Dual Launch** (`bonding.spec.ts`) sets the bonding reference start market cap itself, as the factory owner
+(DeployLocal makes anvil #1 the owner). Its pending-graduation test briefly replaces the PositionManager's code on the
+fork to make one graduation fail, then restores it.
+
 **v2 social claims** (`v2-protocol-social.spec.ts`) need the server's social settings at build and start time, with
 local placeholders only: `SOCIAL_SESSION_SECRET` (any random 32+ characters; the spec mints its session cookie with
 it, passed as `E2E_SOCIAL_SECRET`), `ATTESTER_PRIVATE_KEY` set to anvil account #5's public test key (DeployLocal makes
