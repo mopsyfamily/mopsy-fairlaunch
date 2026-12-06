@@ -41,7 +41,8 @@ here has been done. Procedure details: [GO-LIVE.md](GO-LIVE.md) (order and comma
 ## 3. Owner reference pricing (bonding launches only)
 
 - [ ] **GO (Safe tx):** `setRefStartMcap` = $3,000 in WHYPE wei from a validated HYPE/USD price. Until then bonding
-      launches revert; Direct launches work.
+      launches revert; Direct launches work. Prepared and simulated as the Owner Safe ownership proof (replaces the
+      no-op C3): values and page in [V2-ROLES-99901.md](V2-ROLES-99901.md#ownership-proof-the-first-setrefstartmcap-prepared-and-simulated-not-sent).
 - [ ] Weekly Safe transaction (2 of 3) while bonding is offered: refused when older than 7 days, at most 2x per update,
       at least 24 h between updates. Put it on a calendar with a named signer quorum.
 - [ ] Every update reverts launches signed at the old value (the creator loses gas only), so update only when needed.
@@ -58,6 +59,10 @@ here has been done. Procedure details: [GO-LIVE.md](GO-LIVE.md) (order and comma
       (`proposeAttester` + `acceptAttester` after 48 h, Owner Safe; the Treasury Safe can veto) and the emergency
       brake (`pauseClaims`, either Safe; only the Treasury Safe resumes).
 - [ ] `NEXT_PUBLIC_FACTORY` = the v2 factory; `NEXT_PUBLIC_RPC_URL` = the dedicated RPC.
+- [ ] `MOPSY_RECORD=../deployments/99901-v2.json` in Production (not secret): `check:env` defaults to the v1 record
+      `deployments/99901.json` and refuses the v2 factory without it (checked 2026-12-07: with it, `ok: factory 0xfB8D…07FF`).
+- [ ] Deploy source: the v2 code is on PR #31 (`prep/v2-go-live`); `main` still has v1. Export the merged `main` (after
+      the merge GO) or that branch, never the working copy.
 - [ ] Round-trip on a preview with its own callback first (sign in, cancel, sign out then reuse cookie, one claim).
 - [ ] **GO:** remove `MOPSY_PRELAUNCH` from Production only, then `vercel deploy --prod` from a clean export;
       `check:env` must pass. Rollback: put `MOPSY_PRELAUNCH` back and redeploy.
