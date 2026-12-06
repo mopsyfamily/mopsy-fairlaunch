@@ -24,11 +24,12 @@ here has been done. Procedure details: [GO-LIVE.md](GO-LIVE.md) (order and comma
       (passed again 2026-12-06 after the second round of security fixes, with GUARDIAN = Treasury Safe).
 - [x] Plan read-only (`Deploy.s.sol` without `--broadcast`): redone 2026-12-06 at commit 0d3d796,
       [V2-ROLES-99901.md](V2-ROLES-99901.md#v2-deployment-plan-read-only-2026-12-06-mainnet-block-18299359-commit-0d3d796).
-- [ ] Plan review: on 2026-12-06 the owner accepted an independent **agent** review in place of the human review for
+- [x] Plan review: on 2026-12-06 the owner accepted an independent **agent** review in place of the human review for
       this gate (not a human review, not an external audit): [V2-AGENT-REVIEW-99901.md](V2-AGENT-REVIEW-99901.md).
       The first review was NO-GO (fixes in 32df2c7); the second found no Critical or High, and its fixes are in
-      0d3d796, checked by a targeted agent review. Still the owner's: confirm the role and signer addresses out of
-      band, and prove the three backup signers open
+      0d3d796, checked by a targeted agent review (no material findings; one Low accepted by the owner). On
+      2026-12-06 the owner confirmed all 11 role and signer addresses from their own wallets, and all three backup
+      signers passed the offline message check
       ([V2-ROLES-99901.md](V2-ROLES-99901.md#third-backup-signers-prove-each-one-still-opens-offline-r2-5)).
 - [ ] Right before the broadcast: `R=$R EXPECT_NONCE=1 bash ops/safe-check.sh` on all three Safes exactly as in Check 3 of [V2-PLAN-REVIEW-99901.md](V2-PLAN-REVIEW-99901.md), each ending `PASS`, `exit 0`. Required by the accepted Low (Owner Safe as a guardian
       signer is not refused by the deploy script itself).
