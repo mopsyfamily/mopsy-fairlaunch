@@ -105,4 +105,27 @@ The owner accepted the NO-GO and reopened the freeze for these security fixes on
 | I-2 | Info | The deploy-time checks on the Owner and Treasury Safes are lighter than on LP_RECIPIENT. The review packet runs `safe-check.sh` on all three. |
 | I-4, I-6 | Info | v4-periphery is pinned to an untagged upstream commit, and the fee vault is shared with v1. |
 
-A fresh independent review of the fixed code is recorded below once it has run.
+## Second review (2026-12-06, commit `485a383`, code `32df2c7`)
+
+Again two fresh agents (contracts; deployment plan), read-only, no keys, **not a human review and not an audit**.
+No Critical or High finding. The deployment reviewer rebuilt the plan (all fields equal), ran the Safe checks and 12
+gate-bypass attempts (all refused, nothing sent).
+
+| ID | Severity | Finding | Status (owner-approved, commit `0d3d796`) |
+|---|---|---|---|
+| S2-01, R2-1 | Medium (deploy gate) | The deploy script's own Safe check would accept a fake Safe or one with a module, and did not check that LP_RECIPIENT is a Safe (the real Safes pass the manual checks). | Fixed: Owner, Treasury (guardian) and LP_RECIPIENT must each be a canonical Safe 1.4.1 proxy on SafeL2 1.4.1, threshold at least 2 with a spare signer, no module, no guard, canonical fallback handler, deployer not a signer. |
+| S2-02 | Low/Medium | The script never checked that the Owner Safe and the guardian Safe have different signers. | Fixed: they may share no signer. |
+| S2-03 | Low | With the guardian's help, owner and guardian could become one address through a pending ownership transfer, removing the veto. | Fixed: `transferOwnership` to the guardian, `acceptOwnership` by the guardian and `setGuardian` to the owner or pending owner all revert. |
+| S2-04 | Low/Medium | One very large claimant can use up the shared daily budget, so others wait. Nothing is lost. | Accepted ([V2.md](V2.md)). |
+| S2-05, R2-6 | Info | The guardian Safe's nonce was not in the plan hash (covered only because guardian = treasury). | Fixed: `guardianSafeNonce` is in the plan and its hash. |
+| S2-06 | Info | Two budgets can fall within 24 h + 1 s: the rolling window is half-open. | Accepted ([V2.md](V2.md)). |
+| R2-2 | Low | A reviewer who reads the checklist from the checked-out review commit sees an older copy. | Fixed: the packet saves the branch's copy with `git show FETCH_HEAD:…`. |
+| R2-3 | Low | The explorer verification command for the social vault lacked the guardian argument. | Fixed in [DEPLOYMENT.md](DEPLOYMENT.md) C2. |
+| R2-4 | Info | `Verify.s.sol` did not compare roles, addresses or code hashes with the reviewed plan. | Fixed: with `PLAN` set it requires every one to match; the rehearsal also checks that a different plan is refused. |
+| R2-5 | Info | The third signer of every Safe has never acted on chain. | Owner's step before GO #1: an offline message signature per backup signer, nothing sent ([V2-ROLES-99901.md](V2-ROLES-99901.md#third-backup-signers-prove-each-one-still-opens-offline-r2-5)). |
+
+L-1 (hook address squatting) stays accepted as above.
+
+After the fixes: 232 Foundry tests pass; the fork rehearsal passed with 11 refusals; the plan was regenerated (same
+addresses, new factory and social vault code hashes, new plan hash; see
+[V2-PLAN-REVIEW-99901.md](V2-PLAN-REVIEW-99901.md)). A targeted agent review of this round is recorded below.

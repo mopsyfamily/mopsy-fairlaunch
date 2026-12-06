@@ -4,7 +4,7 @@ You are the second party who confirms the v2 deployment plan before the owner gi
 **read-only**: no wallet, no key, no password, nothing is sent. If any result differs from the expected one, stop and
 report it; the deployment stays blocked.
 
-**Review commit:** `32df2c77f20c0ef98d8dca7b222b602d23707dd7` (PR #31, branch `prep/v2-go-live`). Later commits on the branch may only change docs.
+**Review commit:** `0d3d796acf4becf0a8482c83a4208b0a43698f08` (PR #31, branch `prep/v2-go-live`). Later commits on the branch may only change docs.
 
 **Never** add `--broadcast`, `--account`, `--private-key`, `--ledger` or `--unlocked`, never set
 `MOPSY_DEPLOY_APPROVED` or any `EXPECTED_*` variable, and never run `cast send`.
@@ -15,8 +15,9 @@ Needs git, Node 20+ and Foundry 1.x (`foundryup`). Bash (Linux, macOS or Git Bas
 
 ```bash
 git clone https://github.com/mopsyfamily/mopsy-fairlaunch.git mopsy-review && cd mopsy-review
-git fetch origin prep/v2-go-live && git checkout 32df2c77f20c0ef98d8dca7b222b602d23707dd7
-git diff --stat 32df2c7 FETCH_HEAD -- . ':!docs'   # expected: empty (only docs may change after the review commit)
+git fetch origin prep/v2-go-live && git checkout 0d3d796acf4becf0a8482c83a4208b0a43698f08
+git diff --stat 0d3d796 FETCH_HEAD -- . ':!docs'   # expected: empty (only docs may change after the review commit)
+git show FETCH_HEAD:docs/V2-PLAN-REVIEW-99901.md > ../checklist.md   # follow this copy: the checked-out one can be older
 git submodule update --init --recursive          # 3 nested test-only submodules may fail on Windows (path length): harmless
 R=https://rpc.elysium.kinetiq.xyz
 cast chain-id --rpc-url $R                       # expected: 99901
@@ -53,7 +54,7 @@ transaction is sent), gas about 16.5M, and the JSON is exactly (every field, eve
 | lpCollector | `0x31c238f2498F210d7b7f5D98172c8E6632839f4b` |
 | lpRecipient | `0xeDDE9Eaa7C26CBe36E5d8290a0BE968552B3a60e` |
 | attester | `0x7A1D27B222e43b71651BC4AfA85165AcD7FB126E` |
-| ownerSafeNonce / treasurySafeNonce / lpRecipientSafeNonce | `1` / `1` / `1` |
+| ownerSafeNonce / treasurySafeNonce / lpRecipientSafeNonce / guardianSafeNonce | `1` / `1` / `1` / `1` |
 | socialVault | `0x501DF02868F7264c6f7Bd15c3BDBdd3ed64dB7F7` |
 | hook | `0x957ce558D0A73CfbbDF928f1f75EFA45b303a0Cc` |
 | hookSalt | `0x0000000000000000000000000000000000000000000000000000000000001824` |
@@ -63,18 +64,18 @@ transaction is sent), gas about 16.5M, and the JSON is exactly (every field, eve
 | vault | `0x8B13421b6312C43Ba018fddFc3f0e779CA5Fc751` |
 | bonding | `0x82Dfaf0230C7519cC3E956A77B1E43a252F35Af6` |
 | hookCodehash | `0x78d18f896b1482eb30ce202bd71b9e0cdfa29ab8ffe5786ebba5ef905dcf691f` |
-| factoryCodehash | `0x8fcadba6188e246b1c14f50fb6c7fb0e3dd1773b1b128b4074db65b5a8a3e267` |
-| socialVaultCodehash | `0xef256f0a7e544986bc9df56aee3a75def6d514f04b9cb289aeac3ab75b5a2fa8` |
+| factoryCodehash | `0xf9d6579f21518940ae924e57fb7f04d4ed11483cd0ce230380cc3d4f246fc0fa` |
+| socialVaultCodehash | `0xeb296b071c0000b2c5d891a2288dae4f21268d9d1bef61138f39be3da736c0b5` |
 | lockerCodehash | `0x72ff2c86671afde04411cac00799550da068c26674c6f4cdeb53cd3b34d8fbff` |
 | vaultCodehash | `0x1aee94492a436de4b278e80860b21d401d18d5085f634082fd729e6ffdde3c2f` |
 | bondingCodehash | `0x799a86ca71fdd5698bf3016e50c74d0a1e8cd49c72362b4376cb73721b66a081` |
 | feeVaultCodehash | `0xaf0bf5e87594adcebf05a49aa7b2adc608ced21a7677ad4a4f1e6a5b2d75813e` |
 | quoteAssets | `["0xbA876237B0F021A6c6D852d6c26E107997cC5E81"]` (WHYPE) |
 | quoteUpgradeAuthority | `0xce4Ceced412aA9359840C7D52bbD99827a5d42b9` |
-| planHash | `0x5ec74d36151ff767d2d75fa4474bfeb932905bfbb00138a3ae0a27a2ffbc85ae` |
+| planHash | `0x0cc0456995ebce06d32f11bdd93436aa5a454e5bc1d6128db35c6c24282142bd` |
 
 `planBlock` is the block you ran at and is expected to differ. Hashes depend only on the source and `foundry.toml`
-(solc 0.8.26, cancun, via-IR, 200 runs), not on the block. The plan hash also covers the three Safe nonces: any Safe
+(solc 0.8.26, cancun, via-IR, 200 runs), not on the block. The plan hash also covers the Safe nonces (owner, treasury, LP_RECIPIENT and guardian): any Safe
 transaction since the review changes it, and GO #1 then refuses to broadcast.
 
 ## Check 2: roles are the intended wallets, distinct, and not the deployer
@@ -119,6 +120,6 @@ addresses have moved: stop.
 ## Report
 
 Send the owner: who you are (a person, or "independent agent review", never presented as a human review or audit),
-the date, `git rev-parse HEAD` (expected `32df2c77f20c0ef98d8dca7b222b602d23707dd7`), the block (`cast block-number --rpc-url $R`), and PASS or
+the date, `git rev-parse HEAD` (expected `0d3d796acf4becf0a8482c83a4208b0a43698f08`), the block (`cast block-number --rpc-url $R`), and PASS or
 FAIL for each check with any difference copied verbatim. Then `rm deployments/review.plan.json`. Approval to deploy
 (GO #1) is the owner's alone and is not part of this review.

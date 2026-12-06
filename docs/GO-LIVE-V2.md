@@ -21,17 +21,18 @@ here has been done. Procedure details: [GO-LIVE.md](GO-LIVE.md) (order and comma
 ## 2. Deployment (GO #1, SENDS)
 
 - [x] Rehearse on a fork with the real role addresses (`ops/rehearse-mainnet.sh`): must end `REHEARSAL PASSED`
-      (passed again 2026-12-06 after the security fixes, with GUARDIAN = Treasury Safe).
-- [x] Plan read-only (`Deploy.s.sol` without `--broadcast`): redone 2026-12-06 at commit 32df2c7,
-      [V2-ROLES-99901.md](V2-ROLES-99901.md#v2-deployment-plan-read-only-2026-12-06-mainnet-block-18234590-commit-32df2c7).
+      (passed again 2026-12-06 after the second round of security fixes, with GUARDIAN = Treasury Safe).
+- [x] Plan read-only (`Deploy.s.sol` without `--broadcast`): redone 2026-12-06 at commit 0d3d796,
+      [V2-ROLES-99901.md](V2-ROLES-99901.md#v2-deployment-plan-read-only-2026-12-06-mainnet-block-18299359-commit-0d3d796).
 - [ ] Plan review: on 2026-12-06 the owner accepted an independent **agent** review in place of the human review for
       this gate (not a human review, not an external audit): [V2-AGENT-REVIEW-99901.md](V2-AGENT-REVIEW-99901.md).
-      The first review was NO-GO; the owner-approved fixes are in commit 32df2c7. A fresh agent review of that commit
-      against [V2-PLAN-REVIEW-99901.md](V2-PLAN-REVIEW-99901.md) is still required, and the owner must confirm the
-      role and signer addresses out of band.
+      The first review was NO-GO (fixes in 32df2c7); the second found no Critical or High, and its fixes are in
+      0d3d796, checked by a targeted agent review. Still the owner's: confirm the role and signer addresses out of
+      band, and prove the three backup signers open
+      ([V2-ROLES-99901.md](V2-ROLES-99901.md#third-backup-signers-prove-each-one-still-opens-offline-r2-5)).
 - [ ] **GO:** deploy from a fresh deployer, then `Verify.s.sol` (`bytecode, wiring and ownership: OK`), commit the
       record, publish sources on the explorer.
-- [ ] Factory runtime size at the deployed commit: 24,165 B (limit 24,576 B).
+- [ ] Factory runtime size at the deployed commit: 24,091 B (limit 24,576 B).
 
 ## 3. Owner reference pricing (bonding launches only)
 
