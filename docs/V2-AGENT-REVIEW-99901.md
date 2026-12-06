@@ -1,0 +1,82 @@
+# MOPSY v2: independent agent review before GO #1 (2026-12-06)
+
+**This is not a human review and not an external audit.** On 2026-12-06 the owner decided that an independent
+AI-agent review replaces the human second-person review for the deployment-plan gate in
+[GO-LIVE-V2.md](GO-LIVE-V2.md). Two fresh agents were started with no earlier review conclusions and told to try to
+disprove readiness. Both worked read-only on mainnet (no keys, no `--broadcast`, no `cast send`), each in its own
+clone, and neither changed the repository. GO #1 still needs the owner's explicit approval.
+
+- Code reviewed: commit `3c839a714e99a100d2cd7644452396482db6aad6` (review commit `83d5546`; only docs differ after it).
+- Contracts, the deploy script and `foundry.toml` are identical to `main`.
+
+## Reviewer 1: smart contracts
+
+**Scope:**
+- all of `src/` and the deploy scripts;
+- the existing suite: 30 suites, 213 tests passed, 0 failed;
+- 6 new regression tests on a local Elysium fork, all passing. The owner's session reran them and they passed again.
+
+**Results by area:**
+
+| Area | Result |
+|---|---|
+| Curve math, slippage and deadlines | PASS |
+| Fee accounting | PASS |
+| Graduation (pre-initialise and donations; refund re-entry) | PASS |
+| Permanent LP lock | PASS |
+| Vesting | PASS |
+| Reentrancy, DoS and donations | PASS |
+| Hook permissions | PASS |
+| Access control | CONCERN |
+| Social claims | FAIL against the documented guarantee |
+
+The social-claims replay, malleability and cross-chain protections are sound.
+
+| ID | Severity | Finding | Where |
+|---|---|---|---|
+| F-01 | Medium | The Owner Safe can take every unclaimed social balance. It calls `setAttester(own key)`, signs claims, and claims everything. No timelock. The NatSpec claim that "nobody can move an account's balance anywhere but to a claim authorized for that account" is misleading, and `test_ownerHasNoPathToBalances` only probes for function names. | `src/SocialFeeVault.sol:24-25, 131-166`; `test/SocialFeeVault.t.sol:400` |
+| F-02 | Medium | A leaked attester key drains every social account. There is no per-claim cap and no delay; the only brake is a manual `setClaimsPaused`. | `src/SocialFeeVault.sol:131-151` |
+| F-03 | Low | `FairLaunchFactory.renounceOwnership` is not disabled (the locker and social vault disable it). Renouncing would end bonding launches after 7 days (`StaleRef`). Existing funds are not affected. | `src/FairLaunchFactory.sol` |
+| F-04 | Low/Info | `feeRecipient`/`shareRecipient` can be set to the token's own predictable address. Those fees are then stuck. | `src/FairLaunchFactory.sol:322-340` |
+| F-05 | Info | WHYPE, the only quote asset, is an upgradeable proxy controlled by the chain owner. This is an accepted external trust assumption. | `src/Elysium.sol:339` |
+| F-06 | Info | Outside liquidity providers can share the 1% LP fee. Principal is not at risk. | design |
+| F-07 | Info | Unchecked ERC20 `transfer` returns. They are safe with OpenZeppelin tokens and WETH-style WHYPE. | `src/FairLaunchFactory.sol` |
+
+## Reviewer 2: deployment plan
+
+Run from a fresh GitHub clone with `forge build --force` (no prior `out/`), blocks 18,186,016 to 18,189,507.
+
+| Check | Result |
+|---|---|
+| Setup: HEAD `83d5546`, only docs differ to `3c839a7`, chain 99901, no src/script/lib diff with `main` | PASS |
+| Owner reads signer, collector and attester addresses out of band | **NOT VERIFIABLE BY AGENT** (owner must do this) |
+| 1: plan rebuilt; all 20 fields equal the expected values, gas 15,426,961 | PASS |
+| 2: roles are plain wallets with nonce 0; the 3 Safes are 1.4.1 with threshold 2 and the listed owners; all 21 addresses distinct | PASS |
+| 3: `safe-check.sh` PASS, exit 0 (the nonce is printed, not checked: I-1) | PASS |
+| 4: deployer nonce 3, balance 0.0942 HYPE, planned addresses empty | PASS |
+| Extra: second RPC agrees (likely the same operator); hook CREATE2 and permission bits recomputed; CREATE addresses recomputed; Safe singleton and fallback handler codehashes equal Ethereum's; no EIP-7702 delegations; external codehashes as pinned; `npm audit` clean | PASS |
+
+| ID | Severity | Finding | Where |
+|---|---|---|---|
+| M-1 | Medium | The broadcast gates bind only addresses that depend on the deployer nonce and the hook inputs. They do not bind OWNER, LP_COLLECTOR, LP_RECIPIENT, ATTESTER, the `ALLOW_*` flags, `MIN_DEPLOYER_BALANCE`, or any bytecode except the hook's. A simulation with OWNER and LP_RECIPIENT swapped gives the same addresses and `post-deploy checks passed`; the owner's session reproduced this. The header claim "any difference … stops it" is false. | `script/Deploy.s.sol:26-28, 88-101` |
+| L-1 | Low | Anyone can front-run the hook's CREATE2 deployment (the salt is public). `preDeploy` then reverts. This blocks the plan only; no funds or control are at risk. | `script/DeployChecks.sol:114` |
+| L-2 | Low | The broadcast steps in DEPLOYMENT.md are stale for v2: `EXPECTED_SOCIAL_VAULT` and `forge build --force` are missing. | `docs/DEPLOYMENT.md:73-79` |
+| L-3 | Low | Bytecode checks trust the local `out/` directory. | `script/DeployChecks.sol:249-251` |
+| I-1 | Info | The checklist expects an `ok nonce 1` line; `safe-check.sh` only prints the nonce. | `ops/safe-check.sh:466` |
+| I-2 | Info | The deploy-time checks on the Owner and Treasury Safes are weaker than on LP_RECIPIENT. Reviewer 2 checked them manually: no modules, no guard, canonical handler. | `script/DeployChecks.sol:285-324` |
+| I-3 | Info | The WHYPE upgrade authority `0xce4C…42b9` is the sole chain owner. Its executor `0xee56…2552` is of unknown type. | n/a |
+| I-4 to I-6 | Info | v4-periphery is pinned to an untagged commit. A partial deployment fails closed. The fee vault is shared with v1. | n/a |
+
+## Cross-check
+
+- **The deploy script.** Reviewer 1 rated it PASS for wiring with correct inputs; reviewer 2 found M-1 in the gates. Both hold: the wiring is right, but the gates do not stop wrong inputs.
+- **Hook-salt squatting (L-1).** Both agree it cannot steal funds or take control, because the squatted code is identical and bound to the planned factory. It only forces a new plan.
+- **F-01 and F-02.** These sit outside reviewer 2's scope; the owner's session confirmed both by rerunning the tests.
+- **No conflict remains.**
+
+## Recommendation (2026-12-06): NO-GO until the owner decides on the following
+
+1. **M-1:** pin the owner, the roles and the factory codehash in the broadcast gates (script-only change, then CI and a re-run of the plan checks), **or** accept it with a procedural control: run `forge build --force` right before broadcasting, paste the reviewed command verbatim with no `ALLOW_*` or `MIN_DEPLOYER_BALANCE`, then run `Verify.s.sol` and compare `owner`, `collector`, `feeRecipient` and `attester` with the plan before anything else.
+2. **F-01 and F-02:** accept in writing that the Owner Safe and the attester key are fully trusted for unclaimed social balances, and correct the documentation, **or** change the code (a timelock on `setAttester`, a claim cap). Changing the contract NatSpec also changes the bytecode metadata, and with it the reviewed codehashes.
+3. **F-03, F-05, L-1:** accept or fix.
+4. **The out-of-band address confirmation is still the owner's to do.**
