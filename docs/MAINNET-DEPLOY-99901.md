@@ -96,7 +96,7 @@ Sent by the deployer `0x104CEbB648F7Ad8620e17C9Ee06804694a3e79Bc` with `--accoun
 - **Explorer:** all five sources are published and verified on `elysium.kinetiq.xyz` (solc 0.8.26, optimizer 200 runs,
   cancun, via-IR), with the constructor arguments above.
 
-## Ownership proof (prepared; not sent)
+## v1 ownership proof (never sent; replaced by the v2 proof in V2-ROLES-99901.md)
 
 The factory has no dedicated no-op. The smallest owner-only call that changes nothing is
 `setQuoteAsset(WHYPE, true)` while WHYPE is already enabled: `onlyOwner`, it stores the value already stored, and

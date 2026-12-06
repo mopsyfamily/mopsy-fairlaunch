@@ -45,8 +45,8 @@
 <p class="note">Elysium mainnet (chain 99901), Safe 1.4.1, 2 of 3. This page never asks for a private key or seed phrase,
 and never sends anything on its own: MetaMask asks you to approve the single transaction. The test transaction is a
 call from the Safe to itself with no value and no data: it moves nothing and changes no setting, only the Safe nonce
-(0 to 1). The ownership proof has the Owner Safe call <code>setQuoteAsset(WHYPE, true)</code> on the MOPSY factory while
-WHYPE is already enabled: only the owner can, it stores the value already stored, and only the Safe nonce changes (1 to 2).</p>
+(0 to 1). The ownership proof has the Owner Safe make the first <code>setRefStartMcap</code> call on the MOPSY v2 factory
+($3,000 in WHYPE): only the owner can, and bonding launches need it. The Safe nonce goes from 1 to 2.</p>
 
 <h2>1. The audited transaction (checked without a wallet)</h2>
 <table id="decoded"></table>
