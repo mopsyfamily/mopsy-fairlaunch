@@ -31,11 +31,12 @@ here has been done. Procedure details: [GO-LIVE.md](GO-LIVE.md) (order and comma
       2026-12-06 the owner confirmed all 11 role and signer addresses from their own wallets, and all three backup
       signers passed the offline message check
       ([V2-ROLES-99901.md](V2-ROLES-99901.md#third-backup-signers-prove-each-one-still-opens-offline-r2-5)).
-- [ ] Right before the broadcast: `R=$R EXPECT_NONCE=1 bash ops/safe-check.sh` on all three Safes exactly as in Check 3 of [V2-PLAN-REVIEW-99901.md](V2-PLAN-REVIEW-99901.md), each ending `PASS`, `exit 0`. Required by the accepted Low (Owner Safe as a guardian
+- [x] Right before the broadcast: `R=$R EXPECT_NONCE=1 bash ops/safe-check.sh` on all three Safes exactly as in Check 3 of [V2-PLAN-REVIEW-99901.md](V2-PLAN-REVIEW-99901.md), each ending `PASS`, `exit 0`. Required by the accepted Low (Owner Safe as a guardian
       signer is not refused by the deploy script itself).
-- [ ] **GO:** deploy from a fresh deployer, then `Verify.s.sol` (`bytecode, wiring and ownership: OK`), commit the
-      record, publish sources on the explorer.
-- [ ] Factory runtime size at the deployed commit: 24,091 B (limit 24,576 B).
+- [x] **GO (done 2026-12-06):** deploy from a fresh deployer, then `Verify.s.sol` (`bytecode, wiring and ownership: OK`), commit the
+      record, publish sources on the explorer. Factory `0xfB8DE533F6cc442803ff9C37187fc03cB15e07FF`; details in
+      [V2-ROLES-99901.md](V2-ROLES-99901.md#v2-deployed-on-mainnet-go-1-2026-12-06).
+- [x] Factory runtime size at the deployed commit: 24,091 B (limit 24,576 B).
 
 ## 3. Owner reference pricing (bonding launches only)
 
