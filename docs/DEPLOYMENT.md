@@ -64,8 +64,10 @@ WHYPE is the only quote asset of a V1 deployment. It is upgradeable, and its upg
 
 1. **Dry run against mainnet** (sends nothing). Rebuild first, so the plan and its code hashes come from this
    commit and not from a stale `out/`. The pre-deployment checks run here: chain id, dependency codehashes, quote
-   assets and their implementations, the owner, treasury and LP_RECIPIENT Safes, role separation, deployer balance,
-   the predicted addresses being empty, and the hook address flags.
+   assets and their implementations, the owner, treasury, guardian and LP_RECIPIENT Safes (each a canonical Safe
+   1.4.1 proxy on SafeL2 1.4.1, threshold at least 2 with a spare signer, no module, no guard, the canonical fallback
+   handler, and the owner and guardian Safes sharing no signer), role separation, deployer balance, the predicted
+   addresses being empty, and the hook address flags.
    ```powershell
    forge build --force
    $env:OWNER="0x<owner Safe>"; $env:TREASURY="0x<treasury Safe>"; $env:FEE_VAULT="0x<deployed fee vault>"
@@ -106,9 +108,10 @@ WHYPE is the only quote asset of a V1 deployment. It is upgradeable, and its upg
 1. Check bytecode, wiring and ownership, then write the record:
    ```powershell
    $env:FACTORY="0x<factory>"; $env:OWNER="0x<owner Safe>"; $env:TREASURY="0x<treasury Safe>"; $env:WRITE_RECORD="1"
+   $env:PLAN="deployments/99901-v2.plan.json"   # the reviewed plan: every address, role and code hash must match it
    forge script script/Verify.s.sol --tc Verify --rpc-url $env:ELYSIUM_RPC_URL
    ```
-   It must print `bytecode, wiring and ownership: OK` and `quote assets: as reviewed`. Then commit `deployments/99901.json`.
+   It must print `bytecode, wiring and ownership: OK`, `matches the reviewed plan` and `quote assets: as reviewed`. Then commit `deployments/99901.json`.
 
    What it checks:
    - **Bytecode:** the runtime bytecode of the factory, hook, locker and vault equals this build's artifacts, with only the immutable slots allowed to differ.
@@ -122,7 +125,7 @@ WHYPE is the only quote asset of a V1 deployment. It is upgradeable, and its upg
    forge verify-contract 0x<hook> src/FairLaunchHook.sol:FairLaunchHook --verifier blockscout --verifier-url https://elysium.kinetiq.xyz/api/ --constructor-args $(cast abi-encode "f(address,address,address,address)" 0xE2e105d3F7209A9DA11f83cCf3E7398a753823F1 0x<factory> 0xbA876237B0F021A6c6D852d6c26E107997cC5E81 0x<fee vault>)
    forge verify-contract 0x<factory> src/FairLaunchFactory.sol:FairLaunchFactory --verifier blockscout --verifier-url https://elysium.kinetiq.xyz/api/ --constructor-args $(cast abi-encode "f(address,address,address,address,address,address[],address,address,address)" 0x<owner> 0xE2e105d3F7209A9DA11f83cCf3E7398a753823F1 0x1d1C51b9d07fD27d36412A2b66CC23D19Eb3E518 0x000000000022D473030F116dDEE9F6B43aC78BA3 0x<hook> "[0xbA876237B0F021A6c6D852d6c26E107997cC5E81]" 0x<social vault> 0x<LP_COLLECTOR> 0x<LP_RECIPIENT>)
    forge verify-contract 0x<locker> src/ProtocolLPLocker.sol:ProtocolLPLocker --verifier blockscout --verifier-url https://elysium.kinetiq.xyz/api/ --constructor-args $(cast abi-encode "f(address,address,address,address)" 0x1d1C51b9d07fD27d36412A2b66CC23D19Eb3E518 0x<owner> 0x<LP_COLLECTOR> 0x<LP_RECIPIENT>)
-   forge verify-contract 0x<social vault> src/SocialFeeVault.sol:SocialFeeVault --verifier blockscout --verifier-url https://elysium.kinetiq.xyz/api/ --constructor-args $(cast abi-encode "f(address,address,address,address,address)" 0xbA876237B0F021A6c6D852d6c26E107997cC5E81 0x<factory> 0x<hook> 0x<owner> 0x<ATTESTER>)
+   forge verify-contract 0x<social vault> src/SocialFeeVault.sol:SocialFeeVault --verifier blockscout --verifier-url https://elysium.kinetiq.xyz/api/ --constructor-args $(cast abi-encode "f(address,address,address,address,address,address)" 0xbA876237B0F021A6c6D852d6c26E107997cC5E81 0x<factory> 0x<hook> 0x<owner> 0x<ATTESTER> 0x<GUARDIAN>)
    forge verify-contract 0x<vault> src/VestingVault.sol:VestingVault --verifier blockscout --verifier-url https://elysium.kinetiq.xyz/api/
    ```
 3. **Ownership proof:** have the multisig sign one no-op owner transaction to prove it controls the factory. For example, `setQuoteAsset(WHYPE, true)` changes nothing.

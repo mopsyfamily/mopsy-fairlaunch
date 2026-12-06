@@ -310,6 +310,52 @@ contract SocialFeeVaultLimitsTest is Test {
         vault.setGuardian(owner);
     }
 
+    /// S2-03: no path through a pending ownership transfer makes the owner and the guardian one address.
+    function test_ownerAndGuardianNeverMerge_viaPendingOwner() public {
+        address x = makeAddr("x");
+        // The owner can't propose the guardian.
+        vm.prank(owner);
+        vm.expectRevert(SocialFeeVault.BadAddress.selector);
+        vault.transferOwnership(guardian);
+        // While x is the pending owner, the guardian can't hand its role to x (the reviewer's path).
+        vm.prank(owner);
+        vault.transferOwnership(x);
+        vm.prank(guardian);
+        vm.expectRevert(SocialFeeVault.BadAddress.selector);
+        vault.setGuardian(x);
+        // A normal hand-over still works and keeps two parties.
+        vm.prank(x);
+        vault.acceptOwnership();
+        assertEq(vault.owner(), x);
+        assertEq(vault.guardian(), guardian);
+        vm.prank(guardian);
+        vm.expectRevert(SocialFeeVault.BadAddress.selector);
+        vault.setGuardian(x); // nor to the new owner
+    }
+
+    /// Defence in depth: even if the guardian were somehow the pending owner, acceptOwnership refuses it.
+    function test_guardianCannotAcceptOwnership() public {
+        address x = makeAddr("x");
+        vm.prank(owner);
+        vault.transferOwnership(x);
+        vm.prank(guardian);
+        vm.expectRevert(SocialFeeVault.BadAddress.selector);
+        vault.setGuardian(x);
+        // Force the forbidden state the checks guard against, then prove acceptOwnership still refuses it.
+        vm.store(address(vault), _guardianSlot(), bytes32(uint256(uint160(x))));
+        assertEq(vault.guardian(), x);
+        vm.prank(x);
+        vm.expectRevert(SocialFeeVault.BadAddress.selector);
+        vault.acceptOwnership();
+    }
+
+    function _guardianSlot() internal view returns (bytes32 slot) {
+        for (uint256 i; i < 20; ++i) {
+            if (address(uint160(uint256(vm.load(address(vault), bytes32(i))))) == guardian) return bytes32(i);
+        }
+        revert("guardian slot not found");
+    }
+
     function test_guardian_cannotRotateOrMoveFunds() public {
         uint64 dev = _account(50 ether);
         vm.startPrank(guardian);

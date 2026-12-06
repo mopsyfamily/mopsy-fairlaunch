@@ -44,6 +44,7 @@ contract DeployChecksForkTest is ForkBase {
     address deployer = makeAddr("deployer");
     address treasuryOps; // the planned treasury Safe
     address safe;
+    address lpSafe; // the planned LP_RECIPIENT Safe
 
     function setUp() public override {
         super.setUp();
@@ -55,6 +56,7 @@ contract DeployChecksForkTest is ForkBase {
         vm.stopPrank();
         safe = _newSafe(_signers(makeAddr("signer-1"), makeAddr("signer-2"), makeAddr("signer-3")), 2);
         treasuryOps = _newSafe(_signers(makeAddr("t-signer-1"), makeAddr("t-signer-2"), makeAddr("t-signer-3")), 2);
+        lpSafe = _newSafe(_signers(makeAddr("l-signer-1"), makeAddr("l-signer-2"), makeAddr("l-signer-3")), 2);
         vm.deal(deployer, 1 ether);
         minedHook = _mineHook();
         _setRoles();
@@ -63,7 +65,8 @@ contract DeployChecksForkTest is ForkBase {
     /// A real Safe, created on the fork through the canonical Safe 1.4.1 proxy factory deployed on Elysium.
     function _newSafe(address[] memory signers, uint256 threshold) internal returns (address) {
         bytes memory init = abi.encodeCall(
-            ISafeSetup.setup, (signers, threshold, address(0), "", address(0), address(0), 0, payable(address(0)))
+            ISafeSetup.setup,
+            (signers, threshold, address(0), "", DeployChecks.SAFE_FALLBACK_1_4_1, address(0), 0, payable(address(0)))
         );
         return ISafeProxyFactory(0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67)
             .createProxyWithNonce(DeployChecks.SAFE_L2_1_4_1, init, uint256(keccak256(abi.encode(signers, threshold))));
@@ -92,7 +95,7 @@ contract DeployChecksForkTest is ForkBase {
             vm.computeCreateAddress(deployer, n + 1),
             minedHook,
             vm.computeCreateAddress(deployer, n + 3),
-            DeployChecks.Roles(lpCollector, lpRecipient, attester, treasuryOps)
+            DeployChecks.Roles(lpCollector, lpSafe, attester, treasuryOps)
         );
     }
 
@@ -174,9 +177,9 @@ contract DeployChecksForkTest is ForkBase {
         p.treasury = makeAddr("eoa-treasury");
         _expectPre(p, "treasury: not a contract (use a Safe, or ALLOW_NON_SAFE_TREASURY)");
         p.treasury = address(new Multisig());
-        _expectPre(p, "treasury: not a Safe (use a Safe, or ALLOW_NON_SAFE_TREASURY)");
+        _expectPre(p, "treasury: not a canonical Safe 1.4.1 proxy");
         p.treasury = address(new FakeSafe());
-        _expectPre(p, "treasury: Safe singleton is not a canonical Safe");
+        _expectPre(p, "treasury: not a canonical Safe 1.4.1 proxy");
         p.treasury = _newSafe(_signers(makeAddr("x"), makeAddr("y"), makeAddr("z")), 1);
         _expectPre(p, "treasury: Safe threshold below 2");
         p.treasury = _newSafe(_signers(makeAddr("x"), deployer, makeAddr("z")), 2);
@@ -198,12 +201,62 @@ contract DeployChecksForkTest is ForkBase {
         _expectPre(p, "owner: the treasury is a Safe signer");
         p = _plan();
         p.owner = address(new FakeSafe());
-        _expectPre(p, "owner: Safe singleton is not a canonical Safe");
+        _expectPre(p, "owner: not a canonical Safe 1.4.1 proxy");
         p = _plan();
         p.owner = address(new Multisig());
-        _expectPre(p, "owner: not a Safe (use a Safe, or ALLOW_NON_SAFE_OWNER)");
+        _expectPre(p, "owner: not a canonical Safe 1.4.1 proxy");
         p.allowNonSafeOwner = true;
         this.pre(p); // another multisig, explicitly
+    }
+
+    /// A real Safe proxy is not enough: the singleton, threshold margin, modules, guard and fallback handler must all
+    /// be the canonical, signature-only setup (review findings S2-01, R2-1).
+    function test_pre_roleSafesAreStrict() public {
+        DeployChecks.Plan memory p = _plan();
+        // A canonical proxy on another singleton.
+        p.owner = _newSafeOn(DeployChecks.SAFE_FALLBACK_1_4_1, 0x41675C099F32341bf84BFc5382aF534df5C7461a, "o1");
+        _expectPre(p, "owner: Safe singleton is not SafeL2 1.4.1");
+        // 2 of 2: losing one signer would lock it.
+        p = _plan();
+        address[] memory two = new address[](2);
+        (two[0], two[1]) = (makeAddr("p"), makeAddr("q"));
+        p.owner = _newSafe(two, 2);
+        _expectPre(p, "owner: losing one signer would lock the Safe");
+        // A module can act without signatures (and without moving the nonce).
+        p = _plan();
+        p.treasury = _newSafe(_signers(makeAddr("m1"), makeAddr("m2"), makeAddr("m3")), 2);
+        p.roles.guardian = p.treasury;
+        address module = makeAddr("module");
+        vm.store(p.treasury, keccak256(abi.encode(address(1), uint256(1))), bytes32(uint256(uint160(module))));
+        vm.store(p.treasury, keccak256(abi.encode(module, uint256(1))), bytes32(uint256(1)));
+        _expectPre(p, "treasury: Safe has a module");
+        // A guard.
+        p = _plan();
+        p.roles.lpRecipient = _newSafe(_signers(makeAddr("g1"), makeAddr("g2"), makeAddr("g3")), 2);
+        vm.store(
+            p.roles.lpRecipient,
+            0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8,
+            bytes32(uint256(uint160(makeAddr("guard"))))
+        );
+        _expectPre(p, "LP_RECIPIENT: Safe has a guard");
+        // No (or another) fallback handler.
+        p = _plan();
+        p.roles.lpRecipient = _newSafeOn(address(0), DeployChecks.SAFE_L2_1_4_1, "l1");
+        _expectPre(p, "LP_RECIPIENT: Safe fallback handler is not canonical 1.4.1");
+        // LP_RECIPIENT must be a Safe at all.
+        p = _plan();
+        p.roles.lpRecipient = makeAddr("eoa-recipient");
+        _expectPre(p, "LP_RECIPIENT: not a canonical Safe 1.4.1 proxy");
+    }
+
+    function _newSafeOn(address fallbackHandler, address singleton, string memory tag) internal returns (address) {
+        address[] memory s3 = _signers(
+            makeAddr(string.concat(tag, "-1")), makeAddr(string.concat(tag, "-2")), makeAddr(string.concat(tag, "-3"))
+        );
+        bytes memory init = abi.encodeCall(
+            ISafeSetup.setup, (s3, 2, address(0), "", fallbackHandler, address(0), 0, payable(address(0)))
+        );
+        return ISafeProxyFactory(0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67).createProxyWithNonce(singleton, init, 7);
     }
 
     function test_pre_chainDependenciesAndQuotes() public {
@@ -360,7 +413,11 @@ contract DeployChecksForkTest is ForkBase {
         _expectPre(p, "roles: GUARDIAN is a MOPSY contract");
         p = _plan();
         p.roles.guardian = makeAddr("eoa-guardian");
-        _expectPre(p, "roles: GUARDIAN is not a contract (use a Safe)");
+        _expectPre(p, "guardian: not a canonical Safe 1.4.1 proxy");
+        // A separate Safe that shares a signer with the owner Safe is not a second party (S2-02).
+        p = _plan();
+        p.roles.guardian = _newSafe(_signers(makeAddr("x-1"), makeAddr("signer-2"), makeAddr("x-3")), 2);
+        _expectPre(p, "guardian: shares a signer with the owner Safe");
     }
 
     function test_post_rolesMustMatchThePlan() public {

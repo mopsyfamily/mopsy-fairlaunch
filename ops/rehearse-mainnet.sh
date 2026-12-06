@@ -79,7 +79,8 @@ refused() { # $1: label, $2: the gate's message; the rest: env overrides. Must s
 }
 refused "a wrong EXPECTED_FACTORY" "factory address differs" EXPECTED_FACTORY=$FEE_VAULT
 refused "another owner" "owner differs" EXPECTED_OWNER=$TREASURY
-refused "another LP recipient" "LP recipient differs" LP_RECIPIENT=0x000000000000000000000000000000000000cAFE
+refused "another LP recipient" "LP recipient differs" EXPECTED_LP_RECIPIENT=$LP_COLLECTOR
+refused "a non-Safe LP recipient" "LP_RECIPIENT: not a canonical Safe 1.4.1 proxy" LP_RECIPIENT=0x000000000000000000000000000000000000cAFE
 refused "another attester" "attester differs" ATTESTER=0x000000000000000000000000000000000000F00d
 refused "another guardian" "guardian differs" EXPECTED_GUARDIAN=$OWNER
 refused "an ALLOW_* override" "ALLOW_* overrides" ALLOW_NON_SAFE_TREASURY=true
@@ -91,8 +92,13 @@ grep -q "post-deploy checks passed" <<<"$out" || { echo "FAIL: post-deploy check
 echo "deployed on the fork; deployer nonce now $(cast nonce "$DEPLOYER" --rpc-url "$R")"
 
 echo "== C1 verify and write the record"
-out=$(FACTORY=$FACTORY WRITE_RECORD=1 RECORD=deployments/rehearsal-record.json forge script script/Verify.s.sol --tc Verify --rpc-url "$R" 2>&1) \
+out=$(FACTORY=$FACTORY PLAN=$PLAN WRITE_RECORD=1 RECORD=deployments/rehearsal-record.json forge script script/Verify.s.sol --tc Verify --rpc-url "$R" 2>&1) \
   || { tail -5 <<<"$out"; echo "FAIL: verify"; exit 1; }
+grep -q "matches the reviewed plan" <<<"$out" || { echo "FAIL: verify did not compare with the plan"; exit 1; }
+node -e 'const f=require("fs"),p=JSON.parse(f.readFileSync(process.argv[1]));p.attester="0x000000000000000000000000000000000000F00d";f.writeFileSync(process.argv[2],JSON.stringify(p))' "$PLAN" deployments/rehearsal-wrong.json
+if FACTORY=$FACTORY PLAN=deployments/rehearsal-wrong.json forge script script/Verify.s.sol --tc Verify --rpc-url "$R" >/dev/null 2>&1; then echo "FAIL: verify accepted a different plan"; exit 1; fi
+rm -f deployments/rehearsal-wrong.json
+echo "verify refuses a plan with another attester (expected)"
 grep -E "bytecode, wiring and ownership: OK|quote assets|WARNING" <<<"$out"
 
 if [ "${DRILL:-0}" = 1 ]; then

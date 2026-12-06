@@ -27,7 +27,7 @@ import {DeployChecks} from "./DeployChecks.sol";
 /// and these values copied from the reviewed dry run: EXPECTED_DEPLOYER, EXPECTED_OWNER, EXPECTED_TREASURY,
 /// EXPECTED_LP_COLLECTOR, EXPECTED_LP_RECIPIENT, EXPECTED_ATTESTER, EXPECTED_GUARDIAN, EXPECTED_FEE_VAULT, EXPECTED_SOCIAL_VAULT,
 /// EXPECTED_HOOK, EXPECTED_FACTORY and EXPECTED_PLAN_HASH. The plan hash binds every address, role, salt and code
-/// hash of the simulated deployment and the three Safes' nonces. Forge runs this whole body before it sends anything,
+/// hash of the simulated deployment and the Safes' nonces (owner, treasury, LP_RECIPIENT, guardian). Forge runs this whole body before it sends anything,
 /// so any difference (another input, nonce or build, a Safe transaction since the review) stops it before broadcast.
 contract Deploy is Script {
     function run() external returns (FairLaunchHook hook, FairLaunchFactory factory) {
@@ -185,7 +185,8 @@ contract Deploy is Script {
                 plan.roles.guardian,
                 _nonceOf(plan.owner),
                 _nonceOf(plan.treasury),
-                _nonceOf(plan.roles.lpRecipient)
+                _nonceOf(plan.roles.lpRecipient),
+                _nonceOf(plan.roles.guardian)
             )
         );
         bytes32 contracts = keccak256(
@@ -263,6 +264,7 @@ contract Deploy is Script {
         vm.serializeUint(k, "ownerSafeNonce", _nonceOf(plan.owner));
         vm.serializeUint(k, "treasurySafeNonce", _nonceOf(plan.treasury));
         vm.serializeUint(k, "lpRecipientSafeNonce", _nonceOf(plan.roles.lpRecipient));
+        vm.serializeUint(k, "guardianSafeNonce", _nonceOf(plan.roles.guardian));
         vm.serializeBytes32(k, "planHash", planHash);
         vm.serializeAddress(k, "quoteUpgradeAuthority", DeployChecks.QUOTE_UPGRADE_AUTHORITY);
         string memory out = vm.serializeAddress(k, "quoteAssets", DeployChecks.v1QuoteAssets());

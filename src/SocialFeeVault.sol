@@ -272,10 +272,15 @@ contract SocialFeeVault is Ownable2Step, EIP712 {
         _setGuardian(next);
     }
 
-    /// The owner and the guardian stay two parties.
+    /// The owner and the guardian stay two parties: never proposed, accepted or handed on to the same address.
     function transferOwnership(address newOwner) public override onlyOwner {
         if (newOwner == guardian) revert BadAddress();
         super.transferOwnership(newOwner);
+    }
+
+    function acceptOwnership() public override {
+        if (msg.sender == guardian) revert BadAddress();
+        super.acceptOwnership();
     }
 
     function renounceOwnership() public pure override {
@@ -283,7 +288,7 @@ contract SocialFeeVault is Ownable2Step, EIP712 {
     }
 
     function _setGuardian(address next) private {
-        if (next == address(0) || next == owner()) revert BadAddress();
+        if (next == address(0) || next == owner() || next == pendingOwner()) revert BadAddress();
         emit GuardianSet(guardian, next);
         guardian = next;
     }
