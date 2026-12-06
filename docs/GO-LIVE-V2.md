@@ -20,12 +20,15 @@ here has been done. Procedure details: [GO-LIVE.md](GO-LIVE.md) (order and comma
 
 ## 2. Deployment (GO #1, SENDS)
 
-- [x] Rehearse on a fork with the real role addresses (`ops/rehearse-mainnet.sh`): must end `REHEARSAL PASSED` (passed 2026-12-05).
-- [x] Plan read-only (`Deploy.s.sol` without `--broadcast`): done 2026-12-06, [V2-ROLES-99901.md](V2-ROLES-99901.md#v2-deployment-plan-read-only-2026-12-06-mainnet-block-17993006-commit-c58a747).
+- [x] Rehearse on a fork with the real role addresses (`ops/rehearse-mainnet.sh`): must end `REHEARSAL PASSED`
+      (passed again 2026-12-06 after the security fixes, with GUARDIAN = Treasury Safe).
+- [x] Plan read-only (`Deploy.s.sol` without `--broadcast`): redone 2026-12-06 at commit 32df2c7,
+      [V2-ROLES-99901.md](V2-ROLES-99901.md#v2-deployment-plan-read-only-2026-12-06-mainnet-block-18234590-commit-32df2c7).
 - [ ] Plan review: on 2026-12-06 the owner accepted an independent **agent** review in place of the human review for
       this gate (not a human review, not an external audit): [V2-AGENT-REVIEW-99901.md](V2-AGENT-REVIEW-99901.md).
-      All four checks of [V2-PLAN-REVIEW-99901.md](V2-PLAN-REVIEW-99901.md) PASS. The result was NO-GO until the owner
-      decides on M-1, F-01/F-02, F-03 and confirms the role addresses out of band.
+      The first review was NO-GO; the owner-approved fixes are in commit 32df2c7. A fresh agent review of that commit
+      against [V2-PLAN-REVIEW-99901.md](V2-PLAN-REVIEW-99901.md) is still required, and the owner must confirm the
+      role and signer addresses out of band.
 - [ ] **GO:** deploy from a fresh deployer, then `Verify.s.sol` (`bytecode, wiring and ownership: OK`), commit the
       record, publish sources on the explorer.
 - [ ] Factory runtime size at the deployed commit: 24,165 B (limit 24,576 B).
