@@ -182,6 +182,7 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard, IUnlockCallback {
     error RefCooldown();
     error RefOutOfBounds();
     error OnlyBonding();
+    error RenounceDisabled();
 
     constructor(
         address owner_,
@@ -216,6 +217,11 @@ contract FairLaunchFactory is Ownable2Step, ReentrancyGuard, IUnlockCallback {
     }
 
     // ───────────────────────── admin (future launches only) ─────────────────────────
+
+    /// Without an owner the bonding reference could never be refreshed, and bonding launches would stop for good.
+    function renounceOwnership() public pure override {
+        revert RenounceDisabled();
+    }
 
     function setQuoteAsset(address asset, bool allowed) external onlyOwner {
         _setQuote(asset, allowed);

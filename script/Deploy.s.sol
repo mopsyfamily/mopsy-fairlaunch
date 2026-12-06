@@ -23,9 +23,12 @@ import {DeployChecks} from "./DeployChecks.sol";
 /// See docs/DEPLOYMENT.md. Dry run (sends nothing; prints the plan):
 ///   OWNER, TREASURY, FEE_VAULT, LP_COLLECTOR, LP_RECIPIENT, ATTESTER set; forge script script/Deploy.s.sol \
 ///     --rpc-url elysium --sender <deployer>
-/// Broadcasting additionally needs MOPSY_DEPLOY_APPROVED=99901 and the EXPECTED_* addresses copied from the reviewed
-/// dry run (EXPECTED_DEPLOYER, EXPECTED_HOOK, EXPECTED_FACTORY, EXPECTED_SOCIAL_VAULT, EXPECTED_FEE_VAULT): any
-/// difference (another nonce, another build) stops it.
+/// Broadcasting additionally needs MOPSY_DEPLOY_APPROVED=99901, no ALLOW_* override, no lower MIN_DEPLOYER_BALANCE,
+/// and these values copied from the reviewed dry run: EXPECTED_DEPLOYER, EXPECTED_OWNER, EXPECTED_TREASURY,
+/// EXPECTED_LP_COLLECTOR, EXPECTED_LP_RECIPIENT, EXPECTED_ATTESTER, EXPECTED_GUARDIAN, EXPECTED_FEE_VAULT, EXPECTED_SOCIAL_VAULT,
+/// EXPECTED_HOOK, EXPECTED_FACTORY and EXPECTED_PLAN_HASH. The plan hash binds every address, role, salt and code
+/// hash of the simulated deployment and the three Safes' nonces. Forge runs this whole body before it sends anything,
+/// so any difference (another input, nonce or build, a Safe transaction since the review) stops it before broadcast.
 contract Deploy is Script {
     function run() external returns (FairLaunchHook hook, FairLaunchFactory factory) {
         bool live = vm.isContext(VmSafe.ForgeContext.ScriptBroadcast) || vm.isContext(VmSafe.ForgeContext.ScriptResume);
@@ -61,7 +64,8 @@ contract Deploy is Script {
             roles: DeployChecks.Roles({
                 lpCollector: vm.envAddress("LP_COLLECTOR"),
                 lpRecipient: vm.envAddress("LP_RECIPIENT"),
-                attester: vm.envAddress("ATTESTER")
+                attester: vm.envAddress("ATTESTER"),
+                guardian: vm.envAddress("GUARDIAN")
             })
         });
         DeployChecks.preDeploy(plan);
@@ -84,6 +88,7 @@ contract Deploy is Script {
         console.log("LP collector   ", plan.roles.lpCollector);
         console.log("LP recipient   ", plan.roles.lpRecipient);
         console.log("attester       ", plan.roles.attester);
+        console.log("guardian       ", plan.roles.guardian);
 
         if (live) {
             require(
@@ -91,6 +96,27 @@ contract Deploy is Script {
                 "needs MOPSY_DEPLOY_APPROVED=99901"
             );
             require(vm.envAddress("EXPECTED_DEPLOYER") == msg.sender, "deployer differs from the reviewed plan");
+            require(vm.envAddress("EXPECTED_OWNER") == plan.owner, "owner differs from the reviewed plan");
+            require(vm.envAddress("EXPECTED_TREASURY") == treasury, "treasury differs from the reviewed plan");
+            require(
+                vm.envAddress("EXPECTED_LP_COLLECTOR") == plan.roles.lpCollector,
+                "LP collector differs from the reviewed plan"
+            );
+            require(
+                vm.envAddress("EXPECTED_LP_RECIPIENT") == plan.roles.lpRecipient,
+                "LP recipient differs from the reviewed plan"
+            );
+            require(
+                vm.envAddress("EXPECTED_ATTESTER") == plan.roles.attester, "attester differs from the reviewed plan"
+            );
+            require(
+                vm.envAddress("EXPECTED_GUARDIAN") == plan.roles.guardian, "guardian differs from the reviewed plan"
+            );
+            require(
+                !plan.allowEoaOwner && !plan.allowNonSafeOwner && !plan.allowNonSafeTreasury,
+                "ALLOW_* overrides are for rehearsals only"
+            );
+            require(plan.minDeployerBalance >= 0.05 ether, "MIN_DEPLOYER_BALANCE below 0.05 HYPE");
             require(vm.envAddress("EXPECTED_HOOK") == hookAddr, "hook address differs from the reviewed plan");
             require(vm.envAddress("EXPECTED_FACTORY") == predicted, "factory address differs from the reviewed plan");
             require(vm.envAddress("EXPECTED_FEE_VAULT") == feeVault, "fee vault address differs from the reviewed plan");
@@ -104,8 +130,9 @@ contract Deploy is Script {
         if (!reuseFeeVault) {
             require(address(new ProtocolFeeVault(IERC20(Elysium.WHYPE), treasury)) == feeVault, "fee vault prediction");
         }
-        SocialFeeVault social =
-            new SocialFeeVault(IERC20(Elysium.WHYPE), predicted, hookAddr, plan.owner, plan.roles.attester);
+        SocialFeeVault social = new SocialFeeVault(
+            IERC20(Elysium.WHYPE), predicted, hookAddr, plan.owner, plan.roles.attester, plan.roles.guardian
+        );
         hook = new FairLaunchHook{salt: salt}(IPoolManager(Elysium.POOL_MANAGER), predicted, Elysium.WHYPE, feeVault);
         factory = new FairLaunchFactory(
             plan.owner,
@@ -129,7 +156,70 @@ contract Deploy is Script {
         console.log("vault          ", address(factory.vault()));
         console.log("post-deploy checks passed");
 
-        _record(live, hook, factory, plan, salt, initHash);
+        bytes32 planHash = _planHash(hook, factory, plan, salt, initHash);
+        console.log("plan hash      ");
+        console.logBytes32(planHash);
+        if (live) require(vm.envBytes32("EXPECTED_PLAN_HASH") == planHash, "plan hash differs from the reviewed plan");
+
+        _record(live, hook, factory, plan, salt, initHash, planHash);
+    }
+
+    /// One hash over everything the review approved: addresses, roles, salt, code hashes and the Safes' nonces.
+    function _planHash(
+        FairLaunchHook hook,
+        FairLaunchFactory factory,
+        DeployChecks.Plan memory plan,
+        bytes32 salt,
+        bytes32 initHash
+    ) internal view returns (bytes32) {
+        bytes32 parties = keccak256(
+            abi.encode(
+                block.chainid,
+                plan.deployer,
+                plan.owner,
+                plan.treasury,
+                plan.feeVault,
+                plan.roles.lpCollector,
+                plan.roles.lpRecipient,
+                plan.roles.attester,
+                plan.roles.guardian,
+                _nonceOf(plan.owner),
+                _nonceOf(plan.treasury),
+                _nonceOf(plan.roles.lpRecipient)
+            )
+        );
+        bytes32 contracts = keccak256(
+            abi.encode(
+                address(factory.socialVault()),
+                address(hook),
+                salt,
+                initHash,
+                address(factory),
+                address(factory.locker()),
+                address(factory.vault()),
+                address(factory.bonding())
+            )
+        );
+        bytes32 code = keccak256(
+            abi.encode(
+                plan.feeVault.codehash,
+                address(factory.socialVault()).codehash,
+                address(hook).codehash,
+                address(factory).codehash,
+                address(factory.locker()).codehash,
+                address(factory.vault()).codehash,
+                address(factory.bonding()).codehash,
+                DeployChecks.v1QuoteAssets(),
+                DeployChecks.QUOTE_UPGRADE_AUTHORITY
+            )
+        );
+        return keccak256(abi.encode(parties, contracts, code));
+    }
+
+    /// A Safe's nonce (0 for an address without one).
+    function _nonceOf(address safe) internal view returns (uint256) {
+        (bool ok, bytes memory ret) = safe.staticcall(abi.encodeWithSignature("nonce()"));
+        return ok && ret.length == 32 ? abi.decode(ret, (uint256)) : 0;
     }
 
     /// The plan this run checked, as JSON. Forge executes this body before it sends anything, so this is never proof
@@ -140,7 +230,8 @@ contract Deploy is Script {
         FairLaunchFactory factory,
         DeployChecks.Plan memory plan,
         bytes32 salt,
-        bytes32 initHash
+        bytes32 initHash,
+        bytes32 planHash
     ) internal {
         string memory k = "deployment";
         vm.serializeUint(k, "chainId", block.chainid);
@@ -160,8 +251,19 @@ contract Deploy is Script {
         vm.serializeAddress(k, "lpCollector", plan.roles.lpCollector);
         vm.serializeAddress(k, "lpRecipient", plan.roles.lpRecipient);
         vm.serializeAddress(k, "attester", plan.roles.attester);
+        vm.serializeAddress(k, "guardian", plan.roles.guardian);
         vm.serializeBytes32(k, "factoryCodehash", address(factory).codehash);
         vm.serializeBytes32(k, "hookCodehash", address(hook).codehash);
+        vm.serializeBytes32(k, "socialVaultCodehash", address(factory.socialVault()).codehash);
+        vm.serializeBytes32(k, "lockerCodehash", address(factory.locker()).codehash);
+        vm.serializeBytes32(k, "vaultCodehash", address(factory.vault()).codehash);
+        vm.serializeAddress(k, "bonding", address(factory.bonding()));
+        vm.serializeBytes32(k, "bondingCodehash", address(factory.bonding()).codehash);
+        vm.serializeBytes32(k, "feeVaultCodehash", plan.feeVault.codehash);
+        vm.serializeUint(k, "ownerSafeNonce", _nonceOf(plan.owner));
+        vm.serializeUint(k, "treasurySafeNonce", _nonceOf(plan.treasury));
+        vm.serializeUint(k, "lpRecipientSafeNonce", _nonceOf(plan.roles.lpRecipient));
+        vm.serializeBytes32(k, "planHash", planHash);
         vm.serializeAddress(k, "quoteUpgradeAuthority", DeployChecks.QUOTE_UPGRADE_AUTHORITY);
         string memory out = vm.serializeAddress(k, "quoteAssets", DeployChecks.v1QuoteAssets());
         string memory path = vm.envOr("DEPLOY_PLAN", string("deployments/99901.plan.json"));

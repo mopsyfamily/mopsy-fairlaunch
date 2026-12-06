@@ -80,3 +80,29 @@ Run from a fresh GitHub clone with `forge build --force` (no prior `out/`), bloc
 2. **F-01 and F-02:** accept in writing that the Owner Safe and the attester key are fully trusted for unclaimed social balances, and correct the documentation, **or** change the code (a timelock on `setAttester`, a claim cap). Changing the contract NatSpec also changes the bytecode metadata, and with it the reviewed codehashes.
 3. **F-03, F-05, L-1:** accept or fix.
 4. **The out-of-band address confirmation is still the owner's to do.**
+
+## Resolution (2026-12-06, owner-approved fixes)
+
+The owner accepted the NO-GO and reopened the freeze for these security fixes only:
+
+| Finding | Status | Change |
+|---|---|---|
+| M-1 | Fixed | The broadcast now also needs `EXPECTED_OWNER`, `EXPECTED_TREASURY`, `EXPECTED_LP_COLLECTOR`, `EXPECTED_LP_RECIPIENT`, `EXPECTED_ATTESTER`, `EXPECTED_GUARDIAN` and `EXPECTED_PLAN_HASH`. The plan hash covers every address, role, salt and all seven code hashes, plus the three Safes' nonces, so it also catches a stale or tampered `out/` (L-3). Any `ALLOW_*` override or a lower `MIN_DEPLOYER_BALANCE` is refused. The fork rehearsal checks that each wrong input stops at its own gate with nothing sent. |
+| F-01, F-02 | Mitigated, not removed | The attester is rotated in two steps, 48 hours apart; the Treasury Safe (guardian) can veto in between. Claims are paused instantly by either Safe and resumed only by the guardian. All claims together are limited to 20% of what is owed (minimum 10 WHYPE, never more than is owed) in any rolling 24 hours; amounts above that are paid in parts. The misleading NatSpec and test were corrected. Residual theft and denial-of-service risks are listed in [V2.md](V2.md#trust-assumption-to-accept-explicitly). |
+| F-03 | Fixed | `FairLaunchFactory.renounceOwnership` reverts. |
+| L-2 | Fixed | The v2 broadcast steps in `docs/DEPLOYMENT.md` were rewritten, including `forge build --force` before the plan and before the broadcast. |
+| I-1 | Fixed | `ops/safe-check.sh` checks the nonce when `EXPECT_NONCE` is set, and the review packet sets it. |
+
+**Accepted risks (owner, 2026-12-06):**
+
+| ID | Severity | Risk |
+|---|---|---|
+| F-04 | Low | A creator can point fees at the token's own address, which strands them. Only the creator's own fees are affected. |
+| F-05, I-3 | Info | WHYPE can be upgraded by the chain owner. External; it cannot be fixed here. |
+| F-06 | Info | Outside liquidity providers share the 1% LP fee. Revenue only; principal is not at risk. |
+| F-07 | Info | Unchecked `transfer` returns; safe with the current tokens. |
+| L-1 | Low | Anyone can deploy the hook at its planned address first. That only forces a new plan: nothing is sent and no funds or control are at risk. |
+| I-2 | Info | The deploy-time checks on the Owner and Treasury Safes are lighter than on LP_RECIPIENT. The review packet runs `safe-check.sh` on all three. |
+| I-4, I-6 | Info | v4-periphery is pinned to an untagged upstream commit, and the fee vault is shared with v1. |
+
+A fresh independent review of the fixed code is recorded below once it has run.

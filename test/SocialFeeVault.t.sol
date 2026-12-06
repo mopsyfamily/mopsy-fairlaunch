@@ -332,7 +332,8 @@ contract SocialFeeVaultTest is ForkBase {
         _socialLaunchTraded(GH, DEV);
         uint64 d = uint64(block.timestamp + 5 minutes);
         // Same parameters, another vault address: its digest differs, so its signature fails here.
-        SocialFeeVault other = new SocialFeeVault(IERC20(WHYPE), address(factory), address(hook), owner, attester);
+        SocialFeeVault other =
+            new SocialFeeVault(IERC20(WHYPE), address(factory), address(hook), owner, attester, guardian);
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(attesterKey, other.claimDigest(GH, DEV, bob, 0, d));
         vm.prank(bob);
         vm.expectRevert(SocialFeeVault.BadSignature.selector);
@@ -360,7 +361,7 @@ contract SocialFeeVaultTest is ForkBase {
     function test_pause_stopsClaimsNeverCredits() public {
         (uint256 id, PoolId pid, uint256 a) = _socialLaunchTraded(GH, DEV);
         vm.prank(owner);
-        social.setClaimsPaused(true);
+        social.pauseClaims();
         (uint64 d, bytes memory sig) = _auth(GH, DEV, bob);
         vm.prank(bob);
         vm.expectRevert(SocialFeeVault.ClaimsPaused.selector);
@@ -371,7 +372,10 @@ contract SocialFeeVaultTest is ForkBase {
         assertGt(b, 0);
         assertEq(social.claimable(GH, DEV), a + b);
         vm.prank(owner);
-        social.setClaimsPaused(false);
+        vm.expectRevert(SocialFeeVault.OnlyGuardian.selector); // the owner alone cannot undo a pause
+        social.resumeClaims();
+        vm.prank(guardian);
+        social.resumeClaims();
         vm.prank(bob);
         assertEq(social.claim(GH, DEV, d, sig), a + b);
     }
@@ -382,22 +386,35 @@ contract SocialFeeVaultTest is ForkBase {
         (address next, uint256 nextKey) = makeAddrAndKey("next-attester");
         vm.prank(eve);
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, eve));
-        social.setAttester(next);
+        social.proposeAttester(next);
         vm.startPrank(owner);
         vm.expectRevert(SocialFeeVault.BadAddress.selector);
-        social.setAttester(address(0));
-        social.setAttester(next);
+        social.proposeAttester(address(0));
+        social.proposeAttester(next);
+        vm.expectRevert(SocialFeeVault.AttesterDelay.selector);
+        social.acceptAttester();
+        vm.warp(vm.getBlockTimestamp() + 48 hours);
+        social.acceptAttester();
         vm.expectRevert(SocialFeeVault.RenounceDisabled.selector);
         social.renounceOwnership();
         vm.stopPrank();
+        assertEq(social.attester(), next);
+        assertEq(social.pendingAttester(), address(0));
+        // The retired key's authorizations die with it, even fresh ones it signs after the rotation.
+        oldSig;
+        d = uint64(vm.getBlockTimestamp() + 5 minutes);
+        bytes memory retired = _sig(attesterKey, GH, DEV, bob, 0, d);
+        bytes memory current = _sig(nextKey, GH, DEV, bob, 0, d);
         vm.startPrank(bob);
         vm.expectRevert(SocialFeeVault.BadSignature.selector);
-        social.claim(GH, DEV, d, oldSig); // the retired key's outstanding authorizations die with it
-        social.claim(GH, DEV, d, _sig(nextKey, GH, DEV, bob, 0, d));
+        social.claim(GH, DEV, d, retired);
+        social.claim(GH, DEV, d, current);
         vm.stopPrank();
     }
 
-    function test_ownerHasNoPathToBalances() public {
+    /// No sweep or admin withdrawal exists. This does NOT mean the owner has no path to balances: the attester is
+    /// trusted, and rotating it is delayed and vetoable (see SocialFeeVaultLimits.t.sol), not impossible.
+    function test_noSweepFunctions() public {
         _socialLaunchTraded(GH, DEV);
         string[4] memory sigs =
             ["withdraw(uint256)", "sweep(address)", "rescue(address,uint256)", "transfer(address,uint256)"];

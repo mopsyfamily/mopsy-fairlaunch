@@ -28,7 +28,7 @@ v2 table. On mainnet v2 reuses the deployed `ProtocolFeeVault` (`FEE_VAULT`), so
 **Roles.**
 - **OWNER** (`Ownable2Step`) can only call `setQuoteAsset`, which affects **future** launches. It can't touch launched tokens, pools, LP positions, fees, rewards or vesting. Use a multisig.
 - **TREASURY** receives MOPSY's 0.4% protocol fee from every trade, in WHYPE ([FEES.md](FEES.md)). It is written into the ProtocolFeeVault at deployment (the hook sweeps to the vault; anyone can forward the vault to it) and can never change, so it is required and must be a canonical Safe with threshold ≥ 2, apart from the owner and the deployer, with the deployer not a signer. `ALLOW_NON_SAFE_TREASURY=true` relaxes that for rehearsals only.
-- **LP_COLLECTOR** (Admin Wallet): the only address that can collect LP fees. **LP_RECIPIENT** (Recipient Wallet): receives every collected LP fee, in WHYPE and launch tokens. **ATTESTER**: the server key that signs social-fee claim authorizations. All three must differ from each other, the owner, the treasury and the deployer (`DeployChecks._checkRoles`). The owner Safe can rotate each of them later (`setCollector`, `setFeeRecipient`, `setAttester`) and pause social claims.
+- **LP_COLLECTOR** (Admin Wallet): the only address that can collect LP fees. **LP_RECIPIENT** (Recipient Wallet): receives every collected LP fee, in WHYPE and launch tokens. **ATTESTER**: the server key that signs social-fee claim authorizations. All three must differ from each other, the owner, the treasury and the deployer (`DeployChecks._checkRoles`). The owner Safe can rotate each of them later (`setCollector`, `setFeeRecipient`; the attester only with `proposeAttester` and `acceptAttester` 48 hours later). **GUARDIAN** (v2: the Treasury Safe) can veto an attester rotation, pause social claims, and is the only party that resumes them; it must be a Safe, apart from the owner, the deployer and the other roles (`DeployChecks._checkGuardian`).
 - **The deployer** is a fresh, single-use EOA. After deployment it has no rights at all.
 
 **Gas.** The dry run on a mainnet fork used about 8.0M gas. At the 2026-11-30 base fee of about 0.5 gwei that's roughly 0.004 HYPE. The scripts require at least 0.05 HYPE (`MIN_DEPLOYER_BALANCE`).
@@ -62,21 +62,39 @@ WHYPE is the only quote asset of a V1 deployment. It is upgradeable, and its upg
 
 ## B. Deploy
 
-1. **Dry run against mainnet** (sends nothing). The pre-deployment checks run here: chain id, dependency codehashes, quote assets and their implementations, owner/treasury/deployer separation, whether the owner is a contract, deployer balance, the predicted addresses being empty, and the hook address flags.
+1. **Dry run against mainnet** (sends nothing). Rebuild first, so the plan and its code hashes come from this
+   commit and not from a stale `out/`. The pre-deployment checks run here: chain id, dependency codehashes, quote
+   assets and their implementations, the owner, treasury and LP_RECIPIENT Safes, role separation, deployer balance,
+   the predicted addresses being empty, and the hook address flags.
    ```powershell
-   $env:OWNER="0x<multisig>"; $env:TREASURY="0x<treasury Safe>"
+   forge build --force
+   $env:OWNER="0x<owner Safe>"; $env:TREASURY="0x<treasury Safe>"; $env:FEE_VAULT="0x<deployed fee vault>"
+   $env:LP_COLLECTOR="0x<collector>"; $env:LP_RECIPIENT="0x<LP recipient Safe>"; $env:ATTESTER="0x<attester>"
+   $env:GUARDIAN="0x<treasury Safe>"
    forge script script/Deploy.s.sol --rpc-url $env:ELYSIUM_RPC_URL --sender 0x<deployer>
    ```
-   It writes `deployments/99901.plan.json`.
-2. **Review the plan** with a second person: chain id, deployer, the deployer's nonce, owner, treasury, hook address, salt, init-code hash, and factory address. The post-deployment checks have already run against the simulated deployment. Record the hook and factory addresses in the GO record.
-3. **Freeze the plan.** The deployer must send no other transaction until B4. Any other transaction changes the nonce, so both addresses change and B4 refuses to run.
-4. **Broadcast (SENDS 3 transactions: fee vault, hook, factory; requires GO).**
+   It writes `deployments/99901.plan.json` and prints the `plan hash`. Never set `ALLOW_*` or `MIN_DEPLOYER_BALANCE`
+   for mainnet: the broadcast refuses them.
+2. **Review the plan** with the reviewer checklist (v2: [V2-PLAN-REVIEW-99901.md](V2-PLAN-REVIEW-99901.md)). The plan
+   hash binds every address, role, salt and code hash in the plan and the three Safes' nonces.
+3. **Freeze the plan.** The deployer must send no other transaction until B4, and the three Safes must execute none.
+   Either changes the plan hash (a deployer transaction also moves every address), and B4 refuses to run.
+4. **Broadcast (SENDS 3 transactions: social vault, hook through the CREATE2 deployer, factory; requires GO).**
+   Rebuild again, then paste every value from the reviewed plan:
    ```powershell
+   forge build --force
    $env:MOPSY_DEPLOY_APPROVED="99901"
-   $env:EXPECTED_DEPLOYER="0x<deployer>"; $env:EXPECTED_HOOK="0x<from plan>"; $env:EXPECTED_FACTORY="0x<from plan>"; $env:EXPECTED_FEE_VAULT="0x<from plan>"
+   $env:EXPECTED_DEPLOYER="0x<deployer>"; $env:EXPECTED_OWNER="0x<owner>"; $env:EXPECTED_TREASURY="0x<treasury>"
+   $env:EXPECTED_LP_COLLECTOR="0x<lpCollector>"; $env:EXPECTED_LP_RECIPIENT="0x<lpRecipient>"; $env:EXPECTED_ATTESTER="0x<attester>"; $env:EXPECTED_GUARDIAN="0x<guardian>"
+   $env:EXPECTED_FEE_VAULT="0x<protocolFeeVault>"; $env:EXPECTED_SOCIAL_VAULT="0x<socialVault>"
+   $env:EXPECTED_HOOK="0x<hook>"; $env:EXPECTED_FACTORY="0x<factory>"; $env:EXPECTED_PLAN_HASH="0x<planHash>"
    forge script script/Deploy.s.sol --rpc-url $env:ELYSIUM_RPC_URL --account mopsy-deployer --sender 0x<deployer> --broadcast --slow
    ```
-   `--slow` waits for the hook transaction before it sends the factory.
+   Forge runs the whole script, including the simulated deployment and the plan-hash check, before it sends
+   anything, so any mismatch stops it with nothing sent. `--slow` waits for each transaction before the next.
+   - **If someone deploys the identical hook at the planned address first** (the salt is public), the run stops
+     with "predicted hook address already has code" and nothing is sent. Make a new plan (accepted risk L-1 in
+     [V2-AGENT-REVIEW-99901.md](V2-AGENT-REVIEW-99901.md)).
    - **If the hook lands but the factory transaction fails:** the hook is unusable but harmless, because only its predicted factory can register pools. Do not retry with the same plan, since the nonce moved. Go back to B1 for a new plan.
 5. **Clear the approval** right away:
    ```powershell

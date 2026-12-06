@@ -47,7 +47,8 @@ here has been done. Procedure details: [GO-LIVE.md](GO-LIVE.md) (order and comma
 - [ ] **Secrets, Production only, never `NEXT_PUBLIC_`:** `SOCIAL_SESSION_SECRET` (48+ random bytes),
       `ATTESTER_PRIVATE_KEY` (its address = the vault's `ATTESTER`), `GITHUB_CLIENT_ID` / `_SECRET`, `PINATA_JWT`.
       The attester key is a hot key that decides who may claim: generate it fresh, store only in Vercel, plan rotation
-      (`setAttester`, Safe) and the emergency brake (`setClaimsPaused`, Safe).
+      (`proposeAttester` + `acceptAttester` after 48 h, Owner Safe; the Treasury Safe can veto) and the emergency
+      brake (`pauseClaims`, either Safe; only the Treasury Safe resumes).
 - [ ] `NEXT_PUBLIC_FACTORY` = the v2 factory; `NEXT_PUBLIC_RPC_URL` = the dedicated RPC.
 - [ ] Round-trip on a preview with its own callback first (sign in, cancel, sign out then reuse cookie, one claim).
 - [ ] **GO:** remove `MOPSY_PRELAUNCH` from Production only, then `vercel deploy --prod` from a clean export;
@@ -76,8 +77,9 @@ MetaMask, Rabby and one phone wallet; the first launches are permanent, so name 
 - **No external audit** of v2; internal reviews only ([FINAL-SECURITY-REVIEW.md](FINAL-SECURITY-REVIEW.md),
   [V2.md](V2.md#security-review-independent-read-only)). After launch the only lever is disallowing WHYPE for new
   launches and deploying a new factory.
-- **Attester hot key:** whoever holds it can authorize claims of social balances until rotated or paused.
-- **Owner Safe trust:** it can set itself as attester; it sets the bonding reference (bounded: 2x per update, 24 h
+- **Attester hot key:** whoever holds it can authorize claims of social balances, at most 20% of what is owed (10
+  WHYPE minimum) per rolling 24 h, until paused. The limits bound the loss; they don't remove the trust.
+- **Owner Safe trust:** it can make itself attester only after 48 h and only if the Treasury Safe doesn't veto; it sets the bonding reference (bounded: 2x per update, 24 h
   cooldown, creator-side bounds on every launch).
 - **Reference freshness:** if the weekly update is missed, bonding launches stop (Direct continues).
 - **WHYPE** is an upgradeable external token.

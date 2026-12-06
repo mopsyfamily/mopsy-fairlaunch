@@ -44,7 +44,8 @@ contract DeployLocal is Script {
 
         vm.startBroadcast();
         new ProtocolFeeVault(IERC20(Elysium.WHYPE), ANVIL_9);
-        SocialFeeVault social = new SocialFeeVault(IERC20(Elysium.WHYPE), predicted, hookAddr, ANVIL_1, ANVIL_5);
+        SocialFeeVault social =
+            new SocialFeeVault(IERC20(Elysium.WHYPE), predicted, hookAddr, ANVIL_1, ANVIL_5, ANVIL_9);
         hook = new FairLaunchHook{salt: salt}(IPoolManager(Elysium.POOL_MANAGER), predicted, Elysium.WHYPE, feeVault);
         factory = new FairLaunchFactory(
             ANVIL_1,

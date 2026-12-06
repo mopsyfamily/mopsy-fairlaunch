@@ -92,7 +92,7 @@ contract DeployChecksForkTest is ForkBase {
             vm.computeCreateAddress(deployer, n + 1),
             minedHook,
             vm.computeCreateAddress(deployer, n + 3),
-            DeployChecks.Roles(lpCollector, lpRecipient, attester)
+            DeployChecks.Roles(lpCollector, lpRecipient, attester, treasuryOps)
         );
     }
 
@@ -127,7 +127,7 @@ contract DeployChecksForkTest is ForkBase {
     DeployChecks.Roles _roles;
 
     function _setRoles() internal {
-        _roles = DeployChecks.Roles(lpCollector, lpRecipient, attester);
+        _roles = DeployChecks.Roles(lpCollector, lpRecipient, attester, guardian);
     }
 
     function _expectPre(DeployChecks.Plan memory p, string memory why) internal {
@@ -341,6 +341,28 @@ contract DeployChecksForkTest is ForkBase {
         _expectPre(p, "roles: LP_COLLECTOR, LP_RECIPIENT and ATTESTER must all differ");
     }
 
+    /// The guardian (the Treasury Safe on mainnet) is a second party: never the owner, the deployer or another role.
+    function test_pre_guardianIsASeparateSafe() public {
+        DeployChecks.Plan memory p = _plan();
+        p.roles.guardian = address(0);
+        _expectPre(p, "roles: GUARDIAN is the zero address");
+        p = _plan();
+        p.roles.guardian = safe;
+        _expectPre(p, "roles: GUARDIAN must differ from the owner and the deployer");
+        p = _plan();
+        p.roles.guardian = deployer;
+        _expectPre(p, "roles: GUARDIAN must differ from the owner and the deployer");
+        p = _plan();
+        p.roles.guardian = p.roles.attester;
+        _expectPre(p, "roles: GUARDIAN must differ from LP_COLLECTOR, LP_RECIPIENT and ATTESTER");
+        p = _plan();
+        p.roles.guardian = p.socialVault;
+        _expectPre(p, "roles: GUARDIAN is a MOPSY contract");
+        p = _plan();
+        p.roles.guardian = makeAddr("eoa-guardian");
+        _expectPre(p, "roles: GUARDIAN is not a contract (use a Safe)");
+    }
+
     function test_post_rolesMustMatchThePlan() public {
         _roles.lpRecipient = makeAddr("other-recipient");
         vm.expectRevert(bytes("locker: fee recipient is not LP_RECIPIENT"));
@@ -352,8 +374,18 @@ contract DeployChecksForkTest is ForkBase {
         this.post(owner, true);
         _setRoles();
         vm.prank(owner);
-        social.setClaimsPaused(true);
+        social.pauseClaims();
         vm.expectRevert(bytes("social vault: claims paused at deployment"));
+        this.post(owner, true);
+        vm.prank(guardian);
+        social.resumeClaims();
+        _roles.guardian = makeAddr("other-guardian");
+        vm.expectRevert(bytes("social vault: guardian is not GUARDIAN"));
+        this.post(owner, true);
+        _setRoles();
+        vm.prank(owner);
+        social.proposeAttester(makeAddr("next-attester"));
+        vm.expectRevert(bytes("social vault: attester rotation pending at deployment"));
         this.post(owner, true);
     }
 

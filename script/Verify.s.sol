@@ -26,6 +26,7 @@ contract Verify is Script {
         console.log("LP collector", factory.locker().collector());
         console.log("LP recipient", factory.locker().feeRecipient());
         console.log("attester    ", factory.socialVault().attester());
+        console.log("guardian    ", factory.socialVault().guardian());
         console.log("launches", factory.launchCount());
         console.log("bytecode, wiring and ownership: OK");
         bool reviewed = true;
@@ -52,6 +53,7 @@ contract Verify is Script {
         vm.serializeAddress(k, "lpCollector", factory.locker().collector());
         vm.serializeAddress(k, "lpRecipient", factory.locker().feeRecipient());
         vm.serializeAddress(k, "attester", factory.socialVault().attester());
+        vm.serializeAddress(k, "guardian", factory.socialVault().guardian());
         vm.serializeBytes32(k, "factoryCodehash", address(factory).codehash);
         vm.serializeBytes32(k, "hookCodehash", address(hook).codehash);
         vm.serializeAddress(k, "quoteUpgradeAuthority", DeployChecks.QUOTE_UPGRADE_AUTHORITY);

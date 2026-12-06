@@ -16,6 +16,7 @@ Z=0x0000000000000000000000000000000000000000
 WHYPE=0xbA876237B0F021A6c6D852d6c26E107997cC5E81
 [ "$(cast chain-id --rpc-url "$R")" = 99901 ] || { echo "not an Elysium fork at $R"; exit 1; }
 case "$R" in http://127.0.0.1:*|http://localhost:*) ;; *) echo "refusing: $R is not a local fork"; exit 1 ;; esac
+cast rpc anvil_mine 1 --rpc-url "$R" >/dev/null # a just-started fork refuses eth_call until it has mined a block
 j() { node -e 'const r=require(process.argv[2]); console.log(r[process.argv[1]])' "$1" "$(pwd)/$2"; }
 
 DEPLOYER=${DEPLOYER:-0xa0Ee7A142d267C1f36714E4a8F75612F20a79720} # anvil #9 unless the real deployer is given
@@ -63,12 +64,29 @@ echo "plan at block $(j planBlock $PLAN): fee vault $FEE_VAULT, social vault $SO
 echo "== B4 gates"
 if forge script script/Deploy.s.sol --rpc-url "$R" --sender "$DEPLOYER" --unlocked --broadcast >/dev/null 2>&1; then echo "FAIL: broadcast without approval"; exit 1; fi
 echo "refused without MOPSY_DEPLOY_APPROVED (expected)"
-if MOPSY_DEPLOY_APPROVED=99901 EXPECTED_DEPLOYER=$DEPLOYER EXPECTED_HOOK=$HOOK EXPECTED_FACTORY=$FEE_VAULT EXPECTED_FEE_VAULT=$FEE_VAULT EXPECTED_SOCIAL_VAULT=$SOCIAL_VAULT \
-  forge script script/Deploy.s.sol --rpc-url "$R" --sender "$DEPLOYER" --unlocked --broadcast >/dev/null 2>&1; then echo "FAIL: wrong plan accepted"; exit 1; fi
-echo "refused with a wrong EXPECTED_FACTORY (expected)"
+# Every reviewed value, as the operator pastes them from the plan.
+export MOPSY_DEPLOY_APPROVED=99901 EXPECTED_DEPLOYER=$DEPLOYER EXPECTED_OWNER=$(j owner $PLAN) EXPECTED_TREASURY=$(j treasury $PLAN) \
+  EXPECTED_LP_COLLECTOR=$(j lpCollector $PLAN) EXPECTED_LP_RECIPIENT=$(j lpRecipient $PLAN) EXPECTED_ATTESTER=$(j attester $PLAN) \
+  EXPECTED_GUARDIAN=$(j guardian $PLAN) EXPECTED_FEE_VAULT=$FEE_VAULT EXPECTED_SOCIAL_VAULT=$SOCIAL_VAULT EXPECTED_HOOK=$HOOK EXPECTED_FACTORY=$FACTORY \
+  EXPECTED_PLAN_HASH=$(j planHash $PLAN)
+n0=$(cast nonce "$DEPLOYER" --rpc-url "$R")
+refused() { # $1: label, $2: the gate's message; the rest: env overrides. Must stop at that gate and send nothing.
+  local label=$1 want=$2 out; shift 2
+  if out=$(env "$@" forge script script/Deploy.s.sol --rpc-url "$R" --sender "$DEPLOYER" --unlocked --broadcast 2>&1); then echo "FAIL: $label accepted"; exit 1; fi
+  grep -qF "$want" <<<"$out" || { tail -5 <<<"$out"; echo "FAIL: $label refused for another reason"; exit 1; }
+  [ "$(cast nonce "$DEPLOYER" --rpc-url "$R")" = "$n0" ] || { echo "FAIL: $label sent a transaction"; exit 1; }
+  echo "refused with $label, nothing sent (expected)"
+}
+refused "a wrong EXPECTED_FACTORY" "factory address differs" EXPECTED_FACTORY=$FEE_VAULT
+refused "another owner" "owner differs" EXPECTED_OWNER=$TREASURY
+refused "another LP recipient" "LP recipient differs" LP_RECIPIENT=0x000000000000000000000000000000000000cAFE
+refused "another attester" "attester differs" ATTESTER=0x000000000000000000000000000000000000F00d
+refused "another guardian" "guardian differs" EXPECTED_GUARDIAN=$OWNER
+refused "an ALLOW_* override" "ALLOW_* overrides" ALLOW_NON_SAFE_TREASURY=true
+refused "a lower MIN_DEPLOYER_BALANCE" "MIN_DEPLOYER_BALANCE below" MIN_DEPLOYER_BALANCE=0
+refused "a wrong EXPECTED_PLAN_HASH" "plan hash differs" EXPECTED_PLAN_HASH=0x$(printf '%064d' 1)
 # Output is captured before matching: `grep -q` in a pipe would cut forge off and, with pipefail, read as a failure.
-out=$(MOPSY_DEPLOY_APPROVED=99901 EXPECTED_DEPLOYER=$DEPLOYER EXPECTED_HOOK=$HOOK EXPECTED_FACTORY=$FACTORY EXPECTED_FEE_VAULT=$FEE_VAULT EXPECTED_SOCIAL_VAULT=$SOCIAL_VAULT DEPLOY_PLAN=$PLAN \
-  forge script script/Deploy.s.sol --rpc-url "$R" --sender "$DEPLOYER" --unlocked --broadcast --slow 2>&1) || { tail -5 <<<"$out"; echo "FAIL: broadcast"; exit 1; }
+out=$(DEPLOY_PLAN=$PLAN forge script script/Deploy.s.sol --rpc-url "$R" --sender "$DEPLOYER" --unlocked --broadcast --slow 2>&1) || { tail -5 <<<"$out"; echo "FAIL: broadcast"; exit 1; }
 grep -q "post-deploy checks passed" <<<"$out" || { echo "FAIL: post-deploy checks"; exit 1; }
 echo "deployed on the fork; deployer nonce now $(cast nonce "$DEPLOYER" --rpc-url "$R")"
 

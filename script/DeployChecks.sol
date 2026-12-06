@@ -72,6 +72,7 @@ library DeployChecks {
         address lpCollector; // the Admin Wallet: the only address that can trigger an LP fee collection
         address lpRecipient; // the Recipient Wallet: receives every collected LP fee
         address attester; // signs social-fee claim authorizations (server key)
+        address guardian; // vetoes attester rotations, pauses and alone resumes social claims: the Treasury Safe
     }
 
     // ───────────────────────── before ─────────────────────────
@@ -125,6 +126,7 @@ library DeployChecks {
             require(p.feeVault.code.length == 0, "plan: predicted fee vault address already has code");
         }
         _checkRoles(p);
+        _checkGuardian(p);
         require(uint160(p.hook) & Hooks.ALL_HOOK_MASK == Elysium.HOOK_FLAGS, "plan: hook address flags wrong");
     }
 
@@ -210,6 +212,14 @@ library DeployChecks {
         require(social.pendingOwner() == address(0), "owner: a social vault ownership transfer is pending");
         require(locker.collector() != address(0) && locker.feeRecipient() != address(0), "locker: roles unset");
         require(social.attester() != address(0), "social vault: attester unset");
+        require(
+            social.guardian() != address(0) && social.guardian() != owner, "social vault: guardian unset or the owner"
+        );
+        require(social.ATTESTER_DELAY() == 48 hours, "social vault: attester delay");
+        require(
+            social.WINDOW() == 24 hours && social.WINDOW_BPS() == 2_000 && social.WINDOW_FLOOR() == 10 ether,
+            "social vault: claim limit"
+        );
 
         require(factory.isQuoteAsset(Elysium.WHYPE), "quotes: WHYPE is not enabled");
         if (fresh) {
@@ -227,6 +237,8 @@ library DeployChecks {
             require(locker.feeRecipient() == roles.lpRecipient, "locker: fee recipient is not LP_RECIPIENT");
             require(social.attester() == roles.attester, "social vault: attester is not ATTESTER");
             require(!social.claimsPaused(), "social vault: claims paused at deployment");
+            require(social.guardian() == roles.guardian, "social vault: guardian is not GUARDIAN");
+            require(social.pendingAttester() == address(0), "social vault: attester rotation pending at deployment");
         }
     }
 
@@ -342,6 +354,24 @@ library DeployChecks {
                 require(r[i] != r[j], "roles: LP_COLLECTOR, LP_RECIPIENT and ATTESTER must all differ");
             }
         }
+    }
+
+    /// The guardian is a second party next to the owner: never the owner, the deployer or another role. It may be the
+    /// treasury (the approved choice on mainnet) and must be a contract (a Safe) unless the owner may be an EOA too.
+    function _checkGuardian(Plan memory p) private view {
+        address g = p.roles.guardian;
+        require(g != address(0), "roles: GUARDIAN is the zero address");
+        require(!_isInfrastructure(g), "roles: GUARDIAN is a protocol or Uniswap contract");
+        require(g != p.owner && g != p.deployer, "roles: GUARDIAN must differ from the owner and the deployer");
+        require(
+            g != p.roles.lpCollector && g != p.roles.lpRecipient && g != p.roles.attester,
+            "roles: GUARDIAN must differ from LP_COLLECTOR, LP_RECIPIENT and ATTESTER"
+        );
+        require(
+            g != p.hook && g != p.factory && g != p.feeVault && g != p.socialVault,
+            "roles: GUARDIAN is a MOPSY contract"
+        );
+        require(p.allowEoaOwner || g.code.length > 0, "roles: GUARDIAN is not a contract (use a Safe)");
     }
 
     function _slotAddress(address a, bytes32 slot) private view returns (address) {
