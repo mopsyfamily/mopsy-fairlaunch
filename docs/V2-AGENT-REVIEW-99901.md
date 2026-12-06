@@ -129,3 +129,19 @@ L-1 (hook address squatting) stays accepted as above.
 After the fixes: 232 Foundry tests pass; the fork rehearsal passed with 11 refusals; the plan was regenerated (same
 addresses, new factory and social vault code hashes, new plan hash; see
 [V2-PLAN-REVIEW-99901.md](V2-PLAN-REVIEW-99901.md)). A targeted agent review of this round is recorded below.
+
+## Targeted review of the fix round (2026-12-06, code `0d3d796`, docs `d13023e`)
+
+One fresh agent, own clone, read-only, scope limited to `485a383..d13023e`. **Not a human review and not an audit.**
+
+- S2-01/R2-1, S2-02, S2-03, S2-05/R2-6, R2-2, R2-3, R2-4: **fixed** (each checked against the code; no live-mode
+  bypass: every `ALLOW_*` path is refused when broadcasting). S2-04 and S2-06 are documented without over-claiming.
+  The backup-signer procedure cannot produce a transaction approval and sends nothing.
+- 232 Foundry tests pass. The plan rebuilt from mainnet matches every field, including the plan hash
+  `0x0cc0456995ebce06d32f11bdd93436aa5a454e5bc1d6128db35c6c24282142bd`. `safe-check.sh`: all three Safes PASS, nonce 1.
+- New, **Low (not fixed; owner to accept):** the deploy check compares the Owner and guardian Safes' signer lists but
+  does not refuse the Owner Safe itself being a guardian signer (or the reverse). It does not apply to the real
+  Safes: their signers are plain wallets, and `safe-check.sh` in the review packet refuses any role or Safe as a
+  signer. A fix would touch only the deploy script (not the contracts or the plan), but needs another review round.
+- Info: stale comments in `script/DeployChecks.sol` about removed helpers (cosmetic).
+- Verdict: **no material findings.**
