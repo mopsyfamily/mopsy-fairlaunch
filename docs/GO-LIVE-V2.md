@@ -30,6 +30,8 @@ here has been done. Procedure details: [GO-LIVE.md](GO-LIVE.md) (order and comma
       0d3d796, checked by a targeted agent review. Still the owner's: confirm the role and signer addresses out of
       band, and prove the three backup signers open
       ([V2-ROLES-99901.md](V2-ROLES-99901.md#third-backup-signers-prove-each-one-still-opens-offline-r2-5)).
+- [ ] Right before the broadcast: `R=$R EXPECT_NONCE=1 bash ops/safe-check.sh` on all three Safes exactly as in Check 3 of [V2-PLAN-REVIEW-99901.md](V2-PLAN-REVIEW-99901.md), each ending `PASS`, `exit 0`. Required by the accepted Low (Owner Safe as a guardian
+      signer is not refused by the deploy script itself).
 - [ ] **GO:** deploy from a fresh deployer, then `Verify.s.sol` (`bytecode, wiring and ownership: OK`), commit the
       record, publish sources on the explorer.
 - [ ] Factory runtime size at the deployed commit: 24,091 B (limit 24,576 B).

@@ -139,7 +139,7 @@ One fresh agent, own clone, read-only, scope limited to `485a383..d13023e`. **No
   The backup-signer procedure cannot produce a transaction approval and sends nothing.
 - 232 Foundry tests pass. The plan rebuilt from mainnet matches every field, including the plan hash
   `0x0cc0456995ebce06d32f11bdd93436aa5a454e5bc1d6128db35c6c24282142bd`. `safe-check.sh`: all three Safes PASS, nonce 1.
-- New, **Low (not fixed; owner to accept):** the deploy check compares the Owner and guardian Safes' signer lists but
+- New, **Low (accepted by the owner on 2026-12-06 for the current verified Safe configuration; condition: `R=$R EXPECT_NONCE=1 bash ops/safe-check.sh` on all three Safes exactly as in Check 3 of [V2-PLAN-REVIEW-99901.md](V2-PLAN-REVIEW-99901.md), each ending `PASS`, `exit 0`, right before the broadcast):** the deploy check compares the Owner and guardian Safes' signer lists but
   does not refuse the Owner Safe itself being a guardian signer (or the reverse). It does not apply to the real
   Safes: their signers are plain wallets, and `safe-check.sh` in the review packet refuses any role or Safe as a
   signer. A fix would touch only the deploy script (not the contracts or the plan), but needs another review round.
