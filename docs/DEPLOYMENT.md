@@ -236,7 +236,7 @@ git log --all --name-only --format= | Sort-Object -Unique | Select-String -Patte
 - **Environment:** `MOPSY_PRELAUNCH=1` for Production and Preview. `NEXT_PUBLIC_FACTORY` and `NEXT_PUBLIC_RPC_URL` are unset (public Elysium RPC).
 - **Deployment Protection:** Vercel Authentication on Preview deployments only, so production is public and previews redirect to a Vercel login.
 - **Deployed from the CLI,** from a `git archive` of the commit, so no local files are uploaded. The GitHub repository is **not connected**: Vercel answered "add a Login Connection to your GitHub account first". To deploy on push, the team owner adds a GitHub login connection in Vercel and installs the Vercel GitHub app on `mopsyfamily/mopsy-fairlaunch`. After that, every push to `main` deploys to production.
-- **`mopsy.family` is not registered.** The site uses the `.vercel.app` domain by decision. The `www` redirect in `vercel.json` stays inert until that domain exists.
+- **Production domain `mopsy.family`** since 2026-12-07 (GO-LIVE-V2.md section 4b). `vercel.json` redirects `www.mopsy.family` and `modesenyapszn.vercel.app` to it, because MetaMask flags every `*.vercel.app` subdomain as a drainer.
 
 **Project setup for a custom domain later (steps 1, 2 and 4 are done for the current project):**
 1. Import `mopsyfamily/mopsy-fairlaunch` with **Root Directory `web`**. Framework and commands come from `vercel.json`. Keep "Include files outside the root directory in the Build Step" on (the default): the production env check reads `deployments/99901.json`.
