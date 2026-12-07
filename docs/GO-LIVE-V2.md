@@ -40,8 +40,8 @@ here has been done. Procedure details: [GO-LIVE.md](GO-LIVE.md) (order and comma
 
 ## 3. Owner reference pricing (bonding launches only)
 
-- [ ] **GO (Safe tx):** `setRefStartMcap` = $3,000 in WHYPE wei from a validated HYPE/USD price. Until then bonding
-      launches revert; Direct launches work. Prepared and simulated as the Owner Safe ownership proof (replaces the
+- [x] **GO (Safe tx, done 2026-12-07, tx `0x002fd295…545b`, expires 2026-12-14 07:54 UTC):** `setRefStartMcap` = $3,000 in WHYPE wei from a validated HYPE/USD price. Until then bonding
+      launches revert; Direct launches work. Sent as the Owner Safe ownership proof (replaces the
       no-op C3): values and page in [V2-ROLES-99901.md](V2-ROLES-99901.md#ownership-proof-the-first-setrefstartmcap-prepared-and-simulated-not-sent).
 - [ ] Weekly Safe transaction (2 of 3) while bonding is offered: refused when older than 7 days, at most 2x per update,
       at least 24 h between updates. Put it on a calendar with a named signer quorum.
