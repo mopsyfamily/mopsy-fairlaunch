@@ -142,7 +142,7 @@ Vercel project `modesenyapszn` (team `gonzlabs`, root directory `web`). It is **
 | `BUILD_RPC_URL` | leave unset (default `https://rpc.elysium.kinetiq.xyz`) | server-only; the build's chain, factory code, hook and owner checks use it. Only set it to an endpoint that answers servers |
 | `PINATA_JWT` | Pinata scoped JWT, `pinFileToIPFS` only ([PINATA.md](PINATA.md)) | **server only, sensitive**; never `NEXT_PUBLIC_` (the build refuses it) |
 | `MOPSY_PRELAUNCH` | **delete from Production** | keep it on Preview so previews stay "not live" |
-| `NEXT_PUBLIC_IPFS_GATEWAY`, `UPLOAD_LIMIT_PER_HOUR`, `UPLOAD_LIMIT_TOTAL_PER_HOUR` | optional | defaults: `https://ipfs.io`, 10, 300 |
+| `NEXT_PUBLIC_IPFS_GATEWAY`, `UPLOAD_LIMIT_PER_HOUR`, `UPLOAD_LIMIT_TOTAL_PER_HOUR` | optional | defaults: `https://gateway.pinata.cloud`, 10, 300 |
 
 Commands (run by you, after GO #2). Each `env add` prompts for the value, so no secret lands in shell history.
 

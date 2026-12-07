@@ -142,13 +142,13 @@ test.describe.serial("wizard metadata, presets and revenue share", () => {
 
     await expect(p.getByText("A test of the launch metadata.")).toBeVisible();
     // The page shows the image only after its bytes hash to what the launch recorded.
-    await ctx.route(`https://ipfs.io/ipfs/${CID}`, (r) => r.fulfill({ body: PNG, contentType: "image/png" }));
+    await ctx.route(`https://gateway.pinata.cloud/ipfs/${CID}`, (r) => r.fulfill({ body: PNG, contentType: "image/png" }));
     await p.reload();
     await expect(p.getByRole("img", { name: "META image" })).toHaveAttribute("src", /^blob:/);
     await expect(p.getByRole("img", { name: "META image" })).toHaveAttribute("title", "Verified against the hash recorded at launch");
     // A gateway serving anything else is caught.
-    await ctx.unroute(`https://ipfs.io/ipfs/${CID}`);
-    await ctx.route(`https://ipfs.io/ipfs/${CID}`, (r) => r.fulfill({ body: Buffer.concat([PNG, Buffer.from([0])]), contentType: "image/png" }));
+    await ctx.unroute(`https://gateway.pinata.cloud/ipfs/${CID}`);
+    await ctx.route(`https://gateway.pinata.cloud/ipfs/${CID}`, (r) => r.fulfill({ body: Buffer.concat([PNG, Buffer.from([0])]), contentType: "image/png" }));
     const q = await ctx.newPage();
     await q.goto(p.url());
     await expect(q.getByText("Image failed verification")).toBeVisible();

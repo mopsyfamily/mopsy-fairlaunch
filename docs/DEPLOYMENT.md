@@ -283,7 +283,7 @@ The code can't produce any of these; each is an input or a decision from the tea
 | Owner multisig | A deployed multisig on Elysium, signers and threshold confirmed. It can only enable or disable quote assets for future launches | `OWNER`; B1 refuses an EOA owner | missing |
 | Treasury | Safe receiving the 0.4% protocol fee via the ProtocolFeeVault, immutably; different from owner and deployer | `TREASURY` | missing |
 | Image pinning | Pinata **scoped** API key (JWT) with only the `pinFileToIPFS` permission, stored as a Vercel **Production** secret, never `NEXT_PUBLIC_` (see "Image uploads" below) | `PINATA_JWT` | missing |
-| IPFS gateway | Origin that serves token images (optional; default `https://ipfs.io`, or your Pinata dedicated gateway). Images are hash-checked in the browser either way | `NEXT_PUBLIC_IPFS_GATEWAY` | default |
+| IPFS gateway | Origin that serves token images (optional; default `https://gateway.pinata.cloud`, or your Pinata dedicated gateway; ipfs.io no longer serves path requests). Images are hash-checked in the browser either way | `NEXT_PUBLIC_IPFS_GATEWAY` | default |
 | Upload limits | Per-IP and per-instance uploads per hour (optional; defaults 10 and 300) | `UPLOAD_LIMIT_PER_HOUR`, `UPLOAD_LIMIT_TOTAL_PER_HOUR` | default |
 | Keeper wallet | Low-value EOA paying gas for automatic payouts ([KEEPER.md](KEEPER.md)); never holds revenue | `KEEPER_PRIVATE_KEY` (keeper host only) | missing |
 | Keeper alerts | Slack or Discord webhook for low balance, gas holds and failures | `ALERT_WEBHOOK_URL` (keeper host only) | missing |
