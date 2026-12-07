@@ -84,6 +84,4 @@ canonical Safe 1.4.1 contracts are deployed and work, executed with `cast` and h
 
 ## Not needed
 
-- No custom domain (`mopsy.family` is not registered and is not required). The `www` redirect in `vercel.json`
-  stays inert.
 - No payments to MOPSY to launch; launching costs only gas.

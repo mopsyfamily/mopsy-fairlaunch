@@ -50,6 +50,7 @@ here has been done. Procedure details: [GO-LIVE.md](GO-LIVE.md) (order and comma
 ## 4. Website: production OAuth, Upstash, attester (GO #2, production change)
 
 Done 2026-12-07: live on `https://modesenyapszn.vercel.app`; record in [GO2-RUNBOOK-99901.md](GO2-RUNBOOK-99901.md).
+The same day the production domain moved to `https://mopsy.family` (section 4b).
 
 - [x] **GitHub OAuth app** for the production origin, callback `https://<site>/api/social/oauth/github/callback`.
       X stays off (deferred).
@@ -69,6 +70,31 @@ Done 2026-12-07: live on `https://modesenyapszn.vercel.app`; record in [GO2-RUNB
 - [x] **GO:** remove `MOPSY_PRELAUNCH` from Production only, then `vercel deploy --prod` from a clean export;
       `check:env` must pass. Rollback: put `MOPSY_PRELAUNCH` back and redeploy.
 - [x] Vercel Firewall rate limit on `/api/upload`; check security headers.
+
+## 4b. Production domain `mopsy.family` (done 2026-12-07, owner's GO)
+
+Why: MetaMask's site scanner (`dapp-scanning.api.cx.metamask.io`) rates every subdomain of `vercel.app`,
+`netlify.app`, `pages.dev` and `github.io` as `DRAINER` / `CRITICAL` / `BLOCK`, including subdomains that do not
+exist, so connecting a wallet on `modesenyapszn.vercel.app` showed "This site shows signs of phishing or
+wallet-draining activity". `mopsy.family` is rated `NONE`. The site's content was not the cause: same-origin scripts
+only, CSP `connect-src` limited to the RPCs and ipfs.io, and the live deployment was the reviewed one.
+
+- [x] DNS at Namecheap (owner): `A @ 64.29.17.1`, `CNAME www` to Vercel; email forwarding (MX, SPF) kept. No CAA.
+- [x] Vercel: `mopsy.family` and `www.mopsy.family` on project `modesenyapszn`; Let's Encrypt certificates for both
+      (issued 2026-12-07 10:52 UTC, valid to 2027-03-07).
+- [x] Code (PR #33, `d846875`): `vercel.json` redirects `modesenyapszn.vercel.app/*` and `www.mopsy.family/*` to
+      `https://mopsy.family/*` (308); metadata base falls back to `mopsy.family`.
+- [x] GitHub OAuth app `Ov23liEpWBYZGSsqCkGj` (owner): homepage `https://mopsy.family`, callback
+      `https://mopsy.family/api/social/oauth/github/callback`.
+- [x] Alchemy allowlist (owner): `mopsy.family` added. Remove `modesenyapszn.vercel.app` (it only redirects now).
+- [x] Production: `dpl_3jwsvxvNZ29DC5gkxb5aXfWgHaz2` (staged with `--skip-domain`, then promoted); rollback target
+      `dpl_9Bznx6UT5WzpD75RDE9U1pVKPbHy`.
+- [x] Smoke checks on `mopsy.family`: every page 200 (unknown 404); 308 from `http://`, `www` and the vercel.app
+      domain (path and query kept); HSTS, CSP, X-Frame-Options and the other headers sent; chain reads through Alchemy
+      (no fallback); GitHub sign-in as `@mopsyfamily`, sign-out (DELETE 200, session gone, one `mopsy:revoked:*`
+      record in Upstash); MetaMask scanner `NONE` for both names.
+- Note: Vercel's bot check answers scripted requests to `www.mopsy.family` with a 403 challenge; browsers pass it and
+  are redirected.
 
 ## 5. Real-wallet smoke tests on production (GO #3, small amounts, SENDS)
 
