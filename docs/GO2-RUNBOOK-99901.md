@@ -82,4 +82,4 @@ Not in GO #2: real-wallet smoke tests and the keeper (GO #3), the public announc
   start 47.9628 HYPE and graduation 799.3797 HYPE (the on-chain reference, 50/3), HYPE $61.75 with both sources
   agreeing; admin shows locker `0x7f2a…5231`, collector `0x31c2…f4b`, recipient Safe `0xeDDE…a60e`, owner Safe
   `0x1373…0218`; claim shows GitHub sign-in, X off. No console errors after the allowlist settled. The staged origin was
-  removed afterwards; checked: refused (403) again, the domain still allowed.
+  removed by the owner afterwards, but 10 minutes later Alchemy still accepted it (200): open item before promotion.
