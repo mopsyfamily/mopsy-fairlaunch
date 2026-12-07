@@ -7,7 +7,7 @@
 //
 // Sending is refused on any RPC that is not local (a fork) unless KEEPER_MAINNET=enabled: activating the keeper on
 // mainnet is a deliberate, separate step.
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { createPublicClient, getAddress, http, parseEther, parseGwei } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -54,7 +54,20 @@ export function loadState(path) {
 }
 export const saveState = (path, state) => writeAtomic(path, toJson(state));
 
-/** Single-instance lock: a file created exclusively; a lock older than `staleMs` (a crashed keeper) is taken over. */
+/** A process with this pid exists (EPERM: it exists but belongs to another user). */
+const alive = (pid) => {
+  try {
+    return process.kill(pid, 0);
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+};
+
+/**
+ * Single-instance lock: a file created exclusively, holding the pid. Taken over when that pid is gone (a crashed or
+ * killed keeper: systemd's restarts must not wait out the age) or when older than `staleMs` (the running keeper
+ * refreshes it every pass, so only a hung one, or one whose pid was reused, gets that old).
+ */
 export function acquireLock(path, staleMs) {
   mkdirSync(dirname(path), { recursive: true });
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -66,7 +79,8 @@ export function acquireLock(path, staleMs) {
     } catch (e) {
       if (e.code !== "EEXIST") throw e;
       const age = Date.now() - statSync(path).mtimeMs;
-      if (age < staleMs) return undefined;
+      const pid = Number(readFileSync(path, "utf8"));
+      if (age < staleMs && !(pid > 0 && !alive(pid))) return undefined;
       rmSync(path, { force: true }); // stale: the previous keeper died without releasing it
     }
   }
@@ -101,7 +115,8 @@ async function main() {
   const dir = env.KEEPER_DIR ?? ".keeper";
   const statePath = env.KEEPER_STATE ?? `${dir}/state.json`;
   const statusPath = env.KEEPER_STATUS ?? `${dir}/status.json`;
-  const release = acquireLock(env.KEEPER_LOCK ?? `${dir}/keeper.lock`, Math.max(interval * 2, 30 * 60_000));
+  const lockPath = env.KEEPER_LOCK ?? `${dir}/keeper.lock`;
+  const release = acquireLock(lockPath, Math.max(interval * 2, 30 * 60_000));
   if (!release) throw new Error("another keeper holds the lock; exiting");
   const alert = alerter(env.ALERT_WEBHOOK_URL);
   // JSON-RPC batching: parallel reads (holder code checks) go out as one HTTP request per batch.
@@ -114,6 +129,7 @@ async function main() {
   try {
     do {
       const started = new Date().toISOString();
+      utimesSync(lockPath, new Date(), new Date()); // still alive: keeps the lock from looking stale
       const state = loadState(statePath);
       try {
         const r = await runKeeper({

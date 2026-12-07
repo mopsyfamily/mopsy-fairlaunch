@@ -47,6 +47,13 @@ test("single instance: a live lock blocks a second keeper; a stale one is taken 
   assert.ok(again, "stale lock taken over");
   again();
   assert.equal(existsSync(p), false);
+  // A killed keeper (SIGKILL, OOM) leaves its lock behind: a dead pid's lock is taken over at once, a live one's is not.
+  writeFileSync(p, "2147483646");
+  const afterKill = acquireLock(p, 60_000);
+  assert.ok(afterKill, "dead pid's lock taken over without waiting");
+  afterKill();
+  writeFileSync(p, String(process.pid));
+  assert.equal(acquireLock(p, 60_000), undefined, "live pid keeps its lock");
 });
 
 test("alerts reach the webhook", async () => {
