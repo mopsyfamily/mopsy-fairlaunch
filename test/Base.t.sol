@@ -49,6 +49,7 @@ abstract contract ForkBase is Test {
     address creator = makeAddr("creator");
     address feeRecipient = makeAddr("feeRecipient");
     address treasury = makeAddr("treasury");
+    address guardian = makeAddr("guardian"); // the Treasury Safe on mainnet
     address alice = makeAddr("alice");
     address bob = makeAddr("bob");
     address eve = makeAddr("eve");
@@ -73,7 +74,7 @@ abstract contract ForkBase is Test {
             )
         );
         (bytes32 salt, address hookAddr) = Elysium.mineSalt(address(this), initHash);
-        social = new SocialFeeVault(IERC20(Elysium.WHYPE), predicted, hookAddr, owner, attester);
+        social = new SocialFeeVault(IERC20(Elysium.WHYPE), predicted, hookAddr, owner, attester, guardian);
         hook = new FairLaunchHook{salt: salt}(pm, predicted, Elysium.WHYPE, address(feeVault));
         assertEq(address(hook), hookAddr);
         factory = new FairLaunchFactory(

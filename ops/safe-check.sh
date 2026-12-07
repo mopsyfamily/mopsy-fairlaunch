@@ -2,6 +2,7 @@
 # Read-only check of a MOPSY role Safe on Elysium (or a fork): canonical Safe 1.4.1, threshold >= 2, no modules,
 # no guard, canonical fallback handler, and none of the given excluded addresses as signers.
 #   ops/safe-check.sh <safe> [excluded address ...]        RPC: $R (default the public Elysium RPC)
+# EXPECT_NONCE=<n>: also require the Safe's nonce to be exactly n (a transaction since the review fails the check).
 # Sends nothing. Exit code 0 only when every check passes.
 set -uo pipefail
 R=${R:-https://rpc.elysium.kinetiq.xyz}
@@ -37,7 +38,13 @@ guard=$(slot_addr $GUARD_SLOT)
 [ "$guard" = 0x0000000000000000000000000000000000000000 ] && ok "no guard" || bad "guard set: $guard"
 fb=$(slot_addr $FALLBACK_SLOT)
 [ "$(lc "$fb")" = "$(lc $FALLBACK_141)" ] && ok "fallback handler canonical 1.4.1" || bad "fallback handler $fb is not the canonical 1.4.1 handler"
-echo "        nonce $(cast call "$SAFE" "nonce()(uint256)" --rpc-url "$R"), balance $(cast balance "$SAFE" --rpc-url "$R" -e) HYPE"
+nonce=$(cast call "$SAFE" "nonce()(uint256)" --rpc-url "$R")
+if [ -n "${EXPECT_NONCE:-}" ]; then
+  [ "$nonce" = "$EXPECT_NONCE" ] && ok "nonce $nonce (expected)" || bad "nonce $nonce, expected $EXPECT_NONCE"
+else
+  echo "        nonce $nonce (not checked: set EXPECT_NONCE)"
+fi
+echo "        balance $(cast balance "$SAFE" --rpc-url "$R" -e) HYPE"
 for x in "$@"; do
   if grep -qi "${x:2}" <<<"$owners"; then bad "$x must not be a signer"; else ok "$x is not a signer"; fi
 done

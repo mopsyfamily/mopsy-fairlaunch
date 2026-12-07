@@ -22,16 +22,16 @@ for (const kind of ["owner", "treasury"]) {
   });
 }
 
-// The ownership proof (owner Safe, nonce 1) must equal docs/MAINNET-DEPLOY-99901.md too.
+// The ownership proof (owner Safe, nonce 1) must equal docs/V2-ROLES-99901.md too.
 {
-  const deploy = readFileSync(here("../../docs/MAINNET-DEPLOY-99901.md"), "utf8").replace(/\r/g, "");
+  const deploy = readFileSync(here("../../docs/V2-ROLES-99901.md"), "utf8").replace(/\r/g, "");
   const section = deploy.split(/^## Ownership proof/m)[1] ?? "";
   const docBlocks = [...section.matchAll(/^```\n(0x[0-9a-f]+)\n```/gm)].map((m) => m[1]); // call, approveHash, execTransaction
   const appProof = app.split("\nconst PROOF = {")[1] ?? "";
   ["call", "approveData", "execData"].forEach((field, i) => {
     const appValue = appProof.match(new RegExp(`${field}:\\s*"(0x[0-9a-f]+)"`))?.[1];
     if (docBlocks.length !== 3 || !appValue || docBlocks[i] !== appValue) {
-      console.error(`REFUSING TO START: app.js PROOF ${field} differs from docs/MAINNET-DEPLOY-99901.md.`);
+      console.error(`REFUSING TO START: app.js PROOF ${field} differs from docs/V2-ROLES-99901.md.`);
       process.exit(1);
     }
   });

@@ -7,29 +7,42 @@ here has been done. Procedure details: [GO-LIVE.md](GO-LIVE.md) (order and comma
 
 ## 1. Decisions before anything is sent
 
-- [ ] **Audit:** go live without an external audit of the v2 contracts (deferred by the owner), with the residual
+- [x] **Audit (decided 2026-12-05 by the owner: go live without one, Direct and Bonding together):** go live without an external audit of the v2 contracts (deferred by the owner), with the residual
       risks below accepted in writing. v2 adds new custody: curve reserves in `BondingCurve` and social balances in
       `SocialFeeVault`. Contracts can't be paused or upgraded.
-- [ ] **Role wallets**, each distinct, and who holds each (`DeployChecks` refuses zero, duplicate, deployer, owner,
+- [x] **Role wallets (done 2026-12-06, [V2-ROLES-99901.md](V2-ROLES-99901.md); LP_RECIPIENT Safe live and tested)**, each distinct, and who holds each (`DeployChecks` refuses zero, duplicate, deployer, owner,
       treasury and MOPSY addresses):
   - Owner Safe (existing, 2 of 3) and Treasury Safe (existing);
   - `LP_COLLECTOR` (admin wallet that triggers LP-fee collection);
   - `LP_RECIPIENT` (wallet that receives the LP fees);
   - `ATTESTER` (address of the server's attester key).
-- [ ] **v1 factory:** keep it open, or close it to new launches later (a separate GO; not part of this release).
+- [x] **v1 factory (decided 2026-12-06 by the owner: keep it open):** keep it open, or close it to new launches later (a separate GO; not part of this release).
 
 ## 2. Deployment (GO #1, SENDS)
 
-- [ ] Rehearse on a fork with the real role addresses (`ops/rehearse-mainnet.sh`): must end `REHEARSAL PASSED`.
-- [ ] Plan read-only (`Deploy.s.sol` without `--broadcast`); second person reviews `deployments/99901.plan.json`.
-- [ ] **GO:** deploy from a fresh deployer, then `Verify.s.sol` (`bytecode, wiring and ownership: OK`), commit the
-      record, publish sources on the explorer.
-- [ ] Factory runtime size at the deployed commit: 24,165 B (limit 24,576 B).
+- [x] Rehearse on a fork with the real role addresses (`ops/rehearse-mainnet.sh`): must end `REHEARSAL PASSED`
+      (passed again 2026-12-06 after the second round of security fixes, with GUARDIAN = Treasury Safe).
+- [x] Plan read-only (`Deploy.s.sol` without `--broadcast`): redone 2026-12-06 at commit 0d3d796,
+      [V2-ROLES-99901.md](V2-ROLES-99901.md#v2-deployment-plan-read-only-2026-12-06-mainnet-block-18299359-commit-0d3d796).
+- [x] Plan review: on 2026-12-06 the owner accepted an independent **agent** review in place of the human review for
+      this gate (not a human review, not an external audit): [V2-AGENT-REVIEW-99901.md](V2-AGENT-REVIEW-99901.md).
+      The first review was NO-GO (fixes in 32df2c7); the second found no Critical or High, and its fixes are in
+      0d3d796, checked by a targeted agent review (no material findings; one Low accepted by the owner). On
+      2026-12-06 the owner confirmed all 11 role and signer addresses from their own wallets, and all three backup
+      signers passed the offline message check
+      ([V2-ROLES-99901.md](V2-ROLES-99901.md#third-backup-signers-prove-each-one-still-opens-offline-r2-5)).
+- [x] Right before the broadcast: `R=$R EXPECT_NONCE=1 bash ops/safe-check.sh` on all three Safes exactly as in Check 3 of [V2-PLAN-REVIEW-99901.md](V2-PLAN-REVIEW-99901.md), each ending `PASS`, `exit 0`. Required by the accepted Low (Owner Safe as a guardian
+      signer is not refused by the deploy script itself).
+- [x] **GO (done 2026-12-06):** deploy from a fresh deployer, then `Verify.s.sol` (`bytecode, wiring and ownership: OK`), commit the
+      record, publish sources on the explorer. Factory `0xfB8DE533F6cc442803ff9C37187fc03cB15e07FF`; details in
+      [V2-ROLES-99901.md](V2-ROLES-99901.md#v2-deployed-on-mainnet-go-1-2026-12-06).
+- [x] Factory runtime size at the deployed commit: 24,091 B (limit 24,576 B).
 
 ## 3. Owner reference pricing (bonding launches only)
 
-- [ ] **GO (Safe tx):** `setRefStartMcap` = $3,000 in WHYPE wei from a validated HYPE/USD price. Until then bonding
-      launches revert; Direct launches work.
+- [x] **GO (Safe tx, done 2026-12-07, tx `0x002fd295…545b`, expires 2026-12-14 07:54 UTC):** `setRefStartMcap` = $3,000 in WHYPE wei from a validated HYPE/USD price. Until then bonding
+      launches revert; Direct launches work. Sent as the Owner Safe ownership proof (replaces the
+      no-op C3): values and page in [V2-ROLES-99901.md](V2-ROLES-99901.md#ownership-proof-the-first-setrefstartmcap-prepared-and-simulated-not-sent).
 - [ ] Weekly Safe transaction (2 of 3) while bonding is offered: refused when older than 7 days, at most 2x per update,
       at least 24 h between updates. Put it on a calendar with a named signer quorum.
 - [ ] Every update reverts launches signed at the old value (the creator loses gas only), so update only when needed.
@@ -43,8 +56,13 @@ here has been done. Procedure details: [GO-LIVE.md](GO-LIVE.md) (order and comma
 - [ ] **Secrets, Production only, never `NEXT_PUBLIC_`:** `SOCIAL_SESSION_SECRET` (48+ random bytes),
       `ATTESTER_PRIVATE_KEY` (its address = the vault's `ATTESTER`), `GITHUB_CLIENT_ID` / `_SECRET`, `PINATA_JWT`.
       The attester key is a hot key that decides who may claim: generate it fresh, store only in Vercel, plan rotation
-      (`setAttester`, Safe) and the emergency brake (`setClaimsPaused`, Safe).
+      (`proposeAttester` + `acceptAttester` after 48 h, Owner Safe; the Treasury Safe can veto) and the emergency
+      brake (`pauseClaims`, either Safe; only the Treasury Safe resumes).
 - [ ] `NEXT_PUBLIC_FACTORY` = the v2 factory; `NEXT_PUBLIC_RPC_URL` = the dedicated RPC.
+- [ ] `MOPSY_RECORD=../deployments/99901-v2.json` in Production (not secret): `check:env` defaults to the v1 record
+      `deployments/99901.json` and refuses the v2 factory without it (checked 2026-12-07: with it, `ok: factory 0xfB8D…07FF`).
+- [ ] Deploy source: the v2 code is on PR #31 (`prep/v2-go-live`); `main` still has v1. Export the merged `main` (after
+      the merge GO) or that branch, never the working copy.
 - [ ] Round-trip on a preview with its own callback first (sign in, cancel, sign out then reuse cookie, one claim).
 - [ ] **GO:** remove `MOPSY_PRELAUNCH` from Production only, then `vercel deploy --prod` from a clean export;
       `check:env` must pass. Rollback: put `MOPSY_PRELAUNCH` back and redeploy.
@@ -72,8 +90,9 @@ MetaMask, Rabby and one phone wallet; the first launches are permanent, so name 
 - **No external audit** of v2; internal reviews only ([FINAL-SECURITY-REVIEW.md](FINAL-SECURITY-REVIEW.md),
   [V2.md](V2.md#security-review-independent-read-only)). After launch the only lever is disallowing WHYPE for new
   launches and deploying a new factory.
-- **Attester hot key:** whoever holds it can authorize claims of social balances until rotated or paused.
-- **Owner Safe trust:** it can set itself as attester; it sets the bonding reference (bounded: 2x per update, 24 h
+- **Attester hot key:** whoever holds it can authorize claims of social balances, at most 20% of what is owed (10
+  WHYPE minimum) per rolling 24 h, until paused. The limits bound the loss; they don't remove the trust.
+- **Owner Safe trust:** it can make itself attester only after 48 h and only if the Treasury Safe doesn't veto; it sets the bonding reference (bounded: 2x per update, 24 h
   cooldown, creator-side bounds on every launch).
 - **Reference freshness:** if the weekly update is missed, bonding launches stop (Direct continues).
 - **WHYPE** is an upgradeable external token.

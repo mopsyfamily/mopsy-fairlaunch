@@ -7,6 +7,7 @@ import {Ownable, Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step
 import {EIP712} from "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
 import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
+import {Checkpoints} from "@openzeppelin/contracts/utils/structs/Checkpoints.sol";
 import {PoolId} from "@uniswap/v4-core/src/types/PoolId.sol";
 
 /// @title SocialFeeVault (MOPSY v2)
@@ -22,14 +23,26 @@ import {PoolId} from "@uniswap/v4-core/src/types/PoolId.sol";
 /// this chain and contract (EIP-712 domain), to the provider and user id, to `to`, to the account's next nonce
 /// (single use) and to a deadline at most MAX_AUTH_TTL ahead.
 ///
-/// The owner (the Owner Safe) can only rotate the attester and pause or resume claims. Nobody can move an account's
-/// balance anywhere but to a claim authorized for that account: there is no sweep, no admin withdrawal and no expiry.
+/// Trust: whoever controls the attester key can authorize a claim for any account to any wallet. There is no sweep, no
+/// admin withdrawal and no expiry, but the attester is trusted. These limits bound the damage, they do not remove it:
+/// - Rotation is delayed: the owner (the Owner Safe) proposes a new attester, which takes effect only after
+///   ATTESTER_DELAY, and the guardian (a separate Safe) can cancel it in between. Only the guardian can hand on its role.
+/// - Outflow is limited: all claims together pay at most WINDOW_BPS of what the vault owes (plus what it paid out in
+///   the window) in any rolling WINDOW, or the floor if larger. Larger claims pay what fits; the rest stays owed.
+/// - The owner or the guardian can pause claims at once; only the guardian can resume them.
+/// Residual risks: a stolen attester key takes up to one window's budget before a pause; the owner and the guardian
+/// together can install any attester after the delay; either can keep claims paused (funds stay, claims wait).
 contract SocialFeeVault is Ownable2Step, EIP712 {
     using SafeERC20 for IERC20;
+    using Checkpoints for Checkpoints.Trace208;
 
     uint8 public constant GITHUB = 1;
     uint8 public constant X = 2;
     uint256 public constant MAX_AUTH_TTL = 15 minutes;
+    uint256 public constant ATTESTER_DELAY = 48 hours;
+    uint256 public constant WINDOW = 24 hours;
+    uint256 public constant WINDOW_BPS = 2_000; // 20%
+    uint256 public constant WINDOW_FLOOR = 10 ether; // 10 WHYPE, never more than is owed
     bytes32 public constant CLAIM_TYPEHASH =
         keccak256("Claim(uint8 provider,uint64 userId,address to,uint64 nonce,uint64 deadline)");
 
@@ -39,6 +52,13 @@ contract SocialFeeVault is Ownable2Step, EIP712 {
 
     address public attester;
     bool public claimsPaused;
+    address public guardian;
+    address public pendingAttester;
+    uint64 public pendingAttesterAt; // when pendingAttester may be accepted
+    /// Credited and not yet claimed, over all accounts. Direct transfers to this contract never count.
+    uint256 public totalOwed;
+    /// Cumulative WHYPE paid by claims, checkpointed by timestamp: the outflow of the last WINDOW is exact.
+    Checkpoints.Trace208 private _paid;
 
     struct Account {
         uint128 accrued; // everything ever credited
@@ -54,6 +74,9 @@ contract SocialFeeVault is Ownable2Step, EIP712 {
     event Credited(bytes32 indexed account, PoolId indexed poolId, uint256 amount);
     event Claimed(bytes32 indexed account, address indexed to, uint256 amount, uint64 nonce);
     event AttesterSet(address indexed previous, address indexed next);
+    event AttesterProposed(address indexed next, uint256 readyAt);
+    event AttesterCancelled(address indexed next, address indexed by);
+    event GuardianSet(address indexed previous, address indexed next);
     event ClaimsPausedSet(bool paused);
 
     error OnlyFactory();
@@ -69,8 +92,13 @@ contract SocialFeeVault is Ownable2Step, EIP712 {
     error BadSignature();
     error NothingToClaim();
     error RenounceDisabled();
+    error OnlyGuardian();
+    error OnlyOwnerOrGuardian();
+    error NoPendingAttester();
+    error AttesterDelay();
+    error ClaimLimit();
 
-    constructor(IERC20 whype_, address factory_, address hook_, address owner_, address attester_)
+    constructor(IERC20 whype_, address factory_, address hook_, address owner_, address attester_, address guardian_)
         Ownable(owner_)
         EIP712("MOPSY Social Fees", "1")
     {
@@ -81,6 +109,7 @@ contract SocialFeeVault is Ownable2Step, EIP712 {
         factory = factory_;
         hook = hook_;
         _setAttester(attester_);
+        _setGuardian(guardian_);
     }
 
     /// The account key for a provider's user id.
@@ -122,12 +151,15 @@ contract SocialFeeVault is Ownable2Step, EIP712 {
         bytes32 key = accountOf[poolId];
         if (key == bytes32(0)) revert NotBound();
         _accounts[key].accrued += SafeCast.toUint128(amount);
+        totalOwed += amount;
         emit Credited(key, poolId, amount);
     }
 
     // ───────────────────────── claims ─────────────────────────
 
-    /// @notice Claim everything `provider`/`userId` has accrued, to the caller, with the attester's authorization.
+    /// @notice Claim what `provider`/`userId` is owed, to the caller, with the attester's authorization: everything, or
+    /// as much as the outflow limit allows now (the rest stays owed and needs a new authorization). The nonce advances
+    /// on every payout, so an authorization pays at most once.
     function claim(uint8 provider, uint64 userId, uint64 deadline, bytes calldata signature)
         external
         returns (uint256 amount)
@@ -144,8 +176,13 @@ contract SocialFeeVault is Ownable2Step, EIP712 {
         if (err != ECDSA.RecoverError.NoError || signer != attester) revert BadSignature();
         amount = a.accrued - a.claimed;
         if (amount == 0) revert NothingToClaim();
-        a.claimed = a.accrued;
+        uint256 room = available();
+        if (room == 0) revert ClaimLimit();
+        if (amount > room) amount = room;
+        a.claimed += uint128(amount); // amount <= accrued - claimed
         a.nonce = nonce + 1;
+        totalOwed -= amount;
+        _paid.push(uint48(block.timestamp), _paid.latest() + uint208(amount));
         whype.safeTransfer(msg.sender, amount);
         emit Claimed(key, msg.sender, amount, nonce);
     }
@@ -159,20 +196,101 @@ contract SocialFeeVault is Ownable2Step, EIP712 {
         return _hashTypedDataV4(keccak256(abi.encode(CLAIM_TYPEHASH, provider, userId, to, nonce, deadline)));
     }
 
-    // ───────────────────────── owner ─────────────────────────
+    /// WHYPE paid by claims in the last WINDOW (exact, to the second).
+    function paidInWindow() public view returns (uint256) {
+        uint48 since = block.timestamp > WINDOW ? uint48(block.timestamp - WINDOW) : 0;
+        return _paid.latest() - _paid.upperLookupRecent(since);
+    }
 
-    function setAttester(address next) external onlyOwner {
+    /// What all claims together can still be paid now. The budget is WINDOW_BPS of what was owed over the window
+    /// (owed now plus paid in the window), or WINDOW_FLOOR if larger, but never more than that.
+    function available() public view returns (uint256) {
+        uint256 paid = paidInWindow();
+        uint256 base = totalOwed + paid;
+        uint256 budget = base * WINDOW_BPS / 10_000;
+        uint256 floor = base < WINDOW_FLOOR ? base : WINDOW_FLOOR;
+        if (budget < floor) budget = floor;
+        return budget > paid ? budget - paid : 0;
+    }
+
+    /// What a claim for this account would pay right now.
+    function claimableNow(uint8 provider, uint64 userId) external view returns (uint256) {
+        Account memory a = _accounts[accountKey(provider, userId)];
+        uint256 owed = a.accrued - a.claimed;
+        uint256 room = available();
+        return owed < room ? owed : room;
+    }
+
+    // ───────────────────────── owner and guardian ─────────────────────────
+
+    /// Starts a rotation; the owner can accept it after ATTESTER_DELAY. Replaces any pending proposal (and its clock).
+    function proposeAttester(address next) external onlyOwner {
+        if (next == address(0)) revert BadAddress();
+        pendingAttester = next;
+        uint256 readyAt = block.timestamp + ATTESTER_DELAY;
+        pendingAttesterAt = uint64(readyAt);
+        emit AttesterProposed(next, readyAt);
+    }
+
+    /// From now on only the new attester's authorizations verify; the old key's are void.
+    function acceptAttester() external onlyOwner {
+        address next = pendingAttester;
+        if (next == address(0)) revert NoPendingAttester();
+        if (block.timestamp < pendingAttesterAt) revert AttesterDelay();
+        delete pendingAttester;
+        delete pendingAttesterAt;
         _setAttester(next);
     }
 
-    /// Emergency brake for a compromised attester: stops claims, never credits.
-    function setClaimsPaused(bool paused) external onlyOwner {
-        claimsPaused = paused;
-        emit ClaimsPausedSet(paused);
+    /// The guardian's veto (or the owner withdrawing its own proposal).
+    function cancelAttester() external {
+        if (msg.sender != guardian && msg.sender != owner()) revert OnlyOwnerOrGuardian();
+        address next = pendingAttester;
+        if (next == address(0)) revert NoPendingAttester();
+        delete pendingAttester;
+        delete pendingAttesterAt;
+        emit AttesterCancelled(next, msg.sender);
+    }
+
+    /// Emergency brake (owner or guardian): stops claims, never credits.
+    function pauseClaims() external {
+        if (msg.sender != guardian && msg.sender != owner()) revert OnlyOwnerOrGuardian();
+        claimsPaused = true;
+        emit ClaimsPausedSet(true);
+    }
+
+    /// Only the guardian resumes claims, so the owner alone cannot undo a pause.
+    function resumeClaims() external {
+        if (msg.sender != guardian) revert OnlyGuardian();
+        claimsPaused = false;
+        emit ClaimsPausedSet(false);
+    }
+
+    /// Only the guardian hands on its role, so the owner cannot remove the veto.
+    function setGuardian(address next) external {
+        if (msg.sender != guardian) revert OnlyGuardian();
+        _setGuardian(next);
+    }
+
+    /// The owner and the guardian stay two parties: never proposed, accepted or handed on to the same address.
+    function transferOwnership(address newOwner) public override onlyOwner {
+        if (newOwner == guardian) revert BadAddress();
+        super.transferOwnership(newOwner);
+    }
+
+    function acceptOwnership() public override {
+        if (msg.sender == guardian) revert BadAddress();
+        super.acceptOwnership();
     }
 
     function renounceOwnership() public pure override {
         revert RenounceDisabled();
+    }
+
+    function _setGuardian(address next) private {
+        if (next == address(0) || next == owner() || next == pendingOwner()) revert BadAddress();
+        emit GuardianSet(guardian, next);
+        guardian = next;
     }
 
     function _setAttester(address next) private {

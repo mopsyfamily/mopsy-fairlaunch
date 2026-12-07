@@ -137,12 +137,19 @@ function Account({ session, onSignOut }: { session: NonNullable<SessionInfo["ses
       ? ([
           { address: vault, abi: socialFeeVaultAbi, functionName: "account", args: [provider, userId] },
           { address: vault, abi: socialFeeVaultAbi, functionName: "claimsPaused" },
+          { address: vault, abi: socialFeeVaultAbi, functionName: "claimableNow", args: [provider, userId] },
         ] as const)
       : [],
     query: { enabled: !!vault, select: strictReads, refetchInterval: 15_000 },
   });
-  const [acct, paused] = (reads.data?.map((r) => r.result) ?? []) as [readonly [bigint, bigint, bigint] | undefined, boolean | undefined];
+  const [acct, paused, payableNow] = (reads.data?.map((r) => r.result) ?? []) as [
+    readonly [bigint, bigint, bigint] | undefined,
+    boolean | undefined,
+    bigint | undefined,
+  ];
   const claimable = acct ? acct[0] - acct[1] : undefined;
+  // The vault's outflow limit: all claims together pay at most 20% of what it owes per rolling 24 hours (10 WHYPE minimum).
+  const limited = claimable !== undefined && payableNow !== undefined && payableNow < claimable;
 
   const { rows } = useAllLaunches();
   const paying = rows.filter((r) => r.launch.shareKind === provider && r.launch.shareSocialId === userId);
@@ -214,7 +221,15 @@ function Account({ session, onSignOut }: { session: NonNullable<SessionInfo["ses
                 Pays to <Addr a={address} />. You sign a free message proving the wallet is yours, then send the claim from it. The authorization works
                 once, for this wallet only, and expires within 10 minutes.
               </p>
-              <TxButton primary label="Claim to this wallet" disabled={!claimable || !vault} send={claim} onDone={() => reads.refetch()} />
+              {limited && (
+                <Notice title={payableNow === 0n ? "The 24-hour payout limit is reached." : "This claim pays part of your balance."}>
+                  To limit the damage of a leaked signing key, the vault pays out at most 20% of what it owes all accounts in any 24 hours.{" "}
+                  {payableNow === 0n
+                    ? "Your balance stays yours; claim again later."
+                    : `A claim now pays ${fmt(payableNow!, 18, 6)} WHYPE; the rest stays yours to claim in a later transaction.`}
+                </Notice>
+              )}
+              <TxButton primary label="Claim to this wallet" disabled={!claimable || payableNow === 0n || !vault} send={claim} onDone={() => reads.refetch()} />
             </>
           )}
         </div>

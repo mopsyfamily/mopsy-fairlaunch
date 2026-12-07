@@ -182,6 +182,14 @@ contract ProtocolLPLockerTest is ForkBase {
         vm.stopPrank();
     }
 
+    /// Without an owner the bonding reference would go stale and bonding launches would stop for good.
+    function test_factoryOwnershipCannotBeRenounced() public {
+        vm.prank(owner);
+        vm.expectRevert(FairLaunchFactory.RenounceDisabled.selector);
+        factory.renounceOwnership();
+        assertEq(factory.owner(), owner);
+    }
+
     function test_ownershipIsTwoStep() public {
         vm.prank(owner);
         locker.transferOwnership(eve);

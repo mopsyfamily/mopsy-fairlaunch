@@ -51,18 +51,18 @@ const q = new URLSearchParams(location.search);
 const KIND = q.get("safe") === "treasury" ? "treasury" : "owner";
 const STEP = ["approve1", "approve2", "execute"].includes(q.get("step")) ? q.get("step") : "create";
 const C = SAFES[KIND];
-// Ownership proof (owner Safe only, ?tx=proof): setQuoteAsset(WHYPE, true) on the MOPSY factory while WHYPE is already
-// enabled. Only the factory owner may call it; it stores the value already stored and emits QuoteAssetSet, so success
-// proves the Safe controls the factory and changes no setting. Safe nonce 1 (after the test at nonce 0).
-const MOPSY_FACTORY = "0xbBc63EC1fd469FFa18551B68Ce5B876297013C8B";
-const MOPSY_FACTORY_CODEHASH = "0xaebcc3e5f7973e4a3c130f46375d4a4a7f94e3bf7362ccab9a672affbae9388e"; // deployments/99901.json
-const WHYPE = "0xbA876237B0F021A6c6D852d6c26E107997cC5E81";
+// Ownership proof (owner Safe only, ?tx=proof): the first setRefStartMcap on the v2 MOPSY factory, $3,000 at HYPE
+// $62.5485 (Hyperliquid; CoinGecko $62.50), 2026-12-06. Only the factory owner may call it, so success proves the Safe
+// controls the factory. Safe nonce 1 (after the test at nonce 0). Values: docs/V2-ROLES-99901.md "Ownership proof".
+const MOPSY_FACTORY = "0xfB8DE533F6cc442803ff9C37187fc03cB15e07FF";
+const MOPSY_FACTORY_CODEHASH = "0xf9d6579f21518940ae924e57fb7f04d4ed11483cd0ce230380cc3d4f246fc0fa"; // deployments/99901-v2.json
+const REF = 47962780882035500000n; // 47.9627808820355 WHYPE
 const PROOF = {
-  call: "0x26347c04000000000000000000000000ba876237b0f021a6c6d852d6c26e107997cc5e810000000000000000000000000000000000000000000000000000000000000001",
-  safeTxHash: "0xcd76d30eba92e2b2bd9282bfba9a0b18ebdeef0ec81b534fdaafc47c7bc7bafe",
-  approveData: "0xd4d9bdcdcd76d30eba92e2b2bd9282bfba9a0b18ebdeef0ec81b534fdaafc47c7bc7bafe",
+  call: "0x9d8a2500000000000000000000000000000000000000000000000002999e0718319f63e0",
+  safeTxHash: "0x538b8feb2aa518e1450872a07950e30a1847a8ecf7e4a4b02b977d0146f14a70",
+  approveData: "0xd4d9bdcd538b8feb2aa518e1450872a07950e30a1847a8ecf7e4a4b02b977d0146f14a70",
   execData:
-    "0x6a761202000000000000000000000000bbc63ec1fd469ffa18551b68ce5b876297013c8b0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000014000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001c0000000000000000000000000000000000000000000000000000000000000004426347c04000000000000000000000000ba876237b0f021a6c6d852d6c26e107997cc5e8100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000820000000000000000000000001923cc2d10457e08584ae7ab3fb528304cdb6268000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000900c4dd49334548e63f5c7ddfb7f57d1fd97558b000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000",
+    "0x6a761202000000000000000000000000fb8de533f6cc442803ff9c37187fc03cb15e07ff0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000014000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001a000000000000000000000000000000000000000000000000000000000000000249d8a2500000000000000000000000000000000000000000000000002999e0718319f63e00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000820000000000000000000000001923cc2d10457e08584ae7ab3fb528304cdb6268000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000900c4dd49334548e63f5c7ddfb7f57d1fd97558b000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000",
 };
 const TXKIND = KIND === "owner" && q.get("tx") === "proof" ? "proof" : "test";
 const X = TXKIND === "proof"
@@ -89,12 +89,12 @@ const safeIface = new ethers.Interface([
   "event ExecutionFailure(bytes32 indexed txHash, uint256 payment)",
 ]);
 const mopsyIface = new ethers.Interface([
-  "function setQuoteAsset(address asset, bool allowed)",
+  "function setRefStartMcap(uint256 startMcap)",
   "function owner() view returns (address)",
   "function pendingOwner() view returns (address)",
-  "function isQuoteAsset(address) view returns (bool)",
+  "function refStartMcap() view returns (uint256)",
   "function launchCount() view returns (uint256)",
-  "event QuoteAssetSet(address indexed asset, bool allowed)",
+  "event RefStartMcapSet(uint256 startMcap)",
 ]);
 const GUARD_SLOT = "0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8";
 const FALLBACK_SLOT = "0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5";
@@ -169,9 +169,9 @@ function checkTestTx() {
     ["Safe transaction hash (EIP-712, computed here)", h, h === X.safeTxHash],
   ];
   if (TXKIND === "proof") {
-    const inner = mopsyIface.decodeFunctionData("setQuoteAsset", X.data);
-    const reInner = mopsyIface.encodeFunctionData("setQuoteAsset", [WHYPE, true]);
-    out.push(["Call inside the Safe transaction", "setQuoteAsset(" + inner.asset + ", " + inner.allowed + ") = keep WHYPE enabled (no change)", same(inner.asset, WHYPE) && inner.allowed === true && reInner === X.data]);
+    const inner = mopsyIface.decodeFunctionData("setRefStartMcap", X.data);
+    const reInner = mopsyIface.encodeFunctionData("setRefStartMcap", [REF]);
+    out.push(["Call inside the Safe transaction", "setRefStartMcap(" + inner.startMcap + ") = " + ethers.formatEther(inner.startMcap) + " WHYPE", inner.startMcap === REF && reInner === X.data]);
   }
   if (STEP === "execute") {
     const d = safeIface.decodeFunctionData("execTransaction", X.execData);
@@ -243,15 +243,15 @@ async function safeState(expectNonce) {
 }
 
 // The MOPSY factory's ownership and settings; the proof requires them before and must leave them unchanged.
-async function factoryState() {
+async function factoryState(after = false) {
   const f = (fn, args = []) => provider.call({ to: MOPSY_FACTORY, data: mopsyIface.encodeFunctionData(fn, args) }).then((d) => mopsyIface.decodeFunctionResult(fn, d)[0]);
   const code = ethers.keccak256(await provider.getCode(MOPSY_FACTORY));
-  const owner = await f("owner"), pending = await f("pendingOwner"), whype = await f("isQuoteAsset", [WHYPE]);
+  const owner = await f("owner"), pending = await f("pendingOwner"), ref = await f("refStartMcap");
   return [
-    ["MOPSY factory code hash = deployments/99901.json", code, code === MOPSY_FACTORY_CODEHASH],
+    ["MOPSY v2 factory code hash = deployments/99901-v2.json", code, code === MOPSY_FACTORY_CODEHASH],
     ["Factory owner", owner + " (the Owner Safe)", same(owner, SAFE)],
     ["Factory pending owner", pending + " (none)", pending === ZERO],
-    ["WHYPE enabled (so the call changes nothing)", String(whype), whype === true],
+    after ? ["refStartMcap now", ref.toString(), ref === REF] : ["refStartMcap before (first set: no cooldown or 2x limit)", ref.toString(), ref === 0n],
     ["Factory launches", (await f("launchCount")).toString()],
   ];
 }
@@ -348,13 +348,13 @@ async function send() {
       out.push(["ExecutionSuccess event for the Safe tx hash", success ? success.args.txHash : "missing", !!success && success.args.txHash === X.safeTxHash && success.args.payment === 0n]);
       if (TXKIND === "proof") {
         const set = r.logs.filter((l) => same(l.address, MOPSY_FACTORY)).map((l) => { try { return mopsyIface.parseLog(l); } catch { return null; } }).filter(Boolean);
-        out.push(["Factory event QuoteAssetSet(WHYPE, true): only the owner can cause it", set.map((e) => e.name + "(" + e.args.asset + ", " + e.args.allowed + ")").join("\n") || "missing",
-          set.length === 1 && set[0].name === "QuoteAssetSet" && same(set[0].args.asset, WHYPE) && set[0].args.allowed === true]);
+        out.push(["Factory event RefStartMcapSet: only the owner can cause it", set.map((e) => e.name + "(" + e.args.startMcap + ")").join("\n") || "missing",
+          set.length === 1 && set[0].name === "RefStartMcapSet" && set[0].args.startMcap === REF]);
       }
       out.push(["No ExecutionFailure event", events.some((e) => e.name === "ExecutionFailure") ? "FAILURE EVENT FOUND" : "none", !events.some((e) => e.name === "ExecutionFailure")]);
     }
     out.push(...(await safeState(STEP === "execute" ? X.nonce + 1n : X.nonce)));
-    if (TXKIND === "proof") out.push(...(await factoryState()));
+    if (TXKIND === "proof") out.push(...(await factoryState(STEP === "execute")));
   }
   rows($("result"), out);
 }

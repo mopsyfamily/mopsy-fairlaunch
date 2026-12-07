@@ -13,6 +13,12 @@ import {BondingCurve} from "../src/BondingCurve.sol";
 import {ProtocolFeeVault} from "../src/ProtocolFeeVault.sol";
 import {Elysium} from "../src/Elysium.sol";
 
+interface ISafeView {
+    function getOwners() external view returns (address[] memory);
+    function getThreshold() external view returns (uint256);
+    function getModulesPaginated(address start, uint256 pageSize) external view returns (address[] memory, address);
+}
+
 interface IPosmWiring {
     function poolManager() external view returns (address);
     function permit2() external view returns (address);
@@ -45,9 +51,14 @@ library DeployChecks {
     // Safe singletons on Elysium (canonical deterministic addresses, checked on chain). A Safe proxy stores its
     // singleton in slot 0.
     address internal constant SAFE_L2_1_4_1 = 0x29fcB43b46531BcA003ddC8FCB67FFE91900C762;
-    address internal constant SAFE_1_4_1 = 0x41675C099F32341bf84BFc5382aF534df5C7461a;
-    address internal constant SAFE_L2_1_3_0 = 0x3E5c63644E683549055b9Be8653de26E0B4CD36E;
-    address internal constant SAFE_1_3_0 = 0xd9Db270c1B5E3Bd161E8c8503c55cEABeE709552;
+
+    // A role Safe must be exactly this: the canonical SafeProxy 1.4.1 runtime pointing at SafeL2 1.4.1, with no module,
+    // no guard and the canonical fallback handler (the same rules as ops/safe-check.sh).
+    bytes32 internal constant SAFE_PROXY_CODEHASH = 0xd7d408ebcd99b2b70be43e20253d6d92a8ea8fab29bd3be7f55b10032331fb4c;
+    address internal constant SAFE_FALLBACK_1_4_1 = 0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99;
+    bytes32 private constant SAFE_GUARD_SLOT = 0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8;
+    bytes32 private constant SAFE_FALLBACK_SLOT = 0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5;
+    address private constant SAFE_SENTINEL = address(1);
 
     bytes32 private constant EIP1967_IMPL = 0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
 
@@ -72,6 +83,7 @@ library DeployChecks {
         address lpCollector; // the Admin Wallet: the only address that can trigger an LP fee collection
         address lpRecipient; // the Recipient Wallet: receives every collected LP fee
         address attester; // signs social-fee claim authorizations (server key)
+        address guardian; // vetoes attester rotations, pauses and alone resumes social claims: the Treasury Safe
     }
 
     // ───────────────────────── before ─────────────────────────
@@ -98,7 +110,13 @@ library DeployChecks {
         require(
             p.allowEoaOwner || p.owner.code.length > 0, "owner: not a contract (use a multisig, or ALLOW_EOA_OWNER)"
         );
-        if (p.owner.code.length > 0) _checkSafeOwner(p);
+        address[] memory ownerSigners;
+        if (p.owner.code.length > 0 && !p.allowNonSafeOwner) {
+            ownerSigners = _checkSafe(p.owner, "owner", p.deployer);
+            for (uint256 i; i < ownerSigners.length; i++) {
+                require(ownerSigners[i] != p.treasury, "owner: the treasury is a Safe signer");
+            }
+        }
         // The treasury can never be changed after deployment: it must be a Safe the team controls.
         require(p.treasury != address(0), "treasury: zero address");
         require(p.treasury != p.owner, "treasury: must differ from the owner");
@@ -108,7 +126,10 @@ library DeployChecks {
             p.treasury != p.hook && p.treasury != p.factory && p.treasury != p.feeVault,
             "treasury: is the hook, the factory or the fee vault"
         );
-        if (!p.allowNonSafeTreasury) _checkSafeTreasury(p);
+        if (!p.allowNonSafeTreasury) {
+            require(p.treasury.code.length > 0, "treasury: not a contract (use a Safe, or ALLOW_NON_SAFE_TREASURY)");
+            _checkSafe(p.treasury, "treasury", p.deployer);
+        }
 
         require(p.deployer.balance >= p.minDeployerBalance, "deployer: balance below MIN_DEPLOYER_BALANCE");
         require(p.hook.code.length == 0, "plan: predicted hook address already has code");
@@ -125,6 +146,7 @@ library DeployChecks {
             require(p.feeVault.code.length == 0, "plan: predicted fee vault address already has code");
         }
         _checkRoles(p);
+        _checkGuardian(p, ownerSigners);
         require(uint160(p.hook) & Hooks.ALL_HOOK_MASK == Elysium.HOOK_FLAGS, "plan: hook address flags wrong");
     }
 
@@ -210,6 +232,14 @@ library DeployChecks {
         require(social.pendingOwner() == address(0), "owner: a social vault ownership transfer is pending");
         require(locker.collector() != address(0) && locker.feeRecipient() != address(0), "locker: roles unset");
         require(social.attester() != address(0), "social vault: attester unset");
+        require(
+            social.guardian() != address(0) && social.guardian() != owner, "social vault: guardian unset or the owner"
+        );
+        require(social.ATTESTER_DELAY() == 48 hours, "social vault: attester delay");
+        require(
+            social.WINDOW() == 24 hours && social.WINDOW_BPS() == 2_000 && social.WINDOW_FLOOR() == 10 ether,
+            "social vault: claim limit"
+        );
 
         require(factory.isQuoteAsset(Elysium.WHYPE), "quotes: WHYPE is not enabled");
         if (fresh) {
@@ -227,6 +257,8 @@ library DeployChecks {
             require(locker.feeRecipient() == roles.lpRecipient, "locker: fee recipient is not LP_RECIPIENT");
             require(social.attester() == roles.attester, "social vault: attester is not ATTESTER");
             require(!social.claimsPaused(), "social vault: claims paused at deployment");
+            require(social.guardian() == roles.guardian, "social vault: guardian is not GUARDIAN");
+            require(social.pendingAttester() == address(0), "social vault: attester rotation pending at deployment");
         }
     }
 
@@ -282,47 +314,8 @@ library DeployChecks {
 
     /// The owner Safe must run a canonical Safe singleton, need at least two signatures, and not count the
     /// deployer among its signers (the deployer key is hot and is retired after deployment).
-    function _checkSafeOwner(Plan memory p) private view {
-        (bool ok, bytes memory ret) = p.owner.staticcall(abi.encodeWithSignature("getThreshold()"));
-        if (!ok || ret.length != 32) {
-            require(p.allowNonSafeOwner, "owner: not a Safe (use a Safe, or ALLOW_NON_SAFE_OWNER)");
-            return;
-        }
-        address singleton = _slotAddress(p.owner, bytes32(0));
-        require(
-            singleton == SAFE_L2_1_4_1 || singleton == SAFE_1_4_1 || singleton == SAFE_L2_1_3_0
-                || singleton == SAFE_1_3_0,
-            "owner: Safe singleton is not a canonical Safe"
-        );
-        require(abi.decode(ret, (uint256)) >= 2, "owner: Safe threshold below 2");
-        (, bytes memory list) = p.owner.staticcall(abi.encodeWithSignature("getOwners()"));
-        address[] memory signers = abi.decode(list, (address[]));
-        for (uint256 i; i < signers.length; i++) {
-            require(signers[i] != p.deployer, "owner: the deployer is a Safe signer");
-            require(signers[i] != p.treasury, "owner: the treasury is a Safe signer");
-        }
-    }
-
     /// The treasury Safe: canonical singleton, at least two signatures, and neither the deployer nor the owner Safe
     /// among its signers.
-    function _checkSafeTreasury(Plan memory p) private view {
-        require(p.treasury.code.length > 0, "treasury: not a contract (use a Safe, or ALLOW_NON_SAFE_TREASURY)");
-        (bool ok, bytes memory ret) = p.treasury.staticcall(abi.encodeWithSignature("getThreshold()"));
-        require(ok && ret.length == 32, "treasury: not a Safe (use a Safe, or ALLOW_NON_SAFE_TREASURY)");
-        address singleton = _slotAddress(p.treasury, bytes32(0));
-        require(
-            singleton == SAFE_L2_1_4_1 || singleton == SAFE_1_4_1 || singleton == SAFE_L2_1_3_0
-                || singleton == SAFE_1_3_0,
-            "treasury: Safe singleton is not a canonical Safe"
-        );
-        require(abi.decode(ret, (uint256)) >= 2, "treasury: Safe threshold below 2");
-        (, bytes memory list) = p.treasury.staticcall(abi.encodeWithSignature("getOwners()"));
-        address[] memory signers = abi.decode(list, (address[]));
-        for (uint256 i; i < signers.length; i++) {
-            require(signers[i] != p.deployer, "treasury: the deployer is a Safe signer");
-        }
-    }
-
     /// v2 roles: all set, all distinct, none of them a party that must stay separate or a protocol/Uniswap contract.
     function _checkRoles(Plan memory p) private pure {
         address[3] memory r = [p.roles.lpCollector, p.roles.lpRecipient, p.roles.attester];
@@ -341,6 +334,56 @@ library DeployChecks {
             for (uint256 j = i + 1; j < 3; ++j) {
                 require(r[i] != r[j], "roles: LP_COLLECTOR, LP_RECIPIENT and ATTESTER must all differ");
             }
+        }
+    }
+
+    /// The guardian is a second party next to the owner: never the owner, the deployer or another role. It may be the
+    /// treasury (the approved choice on mainnet) and must be a contract (a Safe) unless the owner may be an EOA too.
+    /// The guardian (the Treasury Safe on mainnet) is a second party: never the owner, the deployer or another role,
+    /// a strict Safe, and with no signer in common with the owner Safe. LP_RECIPIENT must be a strict Safe too.
+    function _checkGuardian(Plan memory p, address[] memory ownerSigners) private view {
+        address g = p.roles.guardian;
+        require(g != address(0), "roles: GUARDIAN is the zero address");
+        require(!_isInfrastructure(g), "roles: GUARDIAN is a protocol or Uniswap contract");
+        require(g != p.owner && g != p.deployer, "roles: GUARDIAN must differ from the owner and the deployer");
+        require(
+            g != p.roles.lpCollector && g != p.roles.lpRecipient && g != p.roles.attester,
+            "roles: GUARDIAN must differ from LP_COLLECTOR, LP_RECIPIENT and ATTESTER"
+        );
+        require(
+            g != p.hook && g != p.factory && g != p.feeVault && g != p.socialVault,
+            "roles: GUARDIAN is a MOPSY contract"
+        );
+        if (p.allowNonSafeTreasury) return; // rehearsals only: the broadcast refuses every ALLOW_* override
+        address[] memory gs = _checkSafe(g, "guardian", p.deployer);
+        for (uint256 i; i < gs.length; i++) {
+            for (uint256 j; j < ownerSigners.length; j++) {
+                require(gs[i] != ownerSigners[j], "guardian: shares a signer with the owner Safe");
+            }
+        }
+        _checkSafe(p.roles.lpRecipient, "LP_RECIPIENT", p.deployer);
+    }
+
+    /// `a` is a canonical Safe 1.4.1 proxy on SafeL2 1.4.1 with threshold >= 2 of more signers than the threshold (one
+    /// lost signer can't lock it), no module, no guard, the canonical fallback handler, and the deployer not a signer.
+    function _checkSafe(address a, string memory label, address deployer) private view returns (address[] memory s) {
+        require(a.codehash == SAFE_PROXY_CODEHASH, string.concat(label, ": not a canonical Safe 1.4.1 proxy"));
+        require(
+            _slotAddress(a, bytes32(0)) == SAFE_L2_1_4_1, string.concat(label, ": Safe singleton is not SafeL2 1.4.1")
+        );
+        s = ISafeView(a).getOwners();
+        uint256 t = ISafeView(a).getThreshold();
+        require(t >= 2, string.concat(label, ": Safe threshold below 2"));
+        require(s.length > t, string.concat(label, ": losing one signer would lock the Safe"));
+        (address[] memory modules,) = ISafeView(a).getModulesPaginated(SAFE_SENTINEL, 1);
+        require(modules.length == 0, string.concat(label, ": Safe has a module"));
+        require(_slotAddress(a, SAFE_GUARD_SLOT) == address(0), string.concat(label, ": Safe has a guard"));
+        require(
+            _slotAddress(a, SAFE_FALLBACK_SLOT) == SAFE_FALLBACK_1_4_1,
+            string.concat(label, ": Safe fallback handler is not canonical 1.4.1")
+        );
+        for (uint256 i; i < s.length; i++) {
+            require(s[i] != deployer, string.concat(label, ": the deployer is a Safe signer"));
         }
     }
 
