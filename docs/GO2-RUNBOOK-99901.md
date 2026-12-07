@@ -77,3 +77,9 @@ Not in GO #2: real-wallet smoke tests and the keeper (GO #3), the public announc
   `https://modesenyapszn.vercel.app` (403 for the staged origin, 200 for the domain).
 - Firewall (Hobby: 1 rate-limit rule, 1M allowed requests included): "Upload rate limit", POST `/api/upload`, 5 per
   60 s per IP, fixed window, 429; published. Tested: 5 refused by the app (403), then 429 from the firewall.
+- Browser chain reads, with the staged origin added to the Alchemy allowlist for the test (Alchemy took about a
+  minute to apply it everywhere): explore reads the factory ("No launches yet", 0 launches); create, Bonding:
+  start 47.9628 HYPE and graduation 799.3797 HYPE (the on-chain reference, 50/3), HYPE $61.75 with both sources
+  agreeing; admin shows locker `0x7f2a…5231`, collector `0x31c2…f4b`, recipient Safe `0xeDDE…a60e`, owner Safe
+  `0x1373…0218`; claim shows GitHub sign-in, X off. No console errors after the allowlist settled. The staged origin
+  is to be removed from the allowlist after the test.
