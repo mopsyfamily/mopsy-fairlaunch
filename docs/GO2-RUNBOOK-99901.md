@@ -58,3 +58,22 @@ npx vercel@latest link --yes --project modesenyapszn --scope gonzlabs
 = `1`, remove `NEXT_PUBLIC_FACTORY`, redeploy. Emergency for claims: `pauseClaims` from either Safe.
 
 Not in GO #2: real-wallet smoke tests and the keeper (GO #3), the public announcement, X sign-in (deferred).
+
+## GO #2 run (2026-12-07, owner's GO; promotion not approved yet)
+
+- Source: clean `git archive` of `d2f26ee`, linked to `prj_Z9gtEr5tgJkWg4V14QT9QlbHAwW5`; the `.env.local` the link
+  writes was deleted before deploying.
+- Vercel env: Preview Upstash pair removed; Production `NEXT_PUBLIC_FACTORY` = v2, `MOPSY_RECORD`, `GITHUB_CLIENT_ID`,
+  `UPSTASH_REDIS_REST_URL` added; secrets added by the owner (`GITHUB_CLIENT_SECRET`, `UPSTASH_REDIS_REST_TOKEN`,
+  `SOCIAL_SESSION_SECRET` generated unseen, `ATTESTER_PRIVATE_KEY` via `ops/vercel-attester.ps1`, address matched);
+  `MOPSY_PRELAUNCH` removed from Production (kept on Preview). The CLI requires a named confirmation for each removal.
+- Staged build `dpl_9Bznx6UT5WzpD75RDE9U1pVKPbHy`, `https://modesenyapszn-ksap7bpj0-gonzlabs.vercel.app`
+  (`deploy --prod --skip-domain`): `check:env` ok, factory v2, attester `0x7A1D…126E`, record found. The domain still
+  serves `dpl_8ar2oFwBiN7dpUrKjvSN3CMBoqr3` (pre-launch).
+- Checks on the staged URL: every page 200 (404 for an unknown path); `/api/hype-usd` answers; `/api/social/session`
+  `ready, claims, github on, x off`; GitHub authorize redirect with the production client id, no scopes, PKCE, a
+  `__Host-` Secure HttpOnly state cookie; CSP, HSTS, X-Frame-Options DENY, nosniff, Referrer-Policy,
+  Permissions-Policy present. Browser chain reads fail there by design: the Alchemy key only allows
+  `https://modesenyapszn.vercel.app` (403 for the staged origin, 200 for the domain).
+- Firewall (Hobby: 1 rate-limit rule, 1M allowed requests included): "Upload rate limit", POST `/api/upload`, 5 per
+  60 s per IP, fixed window, 429; published. Tested: 5 refused by the app (403), then 429 from the firewall.
