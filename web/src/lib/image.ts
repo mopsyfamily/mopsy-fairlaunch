@@ -64,7 +64,7 @@ export class RateLimiter {
 }
 
 /** Where the app fetches IPFS images from. Any gateway works: the hash recorded at launch pins the content. */
-export const IPFS_GATEWAY = (process.env.NEXT_PUBLIC_IPFS_GATEWAY || "https://ipfs.io").replace(/\/$/, "");
+export const IPFS_GATEWAY = (process.env.NEXT_PUBLIC_IPFS_GATEWAY || "https://gateway.pinata.cloud").replace(/\/$/, "");
 export const ipfsUrl = (cid: string) => `${IPFS_GATEWAY}/ipfs/${cid}`;
 
 /**

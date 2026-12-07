@@ -21,9 +21,9 @@ const rpcOrigins = configured.every((o) => o.startsWith("https:")) ? [...configu
 // Token images come from an IPFS gateway. (HYPE/USD is read server-side by /api/hype-usd: no browser origin.)
 const ipfsGateway = (() => {
   try {
-    return new URL(process.env.NEXT_PUBLIC_IPFS_GATEWAY || "https://ipfs.io").origin;
+    return new URL(process.env.NEXT_PUBLIC_IPFS_GATEWAY || "https://gateway.pinata.cloud").origin;
   } catch {
-    return "https://ipfs.io";
+    return "https://gateway.pinata.cloud";
   }
 })();
 const csp = [

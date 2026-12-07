@@ -58,7 +58,7 @@ export default function Privacy() {
             To prevent abuse, the server counts uploads per IP address for one hour. It keeps this count in memory only
             and does not store it.
           </li>
-          <li>Token images are loaded in your browser from the ipfs.io gateway, which receives your IP address.</li>
+          <li>Token images are loaded in your browser from Pinata&apos;s public IPFS gateway, which receives your IP address.</li>
         </ul>
       </section>
 
