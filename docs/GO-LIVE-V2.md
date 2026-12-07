@@ -49,24 +49,26 @@ here has been done. Procedure details: [GO-LIVE.md](GO-LIVE.md) (order and comma
 
 ## 4. Website: production OAuth, Upstash, attester (GO #2, production change)
 
-- [ ] **GitHub OAuth app** for the production origin, callback `https://<site>/api/social/oauth/github/callback`.
+Done 2026-12-07: live on `https://modesenyapszn.vercel.app`; record in [GO2-RUNBOOK-99901.md](GO2-RUNBOOK-99901.md).
+
+- [x] **GitHub OAuth app** for the production origin, callback `https://<site>/api/social/oauth/github/callback`.
       X stays off (deferred).
-- [ ] **Upstash Redis** (or Vercel KV) connected to Production: `UPSTASH_REDIS_REST_URL` / `_TOKEN`. Without it the
+- [x] **Upstash Redis** (or Vercel KV) connected to Production: `UPSTASH_REDIS_REST_URL` / `_TOKEN`. Without it the
       build fails on Vercel; if it is unreachable, social routes answer 503 (fail closed).
-- [ ] **Secrets, Production only, never `NEXT_PUBLIC_`:** `SOCIAL_SESSION_SECRET` (48+ random bytes),
+- [x] **Secrets, Production only, never `NEXT_PUBLIC_`:** `SOCIAL_SESSION_SECRET` (48+ random bytes),
       `ATTESTER_PRIVATE_KEY` (its address = the vault's `ATTESTER`), `GITHUB_CLIENT_ID` / `_SECRET`, `PINATA_JWT`.
       The attester key is a hot key that decides who may claim: generate it fresh, store only in Vercel, plan rotation
       (`proposeAttester` + `acceptAttester` after 48 h, Owner Safe; the Treasury Safe can veto) and the emergency
       brake (`pauseClaims`, either Safe; only the Treasury Safe resumes).
-- [ ] `NEXT_PUBLIC_FACTORY` = the v2 factory; `NEXT_PUBLIC_RPC_URL` = the dedicated RPC.
-- [ ] `MOPSY_RECORD=../deployments/99901-v2.json` in Production (not secret): `check:env` defaults to the v1 record
+- [x] `NEXT_PUBLIC_FACTORY` = the v2 factory; `NEXT_PUBLIC_RPC_URL` = the dedicated RPC.
+- [x] `MOPSY_RECORD=../deployments/99901-v2.json` in Production (not secret): `check:env` defaults to the v1 record
       `deployments/99901.json` and refuses the v2 factory without it (checked 2026-12-07: with it, `ok: factory 0xfB8D…07FF`).
-- [ ] Deploy source: the v2 code is on PR #31 (`prep/v2-go-live`); `main` still has v1. Export the merged `main` (after
+- [x] Deploy source: the v2 code is on PR #31 (`prep/v2-go-live`); `main` still has v1. Export the merged `main` (after
       the merge GO) or that branch, never the working copy.
 - [ ] Round-trip on a preview with its own callback first (sign in, cancel, sign out then reuse cookie, one claim).
-- [ ] **GO:** remove `MOPSY_PRELAUNCH` from Production only, then `vercel deploy --prod` from a clean export;
+- [x] **GO:** remove `MOPSY_PRELAUNCH` from Production only, then `vercel deploy --prod` from a clean export;
       `check:env` must pass. Rollback: put `MOPSY_PRELAUNCH` back and redeploy.
-- [ ] Vercel Firewall rate limit on `/api/upload`; check security headers.
+- [x] Vercel Firewall rate limit on `/api/upload`; check security headers.
 
 ## 5. Real-wallet smoke tests on production (GO #3, small amounts, SENDS)
 

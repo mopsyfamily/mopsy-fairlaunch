@@ -85,3 +85,25 @@ Not in GO #2: real-wallet smoke tests and the keeper (GO #3), the public announc
   removed by the owner afterwards. Alchemy kept accepting it for over 12 minutes, then refused it: 29/30 at about
   10:56 UTC, 40 in a row by 10:58:31 UTC. Allowlist after that: only `modesenyapszn.vercel.app` (any scheme) accepted;
   other vercel.app names, subdomains, look-alike hosts and no Origin refused (403).
+
+## Promotion and production smoke checks (2026-12-07, owner's approval)
+
+`vercel promote` of `dpl_9Bznx6UT5WzpD75RDE9U1pVKPbHy`: `https://modesenyapszn.vercel.app` now serves it. No rollback
+needed; every check passed:
+
+- Pages 200 (404 for an unknown path), no pre-launch text; `/api/hype-usd` 200; `/api/social/session` ready, claims,
+  GitHub on, X off.
+- RPC reads in the browser on the domain: 10/10; create, Bonding: 47.9628 HYPE start, 799.3797 HYPE graduation; no
+  console errors.
+- Headers: CSP, HSTS (2 years, subdomains), X-Frame-Options DENY, nosniff, Referrer-Policy, Permissions-Policy.
+- GitHub OAuth: authorize with client `Ov23liEpWBYZGSsqCkGj`, callback on the domain, no scopes, PKCE; GitHub shows
+  "continue to MOPSY". Owner signed in (`@mopsyfamily`, id 363025742); the session API returns only provider, id and
+  login; the session cookie is not readable by page scripts; the claim page reads the vault (0 claimable).
+- Cancel (`error=access_denied`) lands on `/claim?error=cancelled`; a forged or mismatched state is refused
+  (`/claim?error=expired`).
+- Sign-out: session gone, and `mopsy-prod` holds 1 `mopsy:revoked:*` record (3,241 s left), which the store refuses on
+  reuse (`check:store`).
+- Upload firewall on the domain: 5 refused by the app, then 429.
+
+Not done (GO #3): real-wallet mainnet transactions, the keeper, any announcement. Eviction on `mopsy-prod` not yet
+confirmed off by the owner.
