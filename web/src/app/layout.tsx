@@ -21,8 +21,8 @@ const manrope = Manrope({ variable: "--font-manrope", subsets: ["latin"], weight
 const plexMono = IBM_Plex_Mono({ variable: "--font-plex-mono", subsets: ["latin"], weight: ["400", "500"], display: "swap" });
 
 export const metadata: Metadata = {
-  // Vercel's production domain at build time; never the unregistered mopsy.family.
-  metadataBase: new URL(`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL ?? "modesenyapszn.vercel.app"}`),
+  // Vercel's production domain at build time (its shortest custom domain, mopsy.family).
+  metadataBase: new URL(`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL ?? "mopsy.family"}`),
   title: { default: "MOPSY · Liquidity cast in metal", template: "%s · MOPSY" },
   description:
     "Launch a fixed-supply token straight into Uniswap v4 on Elysium. Liquidity locked forever, fees capped at 5%, every rule on chain.",

@@ -9,6 +9,12 @@
       "has": [{ "type": "host", "value": "www.mopsy.family" }],
       "destination": "https://mopsy.family/:path*",
       "permanent": true
+    },
+    {
+      "source": "/:path*",
+      "has": [{ "type": "host", "value": "modesenyapszn.vercel.app" }],
+      "destination": "https://mopsy.family/:path*",
+      "permanent": true
     }
   ]
 }
