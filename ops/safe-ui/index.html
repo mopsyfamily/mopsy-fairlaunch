@@ -40,13 +40,18 @@
   <div>Owner Safe ownership proof: <a href="/?safe=owner&amp;tx=proof&amp;step=approve1" data-pick="owner:approve1:proof">1: signer 1 approves</a> ·
     <a href="/?safe=owner&amp;tx=proof&amp;step=approve2" data-pick="owner:approve2:proof">2: signer 2 approves</a> ·
     <a href="/?safe=owner&amp;tx=proof&amp;step=execute" data-pick="owner:execute:proof">3: signer 1 executes</a></div>
+  <div>Owner Safe reference renewal (renewal.local.json): <a href="/?safe=owner&amp;tx=ref&amp;step=approve1" data-pick="owner:approve1:ref">1: signer 1 approves</a> ·
+    <a href="/?safe=owner&amp;tx=ref&amp;step=approve2" data-pick="owner:approve2:ref">2: signer 2 approves</a> ·
+    <a href="/?safe=owner&amp;tx=ref&amp;step=execute" data-pick="owner:execute:ref">3: signer 1 executes</a></div>
 </nav>
 <h1 id="title"></h1>
 <p class="note">Elysium mainnet (chain 99901), Safe 1.4.1, 2 of 3. This page never asks for a private key or seed phrase,
 and never sends anything on its own: MetaMask asks you to approve the single transaction. The test transaction is a
 call from the Safe to itself with no value and no data: it moves nothing and changes no setting, only the Safe nonce
 (0 to 1). The ownership proof has the Owner Safe make the first <code>setRefStartMcap</code> call on the MOPSY v2 factory
-($3,000 in WHYPE): only the owner can, and bonding launches need it. The Safe nonce goes from 1 to 2.</p>
+($3,000 in WHYPE): only the owner can, and bonding launches need it. The Safe nonce goes from 1 to 2. A reference
+renewal repeats that call with a new value (weekly, at least 24 h apart, at most 2x): the page checks a fresh HYPE/USD
+price from Hyperliquid and CoinGecko against it, again immediately before MetaMask opens.</p>
 
 <h2>1. The audited transaction (checked without a wallet)</h2>
 <table id="decoded"></table>
@@ -65,12 +70,14 @@ call from the Safe to itself with no value and no data: it moves nothing and cha
 <h2>4. Send (only after every check passes)</h2>
 <div class="box">
   <label><input type="checkbox" id="ok1" disabled> I compared the signer, the factory address and the data above with the runbook.</label>
+  <label id="ok3wrap" hidden><input type="checkbox" id="ok3" disabled> <span id="ok3text"></span></label>
   <label><input type="checkbox" id="ok2" disabled> I understand this sends one transaction on Elysium mainnet (<span id="action"></span>) and costs under 0.0005 HYPE.</label>
   <button id="send" disabled>Open MetaMask to sign and send</button>
 </div>
 <table id="result"></table>
 
 <script src="/ethers.umd.min.js"></script>
+<script src="/renewal.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

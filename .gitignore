@@ -49,3 +49,6 @@ deployments/rehearsal-*.json
 
 # Local QA evidence: real-wallet runs, test tokens, QA wallets, transaction hashes, screenshots. Never commit.
 qa-local/
+
+# Safe page: one reference renewal at a time, prepared locally (ops/safe-ui/prepare-renewal.mjs)
+ops/safe-ui/renewal.local.json
