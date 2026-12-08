@@ -56,7 +56,14 @@ const C = SAFES[KIND];
 // controls the factory. Safe nonce 1 (after the test at nonce 0). Values: docs/V2-ROLES-99901.md "Ownership proof".
 const MOPSY_FACTORY = "0xfB8DE533F6cc442803ff9C37187fc03cB15e07FF";
 const MOPSY_FACTORY_CODEHASH = "0xf9d6579f21518940ae924e57fb7f04d4ed11483cd0ce230380cc3d4f246fc0fa"; // deployments/99901-v2.json
-const REF = 47962780882035500000n; // 47.9627808820355 WHYPE
+// Reference renewals (?tx=ref): the values come from the local renewal.local.json (prepare-renewal.mjs), served as
+// window.RENEWAL. Nothing in it is trusted: the page recomputes the value, call, hash and payloads and checks them all.
+const R = window.RENEWAL ?? null;
+const TXKIND = KIND === "owner" && ["proof", "ref"].includes(q.get("tx")) ? q.get("tx") : "test";
+const REF = TXKIND === "ref" ? BigInt(R?.startMcap ?? 0) : 47962780882035500000n; // proof: 47.9627808820355 WHYPE
+const START_MCAP_USD = 3000; // web/src/lib/bonding.ts
+const MAX_DIVERGENCE = 0.02, MAX_DRIFT = 0.03, PRICE_MAX_AGE_S = 120; // sources agree; fresh price vs this value
+const MIN_REF = 10n ** 16n, MAX_REF = 10n ** 24n, REF_COOLDOWN = 86400n; // FairLaunchFactory constants
 const PROOF = {
   call: "0x9d8a2500000000000000000000000000000000000000000000000002999e0718319f63e0",
   safeTxHash: "0x538b8feb2aa518e1450872a07950e30a1847a8ecf7e4a4b02b977d0146f14a70",
@@ -64,9 +71,10 @@ const PROOF = {
   execData:
     "0x6a761202000000000000000000000000fb8de533f6cc442803ff9c37187fc03cb15e07ff0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000014000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001a000000000000000000000000000000000000000000000000000000000000000249d8a2500000000000000000000000000000000000000000000000002999e0718319f63e00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000820000000000000000000000001923cc2d10457e08584ae7ab3fb528304cdb6268000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000900c4dd49334548e63f5c7ddfb7f57d1fd97558b000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000",
 };
-const TXKIND = KIND === "owner" && q.get("tx") === "proof" ? "proof" : "test";
 const X = TXKIND === "proof"
   ? { name: "ownership proof", to: MOPSY_FACTORY, data: PROOF.call, nonce: 1n, safeTxHash: PROOF.safeTxHash, approveData: PROOF.approveData, execData: PROOF.execData }
+  : TXKIND === "ref"
+  ? { name: "reference renewal", to: MOPSY_FACTORY, data: R?.call ?? "0x", nonce: BigInt(R?.nonce ?? -1), safeTxHash: R?.safeTxHash ?? ethers.ZeroHash, approveData: R?.approveData ?? "0x", execData: R?.execData ?? "0x" }
   : { name: "test", to: C.safe, data: "0x", nonce: 0n, safeTxHash: C.safeTxHash, approveData: C.approveData, execData: C.execData };
 const { label: LABEL, owners: OWNERS, safe: SAFE } = C;
 const kindName = KIND === "owner" ? "owner" : "treasury";
@@ -93,6 +101,7 @@ const mopsyIface = new ethers.Interface([
   "function owner() view returns (address)",
   "function pendingOwner() view returns (address)",
   "function refStartMcap() view returns (uint256)",
+  "function refUpdatedAt() view returns (uint64)",
   "function launchCount() view returns (uint256)",
   "event RefStartMcapSet(uint256 startMcap)",
 ]);
@@ -136,6 +145,44 @@ function rows(table, list) {
   }));
 }
 const link = (path, text) => { const a = document.createElement("a"); a.href = EXPLORER + path; a.target = "_blank"; a.rel = "noopener noreferrer"; a.textContent = text; return a; };
+// $ -> WHYPE wei exactly as web/src/lib/bonding.ts startMcapQuote (15 significant digits of one float division).
+function startMcapQuote(quoteUsd) {
+  const [mantissa, e] = (START_MCAP_USD / quoteUsd).toExponential(14).split("e");
+  const digits = BigInt(mantissa.replace(".", "")), exp = Number(e) - 14 + 18;
+  return exp >= 0 ? digits * 10n ** BigInt(exp) : digits / 10n ** BigInt(-exp);
+}
+// web/src/lib/price.ts validateHypeUsd: both sources present and within 2%; Hyperliquid is the price used.
+function validatePrice(p) {
+  const good = (n) => typeof n === "number" && Number.isFinite(n) && n > 0;
+  if (!good(p?.hyperliquid) || !good(p?.coingecko)) return { ok: false };
+  const divergence = Math.abs(p.hyperliquid - p.coingecko) / Math.min(p.hyperliquid, p.coingecko);
+  return { ok: divergence <= MAX_DIVERGENCE, usd: p.hyperliquid, divergence };
+}
+// A fresh price from both sources (this server fetches it), and how far it has moved from the price in this renewal.
+async function priceRows() {
+  const p = await fetch("/price", { cache: "no-store" }).then((r) => r.json());
+  const v = validatePrice(p), age = (Date.now() - p.at) / 1000;
+  const implied = START_MCAP_USD / Number(ethers.formatEther(REF));
+  const drift = Math.abs(v.usd - implied) / implied;
+  return [
+    ["Fresh HYPE/USD: Hyperliquid / CoinGecko", "$" + p.hyperliquid + " / $" + p.coingecko + (v.divergence !== undefined ? " (" + (v.divergence * 100).toFixed(2) + "% apart, max 2%)" : ""), v.ok],
+    ["Fresh price age (max " + PRICE_MAX_AGE_S + " s)", age.toFixed(0) + " s", age >= -5 && age <= PRICE_MAX_AGE_S],
+    ["HYPE price this renewal uses ($3,000 / value)", "$" + implied.toFixed(4)],
+    ["Drift from the fresh price (max " + MAX_DRIFT * 100 + "%)", v.ok ? (drift * 100).toFixed(2) + "%" : "no valid fresh price", v.ok && drift <= MAX_DRIFT],
+  ];
+}
+// The renewal file against the fixed addresses, its own prepared price, and the value it claims.
+function checkRenewal() {
+  if (!R) return [["Renewal file (renewal.local.json)", "missing: run node prepare-renewal.mjs first", false]];
+  const v = validatePrice(R.price);
+  return [
+    ["Renewal file: chain / Safe / factory", R.chainId + " / " + R.safe + " / " + R.factory, BigInt(R.chainId) === CHAIN_ID && same(R.safe, SAFE) && same(R.factory, MOPSY_FACTORY)],
+    ["Prepared price: Hyperliquid / CoinGecko", "$" + R.price.hyperliquid + " / $" + R.price.coingecko + " at " + R.price.at + (v.divergence !== undefined ? " (" + (v.divergence * 100).toFixed(2) + "% apart)" : ""), v.ok && R.price.usdTarget === START_MCAP_USD],
+    ["Value = $3,000 / prepared price (recomputed here)", REF + " wei = " + ethers.formatEther(REF) + " WHYPE", v.ok && startMcapQuote(v.usd) === REF],
+    ["Within the factory bounds and 2x of the value it replaces", ethers.formatEther(BigInt(R.refBefore)) + " -> " + ethers.formatEther(REF) + " WHYPE",
+      REF >= MIN_REF && REF <= MAX_REF && REF <= BigInt(R.refBefore) * 2n && REF >= BigInt(R.refBefore) / 2n],
+  ];
+}
 const localSafeTxHash = () => ethers.TypedDataEncoder.hash({ chainId: CHAIN_ID, verifyingContract: SAFE }, SAFE_TX_TYPES, TEST_TX);
 
 // 1. Offline: decode the transaction data, check every field, re-encode and compare byte for byte.
@@ -161,14 +208,15 @@ function checkCreate() {
 function checkTestTx() {
   const h = localSafeTxHash();
   const out = [
-    TXKIND === "proof"
-      ? ["Safe transaction", "call " + TEST_TX.to + " (the MOPSY factory), value 0, operation 0 = CALL (not delegatecall)"]
+    ...(TXKIND === "ref" ? checkRenewal() : []),
+    TXKIND !== "test"
+      ? ["Safe transaction", "call " + TEST_TX.to + " (the MOPSY factory), value 0, operation 0 = CALL (not delegatecall)", same(TEST_TX.to, MOPSY_FACTORY)]
       : ["Safe transaction", "call " + TEST_TX.to + " (the Safe itself), value 0, data 0x (empty), operation 0 = CALL (not delegatecall)"],
     ["Gas / refund fields", "safeTxGas 0, baseGas 0, gasPrice 0, gasToken none, refundReceiver none (no refund)"],
     ["Safe nonce of this transaction", X.nonce.toString()],
     ["Safe transaction hash (EIP-712, computed here)", h, h === X.safeTxHash],
   ];
-  if (TXKIND === "proof") {
+  if (TXKIND !== "test") {
     const inner = mopsyIface.decodeFunctionData("setRefStartMcap", X.data);
     const reInner = mopsyIface.encodeFunctionData("setRefStartMcap", [REF]);
     out.push(["Call inside the Safe transaction", "setRefStartMcap(" + inner.startMcap + ") = " + ethers.formatEther(inner.startMcap) + " WHYPE", inner.startMcap === REF && reInner === X.data]);
@@ -197,8 +245,8 @@ function checkTestTx() {
 
 function resetSimulation(reason) {
   simulated = null;
-  $("ok1").checked = $("ok2").checked = false;
-  $("ok1").disabled = $("ok2").disabled = true;
+  $("ok1").checked = $("ok2").checked = $("ok3").checked = false;
+  $("ok1").disabled = $("ok2").disabled = $("ok3").disabled = true;
   $("send").disabled = true;
   if (reason) rows($("checks"), [["Checks", reason, null]]);
 }
@@ -247,11 +295,21 @@ async function factoryState(after = false) {
   const f = (fn, args = []) => provider.call({ to: MOPSY_FACTORY, data: mopsyIface.encodeFunctionData(fn, args) }).then((d) => mopsyIface.decodeFunctionResult(fn, d)[0]);
   const code = ethers.keccak256(await provider.getCode(MOPSY_FACTORY));
   const owner = await f("owner"), pending = await f("pendingOwner"), ref = await f("refStartMcap");
-  return [
+  const out = [
     ["MOPSY v2 factory code hash = deployments/99901-v2.json", code, code === MOPSY_FACTORY_CODEHASH],
     ["Factory owner", owner + " (the Owner Safe)", same(owner, SAFE)],
     ["Factory pending owner", pending + " (none)", pending === ZERO],
-    after ? ["refStartMcap now", ref.toString(), ref === REF] : ["refStartMcap before (first set: no cooldown or 2x limit)", ref.toString(), ref === 0n],
+  ];
+  if (after) out.push(["refStartMcap now", ref.toString(), ref === REF]);
+  else if (TXKIND === "proof") out.push(["refStartMcap before (first set: no cooldown or 2x limit)", ref.toString(), ref === 0n]);
+  else {
+    const updated = await f("refUpdatedAt"), now = BigInt((await provider.getBlock("latest")).timestamp);
+    out.push(
+      ["refStartMcap now = the value this renewal replaces", ref + " = " + ethers.formatEther(ref) + " WHYPE", ref.toString() === R.refBefore],
+      ["24 h cooldown over (latest block time)", "last set " + new Date(Number(updated) * 1000).toISOString() + ", ready " + new Date(Number(updated + REF_COOLDOWN) * 1000).toISOString() + ", block " + new Date(Number(now) * 1000).toISOString(), now >= updated + REF_COOLDOWN],
+      ["New value within 2x of the current one", ethers.formatEther(ref) + " -> " + ethers.formatEther(REF) + " WHYPE", REF <= ref * 2n && REF >= ref / 2n]);
+  }
+  return [...out,
     ["Factory launches", (await f("launchCount")).toString()],
   ];
 }
@@ -281,7 +339,8 @@ async function simulate() {
       out.push(...(await safeState(X.nonce)));
       const onchain = await safeCall("getTransactionHash", [TEST_TX.to, 0n, X.data, 0, 0n, 0n, 0n, ZERO, ZERO, X.nonce]);
       out.push(["Safe transaction hash (from the Safe itself)", onchain, onchain === X.safeTxHash]);
-      if (TXKIND === "proof") out.push(...(await factoryState()));
+      if (TXKIND !== "test") out.push(...(await factoryState()));
+      if (TXKIND === "ref") out.push(...(await priceRows()));
       const a1 = await approved(OWNERS[0]), a2 = await approved(OWNERS[1]);
       const mine = STEP === "approve2" ? a2 : a1;
       if (STEP === "execute") {
@@ -308,7 +367,7 @@ async function simulate() {
     rows($("checks"), out);
     if (out.every((r) => r[2] !== false)) {
       simulated = { limit };
-      $("ok1").disabled = $("ok2").disabled = false;
+      $("ok1").disabled = $("ok2").disabled = $("ok3").disabled = false;
     }
   } catch (e) {
     out.push(["Error", e.shortMessage ?? e.message, false]);
@@ -316,7 +375,7 @@ async function simulate() {
   }
 }
 
-function updateSend() { $("send").disabled = !(simulated && $("ok1").checked && $("ok2").checked) || sent; }
+function updateSend() { $("send").disabled = !(simulated && $("ok1").checked && $("ok2").checked && (TXKIND !== "ref" || $("ok3").checked)) || sent; }
 
 // 4. One transaction, exactly the audited bytes. MetaMask shows its own confirmation; nothing is sent without it.
 async function send() {
@@ -324,6 +383,10 @@ async function send() {
   if (!(await walletState())) return resetSimulation("Wallet changed. Run the checks again.");
   if (STEP === "create" && (await provider.getCode(SAFE)) !== "0x") return resetSimulation("The " + LABEL + " already exists. Nothing sent.");
   if (STEP !== "create" && (await safeCall("nonce")) !== X.nonce) return resetSimulation("The Safe nonce is no longer " + X.nonce + ". Nothing sent.");
+  if (TXKIND === "ref") { // immediately before MetaMask opens: the price, cooldown and current value once more
+    const again = [...(await factoryState()), ...(await priceRows())];
+    if (!again.every((r) => r[2] !== false)) { resetSimulation(); return rows($("checks"), [["Rechecked before signing: NOTHING SENT", "a check no longer passes; prepare a new renewal if the price moved", false], ...again]); }
+  }
   sent = true; $("send").disabled = true; $("simulate").disabled = true;
   rows($("result"), [["Status", "Waiting for your approval in MetaMask…", null]]);
   let hash;
@@ -346,7 +409,7 @@ async function send() {
       const events = r.logs.filter((l) => same(l.address, SAFE)).map((l) => { try { return safeIface.parseLog(l); } catch { return null; } }).filter(Boolean);
       const success = events.find((e) => e.name === "ExecutionSuccess");
       out.push(["ExecutionSuccess event for the Safe tx hash", success ? success.args.txHash : "missing", !!success && success.args.txHash === X.safeTxHash && success.args.payment === 0n]);
-      if (TXKIND === "proof") {
+      if (TXKIND !== "test") {
         const set = r.logs.filter((l) => same(l.address, MOPSY_FACTORY)).map((l) => { try { return mopsyIface.parseLog(l); } catch { return null; } }).filter(Boolean);
         out.push(["Factory event RefStartMcapSet: only the owner can cause it", set.map((e) => e.name + "(" + e.args.startMcap + ")").join("\n") || "missing",
           set.length === 1 && set[0].name === "RefStartMcapSet" && set[0].args.startMcap === REF]);
@@ -354,7 +417,7 @@ async function send() {
       out.push(["No ExecutionFailure event", events.some((e) => e.name === "ExecutionFailure") ? "FAILURE EVENT FOUND" : "none", !events.some((e) => e.name === "ExecutionFailure")]);
     }
     out.push(...(await safeState(STEP === "execute" ? X.nonce + 1n : X.nonce)));
-    if (TXKIND === "proof") out.push(...(await factoryState(STEP === "execute")));
+    if (TXKIND !== "test") out.push(...(await factoryState(STEP === "execute")));
   }
   rows($("result"), out);
 }
@@ -363,11 +426,13 @@ document.title = "MOPSY: " + S.title + " (Elysium 99901)";
 $("title").textContent = S.title;
 for (const el of document.querySelectorAll("[data-signer]")) el.textContent = S.signerLabel;
 $("action").textContent = S.title.toLowerCase();
-for (const a of document.querySelectorAll("[data-pick]")) if (a.dataset.pick === KIND + ":" + STEP + (TXKIND === "proof" ? ":proof" : "")) a.setAttribute("aria-current", "page");
+for (const a of document.querySelectorAll("[data-pick]")) if (a.dataset.pick === KIND + ":" + STEP + (TXKIND === "test" ? "" : ":" + TXKIND)) a.setAttribute("aria-current", "page");
 let offline;
-try { offline = STEP === "create" ? checkCreate() : checkTestTx(); } catch (e) { offline = [["Decode", e.message, false]]; }
+try { offline = TXKIND === "ref" && !R ? checkRenewal() : STEP === "create" ? checkCreate() : checkTestTx(); } catch (e) { offline = [["Decode", e.message, false]]; }
 offline.push(["Transaction: from", SIGNER + " (" + S.signerLabel + ")"], ["Transaction: to", S.to + (S.to === FACTORY ? " (SafeProxyFactory)" : " (the " + LABEL + ")")], ["Transaction: value", "0 HYPE"]);
-if (TXKIND === "proof" && STEP === "create") offline.push(["Step", "the ownership proof has no create step", false]);
+if (TXKIND !== "test" && STEP === "create") offline.push(["Step", "the " + X.name + " has no create step", false]);
+$("ok3wrap").hidden = TXKIND !== "ref" || !R;
+if (TXKIND === "ref" && R) $("ok3text").textContent = "I approve this renewal: refStartMcap " + ethers.formatEther(REF) + " WHYPE ($3,000 at HYPE $" + R.price.hyperliquid + ", " + R.price.at + "), Safe nonce " + R.nonce + ", Safe transaction hash " + R.safeTxHash + ".";
 rows($("decoded"), offline);
 $("payload").value = S.data;
 $("bytes").textContent = String((S.data.length - 2) / 2);
@@ -384,7 +449,7 @@ else {
     await walletState();
   };
   $("simulate").onclick = simulate;
-  $("ok1").onchange = $("ok2").onchange = updateSend;
+  $("ok1").onchange = $("ok2").onchange = $("ok3").onchange = updateSend;
   $("send").onclick = send;
   if (window.ethereum?.on) {
     window.ethereum.on("accountsChanged", () => { resetSimulation("Account changed. Run the checks again."); walletState(); });

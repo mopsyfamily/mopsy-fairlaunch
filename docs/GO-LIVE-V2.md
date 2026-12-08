@@ -47,6 +47,20 @@ here has been done. Procedure details: [GO-LIVE.md](GO-LIVE.md) (order and comma
       at least 24 h between updates. Put it on a calendar with a named signer quorum.
 - [ ] Every update reverts launches signed at the old value (the creator loses gas only), so update only when needed.
 
+**Weekly renewal on the local Safe page** (no code change per renewal; the renewal file stays local and git-ignored):
+
+1. `cd ops/safe-ui; npm ci; node prepare-renewal.mjs`. It reads the chain (chain ID, factory code hash and owner,
+   Safe owners/threshold/nonce, 24 h cooldown), takes a HYPE/USD price only when Hyperliquid and CoinGecko agree within
+   2%, converts $3,000 with the website's `startMcapQuote`, checks the bounds and the 2x limit, and has the Safe confirm
+   the transaction hash. It writes `renewal.local.json` and signs or sends nothing. The owner approves the printed value
+   and hash before anyone signs.
+2. `node server.mjs`, then `http://127.0.0.1:8787/?safe=owner&tx=ref&step=approve1` (signer 1), `approve2` (signer 2),
+   `execute` (signer 1). The page trusts nothing in the file: it recomputes the value from the file's price, the call,
+   the Safe transaction hash and the payloads, then checks the chain, the factory, the cooldown, the Safe nonce and a
+   fresh price (at most 120 s old, sources within 2%, at most 3% from the renewal's price). It checks the price, the
+   cooldown and the nonce again right before MetaMask opens, and asks each signer to approve the exact value and hash.
+3. If the price has moved more than 3%, rerun step 1 (a new hash, new approvals).
+
 ## 4. Website: production OAuth, Upstash, attester (GO #2, production change)
 
 Done 2026-12-07: live on `https://modesenyapszn.vercel.app`; record in [GO2-RUNBOOK-99901.md](GO2-RUNBOOK-99901.md).

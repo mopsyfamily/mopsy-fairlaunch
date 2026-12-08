@@ -1,7 +1,10 @@
-// Local-only server for the MOPSY Safe page (create + 2-of-3 test). Binds to 127.0.0.1 and serves exactly three files.
+// Local-only server for the MOPSY Safe page (create + 2-of-3 test, ownership proof, reference renewals). Binds to
+// 127.0.0.1 and serves three files, the local renewal (renewal.js) and a fresh HYPE/USD price (/price).
 import { createServer } from "node:http";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { fetchHypeSources } from "./price.mjs";
 
 const here = (p) => fileURLToPath(new URL(p, import.meta.url));
 const PORT = Number(process.env.PORT ?? 8787);
@@ -42,17 +45,42 @@ const files = {
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
   "/ethers.umd.min.js": ["node_modules/ethers/dist/ethers.umd.min.js", "text/javascript; charset=utf-8"],
 };
+// The renewal prepared by prepare-renewal.mjs (git-ignored, one per renewal). The page recomputes and checks it all.
+const RENEWAL = resolve(here("."), process.env.RENEWAL_FILE ?? "renewal.local.json");
+const TEST = /^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.TEST_RPC ?? "");
+// Fresh at every request (the page rechecks just before each signature); 10 s cache spares CoinGecko's rate limit.
+// TEST_PRICE="hl,cg" replaces the sources, and only next to a local TEST_RPC fork.
+let priceCache;
+async function price() {
+  if (TEST && process.env.TEST_PRICE) {
+    const [hyperliquid, coingecko] = process.env.TEST_PRICE.split(",").map(Number);
+    return { hyperliquid, coingecko, at: Date.now() };
+  }
+  if (!priceCache || Date.now() - priceCache.at > 10_000) priceCache = await fetchHypeSources();
+  return priceCache;
+}
 const headers = {
-  // The page makes no network requests itself (MetaMask does). TEST_RPC only opens a local fork for testing.
-  "Content-Security-Policy": `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ${/^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.TEST_RPC ?? "") ? process.env.TEST_RPC : "'none'"}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+  // The page's own requests: /price on this server only (MetaMask reads the chain). TEST_RPC opens a local fork for tests.
+  "Content-Security-Policy": `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'${TEST ? " " + process.env.TEST_RPC : ""}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
   "X-Content-Type-Options": "nosniff",
   "Cache-Control": "no-store",
 };
 
-createServer((req, res) => {
-  const f = files[new URL(req.url, "http://x").pathname];
-  if (!f || req.method !== "GET") return res.writeHead(404, headers).end("not found");
+createServer(async (req, res) => {
+  const path = new URL(req.url, "http://x").pathname;
+  if (req.method !== "GET") return res.writeHead(404, headers).end("not found");
+  if (path === "/price") {
+    return res.writeHead(200, { ...headers, "Content-Type": "application/json" }).end(JSON.stringify(await price()));
+  }
+  if (path === "/renewal.js") {
+    const r = existsSync(RENEWAL) ? JSON.parse(readFileSync(RENEWAL, "utf8")) : null; // JSON.stringify: data, never code
+    return res.writeHead(200, { ...headers, "Content-Type": "text/javascript; charset=utf-8" }).end(`window.RENEWAL = ${JSON.stringify(r)};`);
+  }
+  const f = files[path];
+  if (!f) return res.writeHead(404, headers).end("not found");
   res.writeHead(200, { ...headers, "Content-Type": f[1] }).end(readFileSync(here(f[0])));
 }).listen(PORT, "127.0.0.1", () => {
   console.log(`Safe creation page (all 9 payloads match the runbooks): http://127.0.0.1:${PORT}/?safe=owner&step=approve1`);
+  const r = existsSync(RENEWAL) && JSON.parse(readFileSync(RENEWAL, "utf8"));
+  if (r) console.log(`Reference renewal ${r.startMcap} wei at Safe nonce ${r.nonce} (${r.safeTxHash}): http://127.0.0.1:${PORT}/?safe=owner&tx=ref&step=approve1`);
 });
