@@ -8,7 +8,8 @@ import { BaseError, UnauthorizedProviderError, UserRejectedRequestError, type Ad
 import { bondingCurveAbi, fairLaunchFactoryAbi } from "./abi";
 import { GRADUATED, TRADING, saleProgress, salePrice, type Sale } from "./bonding";
 import { erc20Abi, stateViewAbi } from "./external";
-import { FACTORY, QUOTE_CANDIDATES, V4 } from "./chain";
+import { FACTORY, QUOTE_CANDIDATES, V4, chain } from "./chain";
+import { hiddenFromDiscovery, isHiddenFromDiscovery } from "./discovery";
 import { priceFromSqrt, type Launch } from "./mopsy";
 
 const factory = FACTORY ? ({ address: FACTORY, abi: fairLaunchFactoryAbi } as const) : undefined;
@@ -226,6 +227,18 @@ export function useAllLaunches(limit?: number) {
   const ids = Array.from({ length: k }, (_, i) => n - 1 - i);
   const r = useLaunchRows(ids);
   return { ...r, deployed: p.deployed, isLoading: p.isLoading || r.isLoading, error: p.error ?? r.error };
+}
+
+/** Launches for public discovery (Explore, landing): useAllLaunches without the QA launches in discovery.ts. Holdings,
+ * claims and token pages keep using useAllLaunches, so those launches stay reachable there. */
+export function usePublicLaunches(limit?: number) {
+  const hidden = hiddenFromDiscovery(chain.id).length;
+  const all = useAllLaunches(limit === undefined ? undefined : limit + hidden);
+  const rows = useMemo(() => {
+    const kept = all.rows.filter((r) => !isHiddenFromDiscovery(chain.id, r.launch.token));
+    return limit === undefined ? kept : kept.slice(0, limit);
+  }, [all.rows, limit]);
+  return { ...all, rows };
 }
 
 /** Quote assets the factory currently accepts, with on-chain symbol and decimals. */

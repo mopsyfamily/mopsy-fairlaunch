@@ -7,7 +7,7 @@ import { useGSAP } from "@gsap/react";
 import { LaunchCard } from "@/components/LaunchCard";
 import { LaunchTable } from "@/components/LaunchTable";
 import { NotDeployed, Notice, PageHead, Segmented, Select, Skeleton } from "@/components/ui";
-import { launchMode, useAllLaunches } from "@/lib/hooks";
+import { launchMode, usePublicLaunches } from "@/lib/hooks";
 
 type Sort = "new" | "old" | "fdv" | "price" | "fee";
 const SORTS = [
@@ -21,7 +21,7 @@ const SORTS = [
 const PAGE = 24;
 
 export default function ExploreList() {
-  const { rows, deployed, isLoading, error } = useAllLaunches();
+  const { rows, deployed, isLoading, error } = usePublicLaunches();
   const [q, setQ] = useState("");
   const [mode, setMode] = useState<"all" | "direct" | "curve" | "graduated">("all");
   const [sort, setSort] = useState<Sort>("new");
@@ -89,7 +89,7 @@ export default function ExploreList() {
     <Skeleton rows={4} />
   ) : rows.length === 0 ? (
     <Notice title="No launches yet.">
-      The factory is live and nothing has launched.{" "}
+      The factory is live.{" "}
       <Link className="link text-text" href="/create">
         Create the first one
       </Link>
