@@ -262,16 +262,31 @@ git log --all --name-only --format= | Sort-Object -Unique | Select-String -Patte
   - no page renders a transaction button except Create's draft form, whose launch button stays disabled; even with a wallet connected, nothing else has an input;
   - every route sends the security headers, and unknown routes return 404.
 
-  The `www` redirect lives in `vercel.json`, so only Vercel applies it; check it after the first deploy:
+  The `www` and legacy-host redirects live in `vercel.json`, so only Vercel applies them. Their source is
+  `/:path(.*)`: the earlier `/:path*` never matched the bare root, so `https://www.mopsy.family/` served the page
+  (fixed 2026-12-10). Check the root and a deep path on both hosts after each deploy:
   ```powershell
-  curl.exe -sI https://www.mopsy.family/explore   # expect 308 to https://mopsy.family/explore
+  foreach ($h in 'www.mopsy.family','modesenyapszn.vercel.app') { foreach ($p in '/','/explore?x=1') { curl.exe -s -o NUL -w "$h$p %{http_code} %{redirect_url}`n" "https://$h$p" } }   # expect 308 to https://mopsy.family/...
   ```
 
 **After each production deploy:**
 ```powershell
-curl.exe -sI https://modesenyapszn.vercel.app/ | Select-String "content-security-policy|strict-transport|x-frame|cross-origin-opener"
+curl.exe -sI https://mopsy.family/ | Select-String "content-security-policy|strict-transport|x-frame|cross-origin-opener"
 ```
 Then open the site with the console open: no `Content-Security-Policy` errors, the 3D scene renders, and "Connect wallet" works.
+
+**Browser RPC key.** `NEXT_PUBLIC_RPC_URL` is an Alchemy key with an origin allowlist (checked 2026-12-10 by sending
+`eth_blockNumber` with different `Origin` headers): `mopsy.family` and `modesenyapszn.vercel.app` are answered; `www.mopsy.family`,
+any other origin and requests with no `Origin` get 403. The keeper uses its own server key, so this allowlist can't affect it.
+Optional tightening in the Alchemy dashboard: drop `modesenyapszn.vercel.app`, which now only redirects.
+
+**Production deployments (newest first).** Deploy from a `git archive` of the merged commit with the project link copied
+in (`.vercel/project.json`), then `npx vercel@68.0.0 --scope gonzlabs deploy --prod`. To roll back:
+`npx vercel@68.0.0 --scope gonzlabs promote <previous deployment URL>`.
+
+| Date (UTC) | Commit | Deployment | Rollback target | QA |
+|---|---|---|---|---|
+| 2026-12-09 22:12 | `ddbc997` (PR #40, V2 frontend refresh) | `dpl_FthEFwTsxiwLbW5hoPFQmwJrmGts` (`modesenyapszn-pcfisxf1o-gonzlabs.vercel.app`) | `dpl_5tAxqGvTjTtCEaZk5azYaQ1Qu7fe` (`modesenyapszn-2l24tvz87-gonzlabs.vercel.app`) | CI 6/6; `check:env` ok (mainnet factory and hook, 2 launches); e2e on a local fork 81 passed, 0 failed, 7 opt-in skipped; wallet QA on a mainnet fork 19/19, nothing broadcast; live: every route 200 (`/launches` 307 to Portfolio), 0 overflow and 0 page errors at 390/1280/1440/1920 and reduced motion, read-only connected wallet 12/12 (no sign or send request) |
 
 ## H. Mainnet requirements (owner inputs and decisions)
 
@@ -279,7 +294,7 @@ The code can't produce any of these; each is an input or a decision from the tea
 
 | Requirement | What is needed | Where it is used | Status |
 |---|---|---|---|
-| RPC provider | A dedicated Elysium (chain 99901) HTTPS endpoint sized for the site's traffic, API key restricted to `https://modesenyapszn.vercel.app` (and any later domain). A second provider is optional; the public RPC is always the last fallback | `NEXT_PUBLIC_RPC_URL`; the CSP follows it automatically | missing |
+| RPC provider | A dedicated Elysium (chain 99901) HTTPS endpoint sized for the site's traffic, API key restricted by origin to `https://mopsy.family` (see "Browser RPC key" above). A second provider is optional; the public RPC is always the last fallback | `NEXT_PUBLIC_RPC_URL`; the CSP follows it automatically | done: Alchemy, origin-restricted (2026-12-10) |
 | Owner multisig | A deployed multisig on Elysium, signers and threshold confirmed. It can only enable or disable quote assets for future launches | `OWNER`; B1 refuses an EOA owner | missing |
 | Treasury | Safe receiving the 0.4% protocol fee via the ProtocolFeeVault, immutably; different from owner and deployer | `TREASURY` | missing |
 | Image pinning | Pinata **scoped** API key (JWT) with only the `pinFileToIPFS` permission, stored as a Vercel **Production** secret, never `NEXT_PUBLIC_` (see "Image uploads" below) | `PINATA_JWT` | missing |
