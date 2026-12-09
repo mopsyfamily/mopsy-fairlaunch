@@ -69,3 +69,16 @@ test("quoteBuy / quoteSell match BondingCurve's fee rules: fee on what is spent,
   assert.equal(saleProgress(sale), 0);
   assert.equal(saleProgress({ ...sale, state: GRADUATED }), 1);
 });
+
+test("live progress to graduation is not the share of supply sold: graduation sells ≈80.3%", async () => {
+  const { gradSupplyShare, saleProgress, supplySold, TRADING } = await import("../src/lib/bonding.ts");
+  const curve = init(S, 50n * 10n ** 18n);
+  const sale = (t) => ({ curve, q: curve.q0, t, supply: S, launchId: 0n, poolId: "0x", buyFeeBps: 100, sellFeeBps: 100, state: TRADING });
+  assert.ok(Math.abs(gradSupplyShare(sale(curve.t0)) - 0.803245) < 1e-6, "≈80.3% of supply at graduation, for every launch");
+  assert.equal(supplySold(sale(curve.t0)), 0);
+  assert.equal(saleProgress(sale(curve.t0)), 0);
+  // Halfway to graduation is ≈40.2% of supply sold, not 50%.
+  const half = curve.t0 - (curve.t0 - curve.tGrad) / 2n;
+  assert.ok(Math.abs(saleProgress(sale(half)) - 0.5) < 1e-5);
+  assert.ok(Math.abs(supplySold(sale(half)) - 0.401622) < 1e-6);
+});

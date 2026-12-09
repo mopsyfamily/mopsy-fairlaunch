@@ -11,7 +11,7 @@ import { injectWallet } from "./wallet";
 test.skip(!process.env.E2E_PRELAUNCH, "only against a pre-launch build (E2E_PRELAUNCH=1)");
 
 const LEGAL = ["/terms", "/privacy"];
-const ROUTES = ["/", "/explore", "/create", "/launches", "/portfolio", "/terms", "/privacy", "/token/0xbA876237B0F021A6c6D852d6c26E107997cC5E81"];
+const ROUTES = ["/", "/explore", "/create", "/portfolio", "/portfolio?tab=launches", "/claim", "/terms", "/privacy", "/token/0xbA876237B0F021A6c6D852d6c26E107997cC5E81"];
 const SIZES = [
   { name: "phone", width: 375, height: 812 },
   { name: "tablet", width: 768, height: 1024 },

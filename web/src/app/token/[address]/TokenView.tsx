@@ -20,11 +20,11 @@ import { TokenLinksView } from "@/components/TokenLinks";
 import { strictReads, useLaunchIdOf, useLaunchRows, useChainNow, useProtocol, type LaunchRow, useWrite } from "@/lib/hooks";
 import { date, fmt, fmtNum, pct } from "@/lib/mopsy";
 import { RewardRules } from "@/components/RewardRules";
-import { DESTINATION_LABEL, routeOf } from "@/lib/economics";
+import { destinationName, routeOf } from "@/lib/economics";
 import { accountLabel } from "@/lib/social";
 import Trade from "./Trade";
 import CurveTrade from "./CurveTrade";
-import { GRADUATED, PENDING, saleProgress, salePrice } from "@/lib/bonding";
+import { GRADUATED, PENDING, gradSupplyShare, saleProgress, salePrice, supplySold } from "@/lib/bonding";
 
 type Schedule = { token: Address; beneficiary: Address; total: bigint; released: bigint; start: bigint; cliff: bigint; end: bigint };
 
@@ -187,8 +187,6 @@ function Launched({
 
   const intact = lockedLiq !== undefined && liveLiq !== undefined && liveLiq >= lockedLiq;
   const info = meta.data?.links;
-  const grad = info?.graduation;
-  const fdvUsd = row.fdv !== undefined && hypeUsd ? row.fdv * hypeUsd : undefined;
 
   return (
     <article ref={root} className="pt-36 md:pt-44">
@@ -215,25 +213,23 @@ function Launched({
             fig
             label="Buy / sell fee"
             value={`${pct(l.buyFeeBps)} / ${pct(l.sellFeeBps)}`}
-            note={`${onCurve ? "No pool fee on the curve (1% to MOPSY after graduation)" : "+1% pool fee to MOPSY"} · 0.4% to MOPSY · the rest: ${routeOf(l.rewardBps, l.shareBps).map((x) => `${DESTINATION_LABEL[x.destination].toLowerCase()} ${pct(x.bps)}`).join(", ")}`}
+            note={`0.4% to MOPSY, the rest to ${routeOf(l.rewardBps, l.shareBps).map((x) => `${destinationName(x.destination, l.shareKind).replace(/^(Holder|Creator|Recipient)/, (w) => w.toLowerCase())} ${pct(x.bps)}`).join(", ")} · ${onCurve ? "no pool fee on the curve" : "plus the pool's 1% to MOPSY"}`}
           />
           {onCurve ? (
             <Figure
               fig
-              label="Curve"
+              label="To graduation"
               value={sale ? `${(saleProgress(sale) * 100).toFixed(1)}%` : "…"}
-              note={sale?.state === PENDING ? "sold out: graduation pending" : "of the curve sold; graduates into a locked Uniswap v4 pool at 100%"}
+              note={
+                sale?.state === PENDING
+                  ? "sold out: graduation pending"
+                  : sale
+                    ? `${(supplySold(sale) * 100).toFixed(1)}% of supply sold · graduates at ≈${(gradSupplyShare(sale) * 100).toFixed(1)}%`
+                    : undefined
+              }
             />
           ) : (
             <Figure fig label="Liquidity" value={l.bonding ? "Full range" : pct(l.liquidityBps)} note={l.bonding ? "graduated from the curve, locked forever" : "of supply, locked forever"} />
-          )}
-          {grad && !l.bonding && (
-            <Figure
-              fig
-              label="Graduation"
-              value={fdvUsd !== undefined ? `${Math.min(100, (fdvUsd / grad.targetUsd) * 100).toFixed(1)}%` : "…"}
-              note={`of the $${grad.targetUsd.toLocaleString("en-US")} FDV milestone${fdvUsd !== undefined ? ` · now $${Math.round(fdvUsd).toLocaleString("en-US")}` : ""}. A milestone: nothing migrates or unlocks.`}
-            />
           )}
         </dl>
       </header>
@@ -248,15 +244,15 @@ function Launched({
             <Panel kicker="Bonding curve" title={sale.state === PENDING ? "Sold out. Graduating." : "Trading on the curve."}>
               <p className="max-w-[60ch] text-[14.5px] text-text-2">
                 The whole supply started on the MOPSY bonding curve. Each buy raises the price and each sell lowers it, along one fixed curve.
-                When about 80.3% of the supply is sold, the market cap is 50/3 of the start, and the buy that gets there graduates the
-                launch. It opens the Uniswap v4 pool at the curve&apos;s last price, with everything the curve raised and the rest of the
-                supply, in one full-range position locked forever. Trading fees on the curve are the same as in the pool. The 1% pool fee
-                only starts after graduation.
+                Graduation comes when about 80.3% of the supply has sold: the market cap is then 50/3 of the start, and the buy that gets
+                there opens the Uniswap v4 pool at the curve&apos;s last price, with everything the curve raised and the rest of the supply,
+                in one full-range position locked forever. The bar shows the live progress toward that point. This launch&apos;s fee tiers
+                apply on the curve and in the pool; the pool&apos;s 1% fee only starts after graduation.
               </p>
               <div
                 className="mt-6 h-2 overflow-hidden rounded-full bg-white/10"
                 role="progressbar"
-                aria-label="Curve sold"
+                aria-label="Progress to graduation"
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={Math.round(saleProgress(sale) * 100)}
@@ -379,7 +375,7 @@ function Launched({
               {(
                 [
                   ["Creator", <Addr key="c" a={l.creator} full />],
-                  ["Fee split (after 0.4% to MOPSY)", routeOf(l.rewardBps, l.shareBps).map((x) => `${DESTINATION_LABEL[x.destination]} ${pct(x.bps)}`).join(" · ")],
+                  ["Fee split (after 0.4% to MOPSY)", routeOf(l.rewardBps, l.shareBps).map((x) => `${destinationName(x.destination, l.shareKind)} ${pct(x.bps)}`).join(" · ")],
                   ["Creator wallet", <Addr key="f" a={l.feeRecipient} full />],
                   ...(l.shareBps > 0
                     ? l.shareKind > 0

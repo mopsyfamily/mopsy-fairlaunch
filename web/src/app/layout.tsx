@@ -25,7 +25,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL ?? "mopsy.family"}`),
   title: { default: "MOPSY · Liquidity cast in metal", template: "%s · MOPSY" },
   description:
-    "Launch a fixed-supply token straight into Uniswap v4 on Elysium. Liquidity locked forever, fees capped at 5%, every rule on chain.",
+    "Launch a fixed-supply token on Elysium, straight into a Uniswap v4 pool or on a bonding curve that graduates into one. Liquidity locked forever, fees fixed at launch, every rule on chain.",
 };
 
 export const viewport: Viewport = { themeColor: "#050506" };

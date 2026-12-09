@@ -3,21 +3,15 @@
 import Link from "next/link";
 import { useAccount } from "wagmi";
 import { LaunchCard } from "@/components/LaunchCard";
-import { NotDeployed, Notice, PageHead, Skeleton } from "@/components/ui";
+import { NotDeployed, Notice, Skeleton } from "@/components/ui";
 import { ConnectButton } from "@/components/Wallet";
 import { useAllLaunches } from "@/lib/hooks";
 
+/** Rendered inside /portfolio, under its shared header and tabs. */
 export default function MyLaunches() {
   const { address } = useAccount();
   const { rows, deployed, isLoading, error } = useAllLaunches();
 
-  const head = (
-    <PageHead kicker="My launches" title="What you started." dek="Launches created by the connected wallet, and launches that send their fees to it.">
-      <Link href="/create" className="btn btn-primary">
-        Create a launch
-      </Link>
-    </PageHead>
-  );
 
   let body: React.ReactNode;
   if (!deployed) body = <NotDeployed />;
@@ -85,7 +79,6 @@ export default function MyLaunches() {
 
   return (
     <>
-      {head}
       {body}
     </>
   );

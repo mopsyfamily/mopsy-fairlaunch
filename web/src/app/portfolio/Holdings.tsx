@@ -3,7 +3,7 @@
 import Link from "next/link";
 import type { Address } from "viem";
 import { useAccount, useReadContracts } from "wagmi";
-import { Figure, NotDeployed, Notice, PageHead, Skeleton, TxButton } from "@/components/ui";
+import { Figure, NotDeployed, Notice, Skeleton, TxButton } from "@/components/ui";
 import { ConnectButton } from "@/components/Wallet";
 import { launchTokenAbi, vestingVaultAbi } from "@/lib/abi";
 import { strictReads, useAllLaunches, useChainNow, useProtocol, useWrite } from "@/lib/hooks";
@@ -12,6 +12,7 @@ import { chain } from "@/lib/chain";
 
 type Schedule = { token: Address; beneficiary: Address; total: bigint; released: bigint; start: bigint; cliff: bigint; end: bigint };
 
+/** Rendered inside /portfolio, under its shared header and tabs. */
 export default function Holdings() {
   const { address } = useAccount();
   const { vault } = useProtocol();
@@ -39,25 +40,16 @@ export default function Holdings() {
     query: { enabled: !!vault && !!address && n > 0, select: strictReads },
   });
 
-  const head = (
-    <PageHead
-      kicker="Portfolio"
-      title="What you hold."
-      dek="Balances in MOPSY launches, valued at each pool's live price, holder rewards waiting to be claimed, and anything vesting to you."
-    />
-  );
 
   if (!deployed)
     return (
       <>
-        {head}
         <NotDeployed />
       </>
     );
   if (!address)
     return (
       <>
-        {head}
         <Notice title="Connect a wallet to see your portfolio.">
           <div className="mt-5">
             <ConnectButton />
@@ -69,7 +61,6 @@ export default function Holdings() {
   if (readError)
     return (
       <>
-        {head}
         <Notice title="The ledger could not be read." tone="error">
           {readError.message.split("\n")[0]}. Retrying automatically.
         </Notice>
@@ -79,7 +70,6 @@ export default function Holdings() {
   if (isLoading || pos.isLoading || (rows.length > 0 && !pos.data))
     return (
       <>
-        {head}
         <Skeleton rows={3} />
       </>
     );
@@ -109,7 +99,6 @@ export default function Holdings() {
 
   return (
     <>
-      {head}
       {held.length > 0 && (
         <dl className="glass mb-10 grid gap-8 rounded-[28px] p-7 sm:grid-cols-2 lg:grid-cols-4">
           <Figure label="Positions" value={held.length} note={`${mine.length} vesting schedule${mine.length === 1 ? "" : "s"}`} />

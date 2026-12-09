@@ -209,7 +209,7 @@ function Account({ session, onSignOut }: { session: NonNullable<SessionInfo["ses
         )}
         <div className="mt-6 grid gap-3">
           {paused ? (
-            <Notice title="Claims are paused.">The MOPSY Safe paused claims. Balances keep accruing and stay yours; claim once they resume.</Notice>
+            <Notice title="Claims are paused.">Claims are on hold for now. Balances keep accruing and stay yours; claim once they resume.</Notice>
           ) : !address ? (
             <div>
               <p className="mb-3 text-[13.5px] text-text-2">Connect the wallet the fees should go to.</p>
@@ -223,7 +223,7 @@ function Account({ session, onSignOut }: { session: NonNullable<SessionInfo["ses
               </p>
               {limited && (
                 <Notice title={payableNow === 0n ? "The 24-hour payout limit is reached." : "This claim pays part of your balance."}>
-                  To limit the damage of a leaked signing key, the vault pays out at most 20% of what it owes all accounts in any 24 hours.{" "}
+                  To limit the damage of a leaked signing key, the vault pays out at most 20% of what it owes all accounts in any 24 hours (or 10 WHYPE, if that is more).{" "}
                   {payableNow === 0n
                     ? "Your balance stays yours; claim again later."
                     : `A claim now pays ${fmt(payableNow!, 18, 6)} WHYPE; the rest stays yours to claim in a later transaction.`}

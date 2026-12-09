@@ -7,7 +7,7 @@ import { useGSAP } from "@gsap/react";
 import { LaunchCard } from "@/components/LaunchCard";
 import { LaunchTable } from "@/components/LaunchTable";
 import { NotDeployed, Notice, PageHead, Segmented, Select, Skeleton } from "@/components/ui";
-import { useAllLaunches } from "@/lib/hooks";
+import { launchMode, useAllLaunches } from "@/lib/hooks";
 
 type Sort = "new" | "old" | "fdv" | "price" | "fee";
 const SORTS = [
@@ -23,13 +23,12 @@ const PAGE = 24;
 export default function ExploreList() {
   const { rows, deployed, isLoading, error } = useAllLaunches();
   const [q, setQ] = useState("");
-  const [quote, setQuote] = useState("all");
-  const [mode, setMode] = useState<"all" | "fair" | "flex">("all");
+  const [mode, setMode] = useState<"all" | "direct" | "curve" | "graduated">("all");
   const [sort, setSort] = useState<Sort>("new");
   const [view, setView] = useState<"cards" | "table">("cards");
   // Render a page at a time: a thousand glass cards is a heavy DOM and a long entrance animation.
   const [limit, setLimit] = useState(PAGE);
-  const filters = `${q}|${quote}|${mode}|${sort}|${view}`;
+  const filters = `${q}|${mode}|${sort}|${view}`;
   const [seen, setSeen] = useState(filters);
   if (seen !== filters) {
     setSeen(filters); // new filters start again from the first page
@@ -37,7 +36,6 @@ export default function ExploreList() {
   }
   const list = useRef<HTMLDivElement>(null);
 
-  const quotes = useMemo(() => [...new Set(rows.map((r) => r.quoteSymbol).filter(Boolean))] as string[], [rows]);
   const shown = useMemo(() => {
     const needle = q.trim().toLowerCase();
     const out = rows.filter((r) => {
@@ -46,7 +44,9 @@ export default function ExploreList() {
         r.name?.toLowerCase().includes(needle) ||
         r.symbol?.toLowerCase().includes(needle) ||
         r.launch.token.toLowerCase() === needle;
-      return hit && (mode === "all" || (mode === "fair") === (r.launch.initialBuyTokens === 0n)) && (quote === "all" || r.quoteSymbol === quote);
+      const m = launchMode(r);
+      const modeHit = mode === "all" || (mode === "direct" ? m === "Direct" : mode === "curve" ? m === "Bonding" || m === "Graduating" : m === "Graduated");
+      return hit && modeHit;
     });
     const by: Record<Sort, (a: (typeof out)[number], b: (typeof out)[number]) => number> = {
       new: (a, b) => b.id - a.id,
@@ -56,7 +56,7 @@ export default function ExploreList() {
       fee: (a, b) => a.launch.buyFeeBps + a.launch.sellFeeBps - (b.launch.buyFeeBps + b.launch.sellFeeBps),
     };
     return out.sort(by[sort]);
-  }, [rows, q, mode, quote, sort]);
+  }, [rows, q, mode, sort]);
 
   const visible = shown.slice(0, limit);
 
@@ -76,7 +76,7 @@ export default function ExploreList() {
         },
       });
     },
-    { scope: list, dependencies: [view, mode, quote, sort, Math.min(limit, shown.length)] },
+    { scope: list, dependencies: [view, mode, sort, Math.min(limit, shown.length)] },
   );
 
   const body = !deployed ? (
@@ -116,12 +116,12 @@ export default function ExploreList() {
       <PageHead
         kicker="Explore"
         title="Every launch, on the record."
-        dek="Read straight from the MOPSY factory on Elysium. Prices come from each pool's live state; nothing is cached, ranked or curated."
+        dek="Read straight from the MOPSY factory on Elysium. Prices come live from each pool or curve; nothing is cached, ranked or curated."
       />
 
       {/* No filters before the factory exists: there is nothing to search. */}
       {deployed && (
-        <div className="glass relative z-10 mb-8 grid gap-4 rounded-[24px] p-4 sm:p-5 lg:grid-cols-[1.6fr_1fr_1fr_auto] lg:items-end">
+        <div className="glass relative z-10 mb-8 grid gap-4 rounded-[24px] p-4 sm:p-5 lg:grid-cols-[1.6fr_1fr_auto] lg:items-end">
           <label className="block">
             <span className="label">Search</span>
             <input
@@ -132,22 +132,17 @@ export default function ExploreList() {
               onChange={(e) => setQ(e.target.value)}
             />
           </label>
-          <Select
-            label="Quote asset"
-            value={quote}
-            onChange={setQuote}
-            options={[{ value: "all", label: "All quote assets" }, ...quotes.map((s) => ({ value: s, label: s }))]}
-          />
           <Select label="Sort" value={sort} onChange={setSort} options={SORTS} />
           <div className="flex flex-wrap items-end gap-3">
             <Segmented
-              label="Creator buy"
+              label="Launch mode"
               value={mode}
               onChange={setMode}
               options={[
                 { value: "all", label: "All" },
-                { value: "fair", label: "No creator buy" },
-                { value: "flex", label: "Creator bought" },
+                { value: "direct", label: "Direct" },
+                { value: "curve", label: "On the curve" },
+                { value: "graduated", label: "Graduated" },
               ]}
             />
             <Segmented

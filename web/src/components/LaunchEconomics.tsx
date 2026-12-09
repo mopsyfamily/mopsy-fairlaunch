@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { formatUnits } from "viem";
-import { buyCost, feeSplit, graduation, totalCostBps, type Split, type initialBuyEstimate } from "@/lib/economics";
+import { buyCost, feeSplit, totalCostBps, type Split, type initialBuyEstimate } from "@/lib/economics";
 import { fmtNum, pct } from "@/lib/mopsy";
 import { providerNames } from "@/lib/social";
 import { groupDigits } from "@/lib/supply";
@@ -65,17 +65,40 @@ export function PoolEconomics({ price, fdv, tick, split, poolBps }: { price?: nu
  * Where each side's fees go, as FairLaunchHook and the locked LP charge them. The trading fee holds MOPSY's 0.4%;
  * the 1% Uniswap pool fee is separate, so the trader's total is shown too, never the tier alone.
  */
-export function FeeBreakdown({ buyBps, sellBps, rewardBps, shareBps = 0 }: { buyBps: number; sellBps: number; rewardBps: number; shareBps?: number }) {
+export function FeeBreakdown({
+  buyBps,
+  sellBps,
+  rewardBps,
+  shareBps = 0,
+  shareKind = 0,
+  bonding = false,
+}: {
+  buyBps: number;
+  sellBps: number;
+  rewardBps: number;
+  shareBps?: number;
+  /** 0 wallet, 1 GitHub, 2 X: names the share row */
+  shareKind?: number;
+  /** On the bonding curve there is no pool fee: the trader pays the tier only, until graduation. */
+  bonding?: boolean;
+}) {
   const b = feeSplit(buyBps, rewardBps, shareBps);
   const s = feeSplit(sellBps, rewardBps, shareBps);
-  const rows: [string, string, string, string?][] = [
-    ["Trading fee", pct(buyBps), pct(sellBps), "Charged by the MOPSY hook, in HYPE"],
-    ["MOPSY protocol", pct(b.protocol), pct(s.protocol), "Inside the trading fee, never on top"],
-    ...(rewardBps + shareBps < 10_000 ? ([["To the creator wallet", pct(b.recipient), pct(s.recipient), "Paid automatically"]] as [string, string, string, string][]) : []),
-    ...(rewardBps > 0 ? ([["To holder rewards", pct(b.holders), pct(s.holders), "Streamed over an hour"]] as [string, string, string, string][]) : []),
-    ...(shareBps > 0 ? ([["To the recipient", pct(b.share), pct(s.share), `A wallet is paid automatically; a ${providerNames()} account claims`]] as [string, string, string, string][]) : []),
-    ["Uniswap pool fee", "1%", "1%", "To MOPSY, via the locked position; paid in tokens on sells"],
-    ["Trader pays in total", `≈ ${pct(totalCostBps(buyBps))}`, `≈ ${pct(totalCostBps(sellBps))}`, "Before price impact"],
+  type Row = [string, string, string, string?];
+  const shareNote = shareKind === 0 ? "Paid to that wallet automatically" : `Bound to the account at launch; its owner claims on MOPSY (${providerNames()})`;
+  const rows: Row[] = [
+    ["Trading fee (your tier)", pct(buyBps), pct(sellBps), "Charged by the MOPSY hook, in HYPE"],
+    ["MOPSY protocol", pct(b.protocol), pct(s.protocol), "Inside the tier, never on top"],
+    ["Distributable", pct(b.creator), pct(s.creator), "The rest of the tier, split as you choose below"],
+    ...(rewardBps + shareBps < 10_000 ? ([["→ Creator wallet", pct(b.recipient), pct(s.recipient), "Paid automatically"]] as Row[]) : []),
+    ...(rewardBps > 0 ? ([["→ Holder rewards", pct(b.holders), pct(s.holders), "Streamed over an hour"]] as Row[]) : []),
+    ...(shareBps > 0 ? ([[`→ ${shareKind === 1 ? "GitHub account" : shareKind === 2 ? "X account" : "Recipient wallet"}`, pct(b.share), pct(s.share), shareNote]] as Row[]) : []),
+    bonding
+      ? ["Uniswap pool fee", "none", "none", "Not charged on the curve. After graduation, 1% to MOPSY through the locked position"]
+      : ["Uniswap pool fee", "1%", "1%", "Separate from the tier: to MOPSY through the locked position, paid in tokens on sells"],
+    bonding
+      ? ["Trader pays on the curve", pct(buyBps), pct(sellBps), "Before price impact. In the pool after graduation: tier plus ≈1%"]
+      : ["Trader pays in total", `≈ ${pct(totalCostBps(buyBps))}`, `≈ ${pct(totalCostBps(sellBps))}`, "Before price impact"],
   ];
   return (
     <section aria-labelledby="fees-title" className="grid gap-2">
@@ -180,53 +203,3 @@ export function InitialBuyPanel({
     </section>
   );
 }
-
-const usd = (n: number) => `$${n.toLocaleString("en-US", { maximumFractionDigits: n < 100 ? 2 : 0 })}`;
-
-/**
- * The graduation milestone of a USD preset, on the pool as it will open. FDV is a valuation of every token at the
- * last price; the pool only ever holds the HYPE buyers paid in. Graduation moves nothing: no migration, no unlock.
- */
-export function GraduationPanel({
-  label,
-  openUsd,
-  targetUsd,
-  hypeUsd,
-  openFdv,
-  split,
-}: {
-  label: string;
-  openUsd: number;
-  targetUsd: number;
-  hypeUsd: number;
-  openFdv?: number;
-  split?: Split;
-}) {
-  const supply = split ? Number(formatUnits(split.supply, 18)) : undefined;
-  const pool = split ? Number(formatUnits(split.pool, 18)) : undefined;
-  const g = openFdv && supply && pool ? graduation(openFdv, targetUsd / hypeUsd, pool, supply) : undefined;
-  return (
-    <section aria-labelledby="graduation-title" className="grid gap-2">
-      <h3 id="graduation-title" className="label">
-        {label} milestone
-      </h3>
-      <dl className="grid rounded-2xl border border-line sm:grid-cols-2">
-        <Item label="Opening FDV" value={openFdv ? `${usd(openFdv * hypeUsd)} · ${fmtNum(openFdv, 4)} ${H}` : usd(openUsd)} note="Snapped to the pool's price steps (about 2% apart)." />
-        <Item label="Graduation FDV" value={`${usd(targetUsd)} · ${fmtNum(targetUsd / hypeUsd, 4)} ${H}`} note={g ? `${fmtNum(g.priceMultiple, 3)}x the opening price` : undefined} />
-        <Item
-          label="HYPE in the pool at graduation"
-          value={g ? `${fmtNum(g.quoteInPool, 4)} ${H} · ${usd(g.quoteInPool * hypeUsd)}` : "—"}
-          note="Paid in by buyers, before fees. Far below the FDV: FDV values every token, the pool holds only this."
-        />
-        <Item label="Pool tokens bought by then" value={g ? `${fmtNum(g.tokensSold / (pool ?? 1) * 100, 3)}%` : "—"} note="Of the tokens in the pool." />
-        <Item
-          wide
-          label="What graduation means"
-          value="A milestone, nothing moves"
-          note="No migration and no unlock: the same pool keeps trading, and its liquidity stays locked forever. USD figures use HYPE at the confirmed price."
-        />
-      </dl>
-    </section>
-  );
-}
-

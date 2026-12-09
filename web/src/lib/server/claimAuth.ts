@@ -67,7 +67,7 @@ export async function authorizeClaim(
   } catch {
     return { ok: false, status: 503, error: "Couldn't read the chain. Try again." };
   }
-  if (s.paused) return { ok: false, status: 423, error: "Claims are paused by the MOPSY Safe. Your balance is safe and stays claimable." };
+  if (s.paused) return { ok: false, status: 423, error: "Claims are paused for now. Your balance stays yours and claimable once they resume." };
   if (getAddress(s.attester) !== getAddress(d.signer.address)) return { ok: false, status: 503, error: "Claims are being reconfigured. Try again later." };
   if (s.claimable === 0n) return { ok: false, status: 409, error: "Nothing to claim for this account yet." };
 

@@ -104,23 +104,12 @@ test("fee tiers: 0.4% protocol inside the tier, the 1% pool fee compounds on top
   assert.ok(Math.abs(totalCostBps(500) - 595) < 1e-9);
 });
 
-test("USD presets and graduation: the milestone is an FDV, the pool holds far less quote", async () => {
-  const { VALUATION_PRESETS, graduation, buyCost } = await import("../src/lib/economics.ts");
+test("USD presets: opening FDV only, no milestone on Direct launches", async () => {
+  const { VALUATION_PRESETS } = await import("../src/lib/economics.ts");
   assert.deepEqual(
-    VALUATION_PRESETS.map((p) => [p.key, p.openUsd, p.targetUsd]),
-    [["starter", 3000, 50000], ["standard", 5000, 80000], ["premium", 10000, 150000]],
+    VALUATION_PRESETS.map((p) => [p.key, p.openUsd, "targetUsd" in p]),
+    [["starter", 3000, false], ["standard", 5000, false], ["premium", 10000, false]],
   );
-  // Starter, Pure Fair, 1B supply, HYPE at $50: opens at 60 HYPE FDV, graduates at 1,000 HYPE FDV.
-  const g = graduation(60, 1000, 1e9, 1e9);
-  assert.ok(Math.abs(g.priceMultiple - 50000 / 3000) < 1e-9);
-  // Quote in the pool = FDV0 * (sqrt(r) - 1): 60 * (4.0825 - 1) = 184.95 HYPE, about 18% of the 1,000 HYPE FDV.
-  assert.ok(Math.abs(g.quoteInPool - 60 * (Math.sqrt(50000 / 3000) - 1)) < 1e-9);
-  // Independent check against the curve: buying the same tokens costs exactly that.
-  const cost = buyCost(1e9, 60 / 1e9, g.tokensSold);
-  assert.ok(Math.abs(cost / g.quoteInPool - 1) < 1e-12);
-  // Allocations shrink the pool, not the milestone: 80% in the pool needs 80% of the quote.
-  assert.ok(Math.abs(graduation(60, 1000, 0.8e9, 1e9).quoteInPool / g.quoteInPool - 0.8) < 1e-12);
-  assert.equal(graduation(60, 50, 1e9, 1e9), undefined, "target must be above the opening value");
 });
 
 test("HYPE/USD needs two agreeing sources", async () => {

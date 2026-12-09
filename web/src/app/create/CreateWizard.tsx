@@ -36,7 +36,7 @@ import { fdvAtTick, fmtNum, gasReserve, LAUNCH_GAS, pct, startTickFor } from "@/
 import { RewardRules } from "@/components/RewardRules";
 import { enabledProviders, normalizeHandle, PROVIDER_LABEL, PROVIDERS, type ProviderName } from "@/lib/social";
 import { MarketField } from "@/components/MarketField";
-import { FeeBreakdown, GraduationPanel, InitialBuyPanel, PoolEconomics } from "@/components/LaunchEconomics";
+import { FeeBreakdown, InitialBuyPanel, PoolEconomics } from "@/components/LaunchEconomics";
 import {
   DESTINATIONS,
   DESTINATION_LABEL,
@@ -283,7 +283,6 @@ export default function CreateWizard() {
     ...linkCheck.links,
     ...(desc.description ? { description: desc.description } : {}),
     ...(image ? { image } : {}),
-    ...(!bondingMode && preset && hypeUsd ? { graduation: { openUsd: preset.openUsd, targetUsd: preset.targetUsd, hypeUsd } } : {}),
   };
   // Live economics, as the factory builds the pool: the whole supply, single-sided from the opening price.
   const split = supplyCheck.ok ? splitSupply(supplyCheck.wei, []) : undefined;
@@ -500,9 +499,9 @@ export default function CreateWizard() {
     [
       "Valuation",
       bondingMode
-        ? `${kUsd(START_MCAP_USD)} start → graduates at ${kUsd(GRADUATION_MCAP_USD)} market cap`
+        ? `${kUsd(START_MCAP_USD)} start → graduates at 50/3 of it (≈ ${kUsd(GRADUATION_MCAP_USD)})`
         : preset
-          ? `${preset.label}: ${kUsd(preset.openUsd)} → ${kUsd(preset.targetUsd)} FDV`
+          ? `${preset.label}: ${kUsd(preset.openUsd)} opening FDV`
           : "Custom, in HYPE",
     ],
     ["Trading fee", `${pct(bps(buyFee) || 0)} buy / ${pct(bps(sellFee) || 0)} sell`],
@@ -654,7 +653,7 @@ export default function CreateWizard() {
                       <Segmented label="Opening valuation" value={valuation} options={VALUATION_OPTIONS} onChange={setValuation} touch />
                       <p className="mt-1.5 text-[12.5px] text-text-3" aria-live="polite">
                         {preset
-                          ? `${kUsd(preset.openUsd)} opening FDV, graduation milestone at ${kUsd(preset.targetUsd)} FDV.`
+                          ? `${kUsd(preset.openUsd)} opening FDV.`
                           : "Enter the opening FDV in HYPE."}{" "}
                         {hype.data?.ok
                           ? `HYPE $${hype.data.usd.toFixed(2)}: Hyperliquid and CoinGecko agree.`
@@ -675,9 +674,6 @@ export default function CreateWizard() {
                       </Field>
                     )}
                     <PoolEconomics price={tick !== undefined ? priceAtTick(tick, HYPE_MARKET.decimals) : undefined} fdv={openFdv} tick={tick} split={split} poolBps={poolBps} />
-                    {preset && hypeUsd && (
-                      <GraduationPanel label={preset.label} openUsd={preset.openUsd} targetUsd={preset.targetUsd} hypeUsd={hypeUsd} openFdv={openFdv} split={split} />
-                    )}
                   </>
                 )}
 
@@ -811,7 +807,7 @@ export default function CreateWizard() {
                       <input className="field num" value={recipient} onChange={(e) => setRecipient(e.target.value.trim())} placeholder={address ?? "0x…"} />
                     </Field>
                     {isFeeTier(bps(buyFee)) && isFeeTier(bps(sellFee)) && route && (
-                      <FeeBreakdown buyBps={bps(buyFee)} sellBps={bps(sellFee)} rewardBps={rewardBpsN} shareBps={shareBpsN} />
+                      <FeeBreakdown buyBps={bps(buyFee)} sellBps={bps(sellFee)} rewardBps={rewardBpsN} shareBps={shareBpsN} shareKind={social ? PROVIDERS[social] : 0} bonding={bondingMode} />
                     )}
                     {rewardBpsN > 0 && <RewardRules quote="WHYPE" />}
                   </>
@@ -950,7 +946,7 @@ export default function CreateWizard() {
             <dl className="mt-6 divide-y divide-line text-[13.5px]">
               {record.slice(1).map(([k, v]) => (
                 <div key={k} className="flex justify-between gap-4 py-2.5">
-                  <dt className="text-text-3">{k}</dt>
+                  <dt className="shrink-0 text-text-3">{k}</dt>
                   <dd className="num text-right">{v}</dd>
                 </div>
               ))}
