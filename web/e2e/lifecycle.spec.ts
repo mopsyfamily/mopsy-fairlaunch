@@ -9,7 +9,7 @@ import { runKeeper } from "../scripts/keeper.mjs";
 /**
  * One launch through every stage, as a user meets it: the wizard (Starter preset, creator wallet + holder rewards,
  * a creator buy with half locked) → other wallets trade → anyone sends the trading fees from the token page → the
- * keeper pays holders → enough buying to pass the FDV milestone, shown as graduated. Each stage is asserted on chain.
+ * keeper pays holders → a large buy that shows no milestone, since a Direct launch has none. Each stage is asserted on chain.
  */
 const FACTORY = getAddress(process.env.E2E_FACTORY ?? "0x0000000000000000000000000000000000000000");
 const WHYPE: Address = "0xbA876237B0F021A6c6D852d6c26E107997cC5E81";
@@ -27,7 +27,7 @@ test.describe.serial("lifecycle", () => {
     const p = await ctx.newPage();
     const cont = () => p.getByRole("button", { name: "Continue" }).click();
 
-    // 1. Launch with the wizard: Starter ($3K → $50K FDV at HYPE $50), 2% fees, creator wallet + holders 50/50, a
+    // 1. Launch with the wizard: Starter ($3K opening FDV at HYPE $50), 2% fees, creator wallet + holders 50/50, a
     //    1 HYPE creator buy with half locked for 30 days.
     await p.goto("/create");
     await p.getByRole("button", { name: "Connect wallet" }).first().click();
@@ -60,9 +60,7 @@ test.describe.serial("lifecycle", () => {
     expect(getAddress(l.feeRecipient)).toBe(TRADER);
     const vault = await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "vault" });
     expect(await bal(token, vault)).toBe(l.lockedTokens);
-    await expect(p.getByText(/of the \$50,000 FDV milestone/)).toBeVisible();
-    const startPct = Number((await p.getByText(/^\d+\.\d%$/).first().textContent())!.replace("%", ""));
-    expect(startPct).toBeLessThan(100);
+    await expect(p.getByText(/milestone|To graduation/i)).toHaveCount(0); // Direct: no graduation figure
 
     // 2. Trading by other wallets.
     const hook = await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "hook" });
@@ -90,10 +88,11 @@ test.describe.serial("lifecycle", () => {
     expect(await bal(WHYPE, BUYER)).toBe(before[1] + owed[1]);
     for (const h of [HOLDER, BUYER, TRADER]) expect(await rpc.readContract({ address: token, abi: launchTokenAbi, functionName: "claimable", args: [h] })).toBe(0n);
 
-    // 5. Graduation: buying past 1,000 HYPE FDV ($50K at $50) shows the milestone reached; nothing else changes.
+    // 5. A Direct launch has no graduation: after a large buy the page shows no milestone figure, and nothing moves.
     await trade(FACTORY, id, HOLDER, "buy", parseEther("260"));
     await p.reload();
-    await expect(p.getByText("100.0%")).toBeVisible();
+    await expect(p.getByText("Direct", { exact: false }).first()).toBeVisible();
+    await expect(p.getByText(/milestone|To graduation/i)).toHaveCount(0);
     const liq = await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "getLaunch", args: [id] });
     expect(liq.liquidity).toBe(l.liquidity); // the position (and its locker) never move on graduation
     await ctx.close();

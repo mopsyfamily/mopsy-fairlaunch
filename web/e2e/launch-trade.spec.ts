@@ -80,8 +80,8 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     // Where the fees go: 0.4% protocol inside each tier, the rest split 50/50, and the 1% pool fee on top.
     const fees = A.locator('section[aria-labelledby="fees-title"]');
     await expect(fees.getByRole("row", { name: /MOPSY protocol/ })).toContainText("0.4%0.4%");
-    await expect(fees.getByRole("row", { name: /To holder rewards/ })).toContainText("0.8%1.3%");
-    await expect(fees.getByRole("row", { name: /^To the creator wallet/ })).toContainText("0.8%1.3%");
+    await expect(fees.getByRole("row", { name: /→ Holder rewards/ })).toContainText("0.8%1.3%");
+    await expect(fees.getByRole("row", { name: /^→ Creator wallet/ })).toContainText("0.8%1.3%");
     await expect(fees.getByRole("row", { name: /Trader pays in total/ })).toContainText("≈ 2.98%≈ 3.97%");
     await A.getByRole("button", { name: "Continue" }).click();
     await A.getByRole("button", { name: "Continue" }).click(); // Pure Fair is the default
@@ -495,6 +495,7 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     await A.getByLabel("Search").fill("FFLEX");
     await expect(A.getByText(`1 of ${n} launches`)).toBeVisible();
     await expect(A.getByText("Fork Flex").first()).toBeVisible();
+    await A.getByRole("link", { name: "Portfolio" }).first().click();
     await A.getByRole("link", { name: "My launches" }).first().click();
     await expect(A.getByText("Created by you · 2")).toBeVisible();
     expect(errorsA.filter((e) => !/reverted|TooLittleReceived|User rejected|ContractFunctionExecutionError/i.test(e)), errorsA.join("\n")).toEqual([]);
@@ -503,7 +504,7 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
   test("every route fits a phone screen with no horizontal overflow", async ({ browser }) => {
     const ctx = await browser.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
     const p = await ctx.newPage();
-    for (const path of ["/", "/explore", "/create", "/launches", "/portfolio", "/terms", "/privacy", `/token/${fair}`]) {
+    for (const path of ["/", "/explore", "/create", "/portfolio", "/portfolio?tab=launches", "/claim", "/terms", "/privacy", `/token/${fair}`]) {
       await p.goto(path);
       await p.waitForLoadState("networkidle");
       const overflow = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);

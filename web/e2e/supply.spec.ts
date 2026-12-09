@@ -224,7 +224,7 @@ test.describe.serial("total supply", () => {
     }
     // Other segmented controls keep their size.
     await p.goto("/explore");
-    const other = (await p.getByRole("radiogroup", { name: "Creator buy" }).getByRole("radio").first().boundingBox())!;
+    const other = (await p.getByRole("radiogroup", { name: "Launch mode" }).getByRole("radio").first().boundingBox())!;
     expect(other.height).toBe(36);
     expect(await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
     await ctx.close();

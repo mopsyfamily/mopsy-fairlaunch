@@ -2,13 +2,12 @@ import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { getAddress } from "viem";
 import { fairLaunchFactoryAbi } from "../src/lib/abi";
-import { graduation } from "../src/lib/economics";
 import { decodeLinks } from "../src/lib/links";
 import { TRADER, rpc } from "./chain";
 import { injectWallet } from "./wallet";
 
 /**
- * Phase 4 wizard: description, IPFS image, USD valuation presets with the graduation milestone, and the revenue
+ * Phase 4 wizard: description, IPFS image, USD valuation presets (opening FDV only), and the revenue
  * share; then a launch that carries them on chain and a token page that shows them. Runs after the other launch
  * specs (alphabetical order), so earlier launch ids are untouched.
  * External services are stubbed: HYPE/USD (/api/hype-usd, which reads Hyperliquid and CoinGecko) and the Pinata
@@ -44,7 +43,7 @@ test.describe.serial("wizard metadata, presets and revenue share", () => {
     await ctx.close();
   });
 
-  test("Starter at HYPE $50: 60 HYPE opening FDV, milestone at 1,000 HYPE, and the pool holds far less", async ({ browser }) => {
+  test("Starter at HYPE $50: 60 HYPE opening FDV, and no graduation milestone on a Direct launch", async ({ browser }) => {
     const ctx = await browser.newContext();
     await prices(ctx, 50, 50.2);
     const p = await ctx.newPage();
@@ -55,18 +54,10 @@ test.describe.serial("wizard metadata, presets and revenue share", () => {
     await expect(p.getByText("HYPE $50.00: Hyperliquid and CoinGecko agree.")).toBeVisible();
     await p.getByRole("radiogroup", { name: "Opening valuation" }).getByRole("radio", { name: "Starter" }).click();
     await expect(p.getByLabel("Opening fully diluted value, in HYPE")).toHaveText("60");
-    const panel = p.locator('section[aria-labelledby="graduation-title"]');
-    await expect(panel).toContainText("$50,000 · 1,000 HYPE");
-    const opening = await p.locator('section[aria-labelledby="economics-title"]').getByText(/start tick -?\d+/).innerText();
-    const tick = Number(/start tick (-?\d+)/.exec(opening)![1]);
-    const openFdv = 1.0001 ** tick * 1e9; // snapped to the pool's price steps
-    const g = graduation(openFdv, 1000, 1e9, 1e9)!;
-    expect(Math.abs(openFdv / 60 - 1)).toBeLessThan(0.011);
-    await expect(panel).toContainText(`${g.priceMultiple.toLocaleString("en-US", { maximumFractionDigits: 3 })}x the opening price`);
-    // FDV milestone vs real liquidity: about 185 HYPE in the pool against a 1,000 HYPE FDV.
-    expect(g.quoteInPool).toBeGreaterThan(180);
-    expect(g.quoteInPool).toBeLessThan(190);
-    await expect(panel).toContainText("A milestone, nothing moves");
+    await expect(p.getByText("$3K opening FDV.", { exact: false })).toBeVisible();
+    await expect(p.locator('section[aria-labelledby="economics-title"]')).toBeVisible();
+    await expect(p.locator('section[aria-labelledby="graduation-title"]')).toHaveCount(0);
+    await expect(p.getByText(/milestone/i)).toHaveCount(0);
     await ctx.close();
   });
 
@@ -118,12 +109,12 @@ test.describe.serial("wizard metadata, presets and revenue share", () => {
     await p.getByLabel("Recipient wallet address").fill(PARTNER);
     const fees = p.locator('section[aria-labelledby="fees-title"]');
     // 2% buy: creator side 1.6%, 70% to holders = 1.12%, 30% to the recipient wallet = 0.48%, nothing else.
-    await expect(fees.getByRole("row", { name: /To holder rewards/ })).toContainText("1.12%");
-    await expect(fees.getByRole("row", { name: /To the recipient/ })).toContainText("0.48%");
-    await expect(fees.getByRole("row", { name: /^To the creator wallet/ })).toHaveCount(0);
+    await expect(fees.getByRole("row", { name: /→ Holder rewards/ })).toContainText("1.12%");
+    await expect(fees.getByRole("row", { name: /→ Recipient wallet/ })).toContainText("0.48%");
+    await expect(fees.getByRole("row", { name: /^→ Creator wallet/ })).toHaveCount(0);
     await cont(p).click();
     await cont(p).click(); // Pure Fair
-    await expect(p.getByText("Standard: $5K → $80K FDV").first()).toBeVisible();
+    await expect(p.getByText("Standard: $5K opening FDV").first()).toBeVisible();
     await p.getByRole("button", { name: "Launch on Elysium" }).click();
     await p.waitForURL(/\/token\/0x[0-9a-fA-F]{40}$/);
 
@@ -138,7 +129,7 @@ test.describe.serial("wizard metadata, presets and revenue share", () => {
     const meta = decodeLinks(tx.input)!;
     expect(meta.description).toBe("A test of the launch metadata.\nSecond line.");
     expect(meta.image).toEqual(pinned);
-    expect(meta.graduation).toEqual({ openUsd: 5000, targetUsd: 80000, hypeUsd: 50 });
+    expect(meta.graduation).toBeUndefined(); // Direct launches record no milestone
 
     await expect(p.getByText("A test of the launch metadata.")).toBeVisible();
     // The page shows the image only after its bytes hash to what the launch recorded.
@@ -153,8 +144,8 @@ test.describe.serial("wizard metadata, presets and revenue share", () => {
     await q.goto(p.url());
     await expect(q.getByText("Image failed verification")).toBeVisible();
     await expect(q.getByRole("img", { name: "META image" })).toHaveCount(0);
-    await expect(p.getByText(/of the \$80,000 FDV milestone/)).toBeVisible();
-    await expect(p.getByText("Holder rewards 70% · Recipient 30%")).toBeVisible();
+    await expect(p.getByText(/milestone/i)).toHaveCount(0);
+    await expect(p.getByText("Holder rewards 70% · Recipient wallet 30%")).toBeVisible();
     await ctx.close();
   });
 
@@ -169,7 +160,7 @@ test.describe.serial("wizard metadata, presets and revenue share", () => {
     expect(await p.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
     await cont(p).click();
     await p.getByRole("radiogroup", { name: "Opening valuation" }).getByRole("radio", { name: "Premium" }).click();
-    await expect(p.locator('section[aria-labelledby="graduation-title"]')).toBeVisible();
+    await expect(p.locator('section[aria-labelledby="economics-title"]')).toBeVisible();
     expect(await p.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
     for (const r of await p.getByRole("radiogroup", { name: "Opening valuation" }).getByRole("radio").all()) {
       expect((await r.boundingBox())!.height).toBeGreaterThanOrEqual(44);

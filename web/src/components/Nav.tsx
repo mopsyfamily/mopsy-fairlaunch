@@ -11,15 +11,15 @@ import { ConnectButton } from "./Wallet";
 const NAV = [
   { href: "/explore", label: "Explore" },
   { href: "/create", label: "Create" },
-  { href: "/launches", label: "My launches" },
   { href: "/portfolio", label: "Portfolio" },
+  { href: "/claim", label: "Claim" },
 ];
 
 // Each app route settles the shared atmosphere into its own quiet light; the landing page drives it by scroll.
 const MOOD: Record<string, { palette: number; intensity: number }> = {
   "/explore": { palette: 1.15, intensity: 0.34 },
   "/create": { palette: 0.1, intensity: 0.4 },
-  "/launches": { palette: 0.8, intensity: 0.34 },
+  "/claim": { palette: 0.8, intensity: 0.34 },
   "/portfolio": { palette: 1.9, intensity: 0.36 },
   "/token": { palette: 0.35, intensity: 0.32 },
 };

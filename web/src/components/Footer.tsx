@@ -1,12 +1,7 @@
 import Link from "next/link";
-import { FACTORY, V4, explorer } from "@/lib/chain";
+import { FooterContracts } from "./FooterContracts";
 
 export default function Footer() {
-  const contracts = [
-    ...(FACTORY ? [["MOPSY factory", FACTORY] as const] : []),
-    ["Uniswap v4 PoolManager", V4.poolManager] as const,
-    ["Universal Router", V4.universalRouter] as const,
-  ];
   return (
     <footer className="relative z-[2] mx-auto mt-32 w-full max-w-[1360px] px-5 pb-10 sm:px-8 lg:px-12">
       <div className="grid gap-10 border-t border-line pt-10 md:grid-cols-[1.2fr_1fr_1fr]">
@@ -35,16 +30,7 @@ export default function Footer() {
             </Link>
           ))}
         </nav>
-        <ul className="grid content-start gap-3 text-[13px]">
-          {contracts.map(([name, addr]) => (
-            <li key={addr} className="flex justify-between gap-6">
-              <span className="text-text-3">{name}</span>
-              <a className="num link text-text-2 hover:text-text" href={explorer("address", addr)} target="_blank" rel="noreferrer">
-                {addr.slice(0, 8)}…{addr.slice(-4)}
-              </a>
-            </li>
-          ))}
-        </ul>
+        <FooterContracts />
       </div>
     </footer>
   );

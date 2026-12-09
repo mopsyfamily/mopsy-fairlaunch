@@ -153,7 +153,7 @@ test.describe.serial("Dual Launch: bonding curve to locked pool", () => {
     expect(s.supply).toBe(10n ** 27n);
     expect(await bal(token, bonding)).toBe(10n ** 27n);
     await expect(A.getByRole("heading", { name: "Trading on the curve." })).toBeVisible();
-    await expect(A.getByRole("progressbar", { name: "Curve sold" })).toBeVisible();
+    await expect(A.getByRole("progressbar", { name: "Progress to graduation" }).first()).toBeVisible();
   });
 
   test("curve buy in native HYPE: the fee goes to the hook, the rest to the curve's reserves", async () => {

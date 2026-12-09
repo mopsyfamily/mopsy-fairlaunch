@@ -1,8 +1,13 @@
 import type { Metadata } from "next";
-import Holdings from "./Holdings";
+import { Suspense } from "react";
+import PortfolioView from "./PortfolioView";
 
 export const metadata: Metadata = { title: "Portfolio" };
 
 export default function Portfolio() {
-  return <Holdings />;
+  return (
+    <Suspense fallback={<div className="min-h-[80vh]" />}>
+      <PortfolioView />
+    </Suspense>
+  );
 }

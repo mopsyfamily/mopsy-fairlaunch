@@ -67,6 +67,12 @@ export const DESTINATION_LABEL: Record<Destination, string> = {
   recipient: "Recipient",
 };
 
+/** The share destination as launched: a wallet, or the GitHub / X account it is bound to (shareKind 1 / 2). */
+export function destinationName(d: Destination, shareKind = 0): string {
+  if (d !== "recipient") return DESTINATION_LABEL[d];
+  return shareKind === 1 ? "GitHub account" : shareKind === 2 ? "X account" : "Recipient wallet";
+}
+
 /**
  * The launch parameters for a choice of destinations: `chosen` in any order (one or two), `firstPct` the percentage
  * (0-100, 0.01 steps) of the creator side to the first chosen in DESTINATIONS order; the second gets the rest.
@@ -147,25 +153,11 @@ export function maxInitialBuy(buyFeeBps: number, poolTokens: number, supply: num
 
 /** Opening valuation presets, in USD of fully diluted value, with the FDV milestone that counts as "graduated". */
 export const VALUATION_PRESETS = [
-  { key: "starter", label: "Starter", openUsd: 3_000, targetUsd: 50_000 },
-  { key: "standard", label: "Standard", openUsd: 5_000, targetUsd: 80_000 },
-  { key: "premium", label: "Premium", openUsd: 10_000, targetUsd: 150_000 },
+  { key: "starter", label: "Starter", openUsd: 3_000 },
+  { key: "standard", label: "Standard", openUsd: 5_000 },
+  { key: "premium", label: "Premium", openUsd: 10_000 },
 ] as const;
 export type PresetKey = (typeof VALUATION_PRESETS)[number]["key"];
-
-/**
- * What reaching a higher FDV takes on the single-sided curve. Price is FDV / supply, so the price multiple is
- * targetFdv / openFdv = r. Buying moves sqrt(P) from sqrt(P0) to sqrt(P0 * r): the pool sells
- * poolTokens * (1 - 1/sqrt(r)) tokens and takes in poolTokens * P0 * (sqrt(r) - 1) quote, before fees (buyCost with
- * f = 1 - 1/sqrt(r)). That quote is what sits in the pool at the milestone; FDV is only a valuation of all tokens.
- */
-export function graduation(openFdv: number, targetFdv: number, poolTokens: number, supply: number) {
-  if (!(openFdv > 0) || !(targetFdv > openFdv) || !(poolTokens > 0) || !(supply >= poolTokens)) return undefined;
-  const r = targetFdv / openFdv;
-  const s = Math.sqrt(r);
-  const p0 = openFdv / supply;
-  return { priceMultiple: r, quoteInPool: poolTokens * p0 * (s - 1), tokensSold: poolTokens * (1 - 1 / s) };
-}
 
 /** The quote a buyer actually sends for a pre-fee cost: the hook's buy fee comes off the input first, then 1% LP fee. */
 export function withBuyFees(cost: number, buyFeeBps: number): number {
@@ -180,7 +172,6 @@ export function priceAfter(price: number, f: number): number {
 /** VestingVault: nothing before cliff = launch + cliff; then linear until end = cliff + vesting (a lock if 0). */
 export function vestingText(cliffDays: number, vestDays: number): string {
   if (!Number.isFinite(cliffDays) || !Number.isFinite(vestDays) || cliffDays < 0 || vestDays < 0) return "Schedule incomplete";
-  // FairLaunchFactory rejects an allocation with neither (BadAllocations): it must be locked or vested.
   if (cliffDays + vestDays === 0) return "Needs a cliff or a vesting period";
   const c = cliffDays;
   const v = vestDays;

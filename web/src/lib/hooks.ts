@@ -282,6 +282,12 @@ function subscribeNow(l: () => void) {
   };
 }
 
+const noSubscribe = () => () => {};
+/** False while React hydrates server HTML, true after: chain reads another component already finished must not change the first client render. */
+export function useHydrated() {
+  return useSyncExternalStore(noSubscribe, () => true, () => false);
+}
+
 /** Current unix time in seconds (0 until the browser has mounted). */
 export function useNow() {
   return useSyncExternalStore(subscribeNow, () => nowCache, () => 0);
@@ -336,9 +342,20 @@ export function useWrite() {
 
 /** The liquidity column for a launch: the locked share for Direct, the curve's progress until a bonding launch graduates. */
 export function liquidityText(r: LaunchRow): string {
-  if (!r.launch.bonding) return `${(r.launch.liquidityBps / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })}%`;
+  if (!r.launch.bonding) return `${(r.launch.liquidityBps / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })}% locked`;
   if (!r.sale) return "…";
-  if (r.sale.state === GRADUATED) return "Graduated";
+  if (r.sale.state === GRADUATED) return "100% locked";
   if (r.sale.state !== TRADING) return "Graduating";
-  return `Curve ${(saleProgress(r.sale) * 100).toFixed(1)}%`;
+  return `${(saleProgress(r.sale) * 100).toFixed(1)}% to graduation`;
 }
+
+/** The launch's mode as people read it: Direct, on the curve, or graduated into its pool. */
+export function launchMode(r: LaunchRow): "Direct" | "Bonding" | "Graduating" | "Graduated" {
+  if (!r.launch.bonding) return "Direct";
+  if (r.sale?.state === GRADUATED) return "Graduated";
+  if (r.sale && r.sale.state !== TRADING) return "Graduating";
+  return "Bonding";
+}
+
+/** On the bonding curve right now (pool fee not charged yet). */
+export const onCurve = (r: LaunchRow) => r.launch.bonding && r.sale?.state !== GRADUATED;

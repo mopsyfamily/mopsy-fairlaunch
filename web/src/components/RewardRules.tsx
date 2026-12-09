@@ -29,8 +29,8 @@ export function RewardRules({ quote = "the quote asset" }: { quote?: string }) {
           earning but does not move what was earned. Claiming is yours to do, any time.
         </li>
         <li>
-          {quote} is an upgradeable token controlled by its issuer. If it ever blocks or changes transfers, claims and fee
-          payouts can stop working, and MOPSY cannot override that.
+          {quote} is an upgradeable proxy: its issuer&apos;s upgrade admin, not MOPSY, can replace its code. If an upgrade ever
+          blocks or changes transfers, claims and fee payouts can stop working, and MOPSY cannot override that.
         </li>
       </ul>
     </details>

@@ -100,12 +100,21 @@ export type Sale = {
 /** Quote per token on the curve now (18-decimal quote and token). */
 export const salePrice = (s: Pick<Sale, "q" | "t">) => Number(s.q) / Number(s.t);
 
-/** Share of the curve's tokens sold so far, 0..1: graduation at 1. */
+/** Live progress to graduation, 0..1: the curve's sellable tokens sold so far (1 = graduates). Not a share of supply. */
 export function saleProgress(s: Sale): number {
   const total = s.curve.t0 - s.curve.tGrad;
   if (s.state !== TRADING || total <= 0n) return 1;
   return Number(((s.curve.t0 - s.t) * 1_000_000n) / total) / 1_000_000;
 }
+
+/** Share of the whole supply sold on the curve so far, 0..~0.803 (graduation sells ≈80.3%). */
+export function supplySold(s: Sale): number {
+  if (s.supply <= 0n) return 0;
+  return Number(((s.curve.t0 - s.t) * 1_000_000n) / s.supply) / 1_000_000;
+}
+
+/** Share of the whole supply the curve sells by graduation: ≈80.3% for every launch (t0 - tGrad over supply). */
+export const gradSupplyShare = (s: Sale) => Number(((s.curve.t0 - s.curve.tGrad) * 1_000_000n) / s.supply) / 1_000_000;
 
 /** BondingCurve.quoteBuy: tokens out and quote spent (fee included) for `amountIn` now. Same rounding as the contract. */
 export function quoteBuy(s: Sale, amountIn: bigint): { out: bigint; spent: bigint; fee: bigint; graduates: boolean } {

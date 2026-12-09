@@ -1,8 +1,6 @@
-import type { Metadata } from "next";
-import MyLaunches from "./MyLaunches";
+import { redirect } from "next/navigation";
 
-export const metadata: Metadata = { title: "My launches" };
-
+/** My launches now lives in Portfolio, as its own tab. Old links land there. */
 export default function Launches() {
-  return <MyLaunches />;
+  redirect("/portfolio?tab=launches");
 }

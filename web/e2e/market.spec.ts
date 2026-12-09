@@ -86,14 +86,13 @@ test.describe.serial("market (paired with)", () => {
     await ctx.close();
   });
 
-  test("landing shows HYPE as the one market, with the factory's live status", async ({ page }) => {
+  test("landing shows HYPE as the one market", async ({ page }) => {
     await page.goto("/");
     const label = page.getByText("Market", { exact: true });
     await label.scrollIntoViewIfNeeded();
     const section = label.locator("xpath=..");
     await expect(section).toContainText("HYPE");
     await expect(section).toContainText("Hyperliquid");
-    await expect(section).toContainText("Enabled on the factory");
     const body = await page.locator("main").innerText();
     for (const gone of ["kHYPE", "vkHYPE", "kmHYPE"]) expect(body).not.toContain(gone);
   });
