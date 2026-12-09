@@ -5,15 +5,15 @@
   "buildCommand": "npm run build:production",
   "redirects": [
     {
-      "source": "/:path*",
+      "source": "/:path(.*)",
       "has": [{ "type": "host", "value": "www.mopsy.family" }],
-      "destination": "https://mopsy.family/:path*",
+      "destination": "https://mopsy.family/:path",
       "permanent": true
     },
     {
-      "source": "/:path*",
+      "source": "/:path(.*)",
       "has": [{ "type": "host", "value": "modesenyapszn.vercel.app" }],
-      "destination": "https://mopsy.family/:path*",
+      "destination": "https://mopsy.family/:path",
       "permanent": true
     }
   ]
