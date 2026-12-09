@@ -12,7 +12,7 @@ import { NotDeployed, Notice, Skeleton, Words, useMagnetic } from "@/components/
 import { atmosphere, core } from "@/lib/atmosphere";
 import { HYPE_MARKET, explorer } from "@/lib/chain";
 import { HypeMark } from "@/components/MarketField";
-import { useAllLaunches, useHydrated } from "@/lib/hooks";
+import { useHydrated, usePublicLaunches } from "@/lib/hooks";
 
 gsap.registerPlugin(ScrollTrigger, useGSAP);
 
@@ -70,7 +70,7 @@ function MagneticLink({ href, children, primary }: { href: string; children: Rea
 }
 
 function Latest() {
-  const { rows, deployed, isLoading, error } = useAllLaunches(6); // the landing shows the latest six
+  const { rows, deployed, isLoading, error } = usePublicLaunches(6); // the landing shows the latest six
   const hydrated = useHydrated();
   if (!deployed) return <NotDeployed />;
   if (!hydrated) return <Skeleton rows={2} />;
@@ -84,7 +84,7 @@ function Latest() {
   if (rows.length === 0)
     return (
       <Notice title="No launches yet.">
-        The factory is live and empty.{" "}
+        The factory is live.{" "}
         <Link className="link text-text" href="/create">
           Write the first one
         </Link>
