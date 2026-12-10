@@ -180,7 +180,7 @@ export default function AdminView() {
                       <input
                         type="checkbox"
                         className="size-5 accent-[var(--color-copper,#c08457)]"
-                        aria-label={`Select ${r.symbol ?? `launch ${r.id + 1}`}`}
+                        aria-label={`Select ${r.symbol ?? "launch"}`}
                         checked={picked.has(r.id)}
                         disabled={full}
                         onChange={() => toggle(r.id)}
@@ -189,8 +189,7 @@ export default function AdminView() {
                     <td className="py-2 pr-3">
                       <Link className="link" href={`/token/${r.launch.token}`}>
                         {r.symbol ?? "…"}
-                      </Link>{" "}
-                      <span className="text-text-3">No. {String(r.id + 1).padStart(3, "0")}</span>
+                      </Link>
                     </td>
                     <td className="num py-2 pr-3 text-text-2">#{r.launch.positionId.toString()}</td>
                     <td className={`num py-2 pr-3 text-right ${none ? "text-text-3" : ""}`}>{f ? fmt(f.quote, r.quoteDecimals ?? 18, 6) : "…"}</td>

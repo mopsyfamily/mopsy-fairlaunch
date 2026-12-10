@@ -193,7 +193,7 @@ function Launched({
       <header className="grid gap-8 pb-10 lg:grid-cols-12">
         <div className="lg:col-span-8">
           <p className="label">
-            Launch No. {String(row.id + 1).padStart(3, "0")} · {l.bonding ? (onCurve ? "Bonding curve" : "Graduated") : "Direct"} · {l.initialBuyTokens > 0n ? "Creator bought at launch" : "No creator buy"} · {date(l.launchedAt)}
+            {l.bonding ? (onCurve ? "Bonding curve" : "Graduated") : "Direct"} · {l.initialBuyTokens > 0n ? "Creator bought at launch" : "No creator buy"} · {date(l.launchedAt)}
           </p>
           <h1 className="display mt-5 break-words text-[clamp(56px,9vw,140px)]">
             <Words text={row.name ?? "…"} />

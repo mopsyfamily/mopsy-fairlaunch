@@ -32,9 +32,7 @@ export function LaunchCard({ r }: { r: LaunchRow }) {
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <p className="display truncate text-[34px] leading-none group-hover:italic">{r.name ?? "…"}</p>
-          <p className="num mt-2 text-[12.5px] text-text-3">
-            {r.symbol} · No. {String(r.id + 1).padStart(3, "0")}
-          </p>
+          <p className="num mt-2 text-[12.5px] text-text-3">{r.symbol}</p>
         </div>
         <span className="label shrink-0 pt-1">{launchMode(r)}</span>
       </div>
