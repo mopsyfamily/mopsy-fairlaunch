@@ -36,7 +36,12 @@ function useRouteMood(path: string) {
 function Block() {
   const { data } = useBlockNumber({ watch: { enabled: true, pollingInterval: 12_000 } });
   return (
-    <span className="num hidden text-[11px] text-text-3 xl:inline" title="Latest Elysium block">
+    <span
+      className="num hidden h-7 items-center gap-2 rounded-full border border-line px-3 text-[11px] text-text-3 xl:inline-flex"
+      title="Latest Elysium block"
+    >
+      {/* Green once the RPC has answered with a block; grey until then. */}
+      <span aria-hidden="true" className={`size-1.5 rounded-full ${data !== undefined ? "bg-[#7fae8c]" : "bg-text-3"}`} />
       {data !== undefined ? `#${data.toLocaleString("en-US")}` : "Elysium"}
     </span>
   );
@@ -73,8 +78,8 @@ function Bar({ path }: { path: string }) {
               key={n.href}
               href={n.href}
               aria-current={isActive(n.href) ? "page" : undefined}
-              className={`rounded-full px-4 py-2 text-[11px] font-semibold uppercase tracking-[0.18em] transition-colors duration-200 ${
-                isActive(n.href) ? "bg-white/[0.08] text-text" : "text-text-2 hover:text-text"
+              className={`rounded-full border px-4 py-2 text-[11px] font-semibold uppercase tracking-[0.18em] transition-colors duration-200 ${
+                isActive(n.href) ? "border-line-2 bg-white/[0.06] text-text" : "border-transparent text-text-2 hover:text-text"
               }`}
             >
               {n.label}

@@ -21,6 +21,15 @@ const MopsyCore = dynamic(() => import("@/components/MopsyCore"), { ssr: false }
 const MANIFESTO =
   "A launch should be a fact, not a promise. MOPSY writes the supply, the price, the fees and the lock into contracts that nobody, including us, can change after launch.";
 
+// Line icons (24px grid, drawn in currentColor) for the five terms, in TERMS order.
+const TERM_ICONS = [
+  <><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="3" /></>,
+  <><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></>,
+  <><path d="M12 3v18M7 21h10M5 7h14" /><path d="M5 7l-3 6a3 3 0 0 0 6 0zM19 7l-3 6a3 3 0 0 0 6 0z" /></>,
+  <><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16" /></>,
+  <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
+];
+
 const TERMS = [
   ["The supply is fixed at birth.", "Minted once, in full. No mint function, no owner, no transfer tax.", "LaunchToken"],
   ["The liquidity can never leave.", "Minted straight to a locker with no withdraw, transfer or approve path.", "ProtocolLPLocker"],
@@ -301,17 +310,18 @@ export default function Landing() {
       <MopsyCore />
 
       {/* 1 · Hero */}
-      <section data-hero className="relative flex min-h-[100svh] flex-col justify-end pb-20 pt-40 md:pb-24">
-        <p data-hero-fade className="label legible">
+      <section data-hero className="relative flex min-h-[100svh] flex-col justify-end pb-20 pt-40 md:pb-28">
+        <p data-hero-fade className="label legible inline-flex h-8 w-fit items-center gap-2.5 rounded-full border border-line bg-white/[0.02] px-4">
+          <span aria-hidden="true" className="size-1.5 rounded-full bg-copper" />
           <span className="hidden sm:inline">Elysium · Uniswap v4 · Liquidity locked forever</span>
           <span className="sm:hidden">Uniswap v4 · Locked forever</span>
         </p>
-        <h1 className="display mt-6 max-w-[11ch] text-[clamp(64px,12.5vw,176px)]">
+        <h1 className="display mt-7 max-w-[11ch] text-[clamp(60px,10vw,144px)]">
           <Words text="Liquidity," />
           <br />
           <Words text="cast in" /> <Words text="metal." className="italic text-copper-hi" />
         </h1>
-        <div className="legible mt-10 grid max-w-[760px] gap-6 text-[14.5px] text-text-2 sm:grid-cols-2">
+        <div className="legible mt-12 grid max-w-[780px] gap-6 text-[15px] text-text-2 sm:grid-cols-2 sm:gap-9">
           <p data-hero-fade>
             Launch a fixed-supply token on Elysium two ways: Direct, straight into a Uniswap v4 pool, or on a bonding curve
             that graduates into one.
@@ -327,6 +337,11 @@ export default function Landing() {
           </MagneticLink>
           <MagneticLink href="/explore">Explore launches</MagneticLink>
         </div>
+        {/* Scroll cue: decorative, the page scrolls normally. */}
+        <div data-hero-fade aria-hidden="true" className="absolute bottom-28 right-0 hidden items-center gap-4 md:flex">
+          <span className="label">Scroll</span>
+          <span className="h-px w-16 bg-line-2" />
+        </div>
       </section>
 
       {/* 2 · Manifesto */}
@@ -340,18 +355,18 @@ export default function Landing() {
       {/* 3 · Launch modes */}
       <section data-modes className="py-32">
         <div className="mb-10 flex flex-wrap items-end justify-between gap-6">
-          <h2 className="display text-[clamp(44px,6vw,92px)]">
+          <h2 className="display text-[clamp(40px,5vw,76px)]">
             Two ways <em>to begin.</em>
           </h2>
           <p className="max-w-[40ch] text-text-2">Both write every term in the launch transaction. They differ in where the first trades happen.</p>
         </div>
         <div className="grid gap-5 md:grid-cols-2">
           {MODES.map((m) => (
-            <article key={m.key} data-mode={m.key} className="glass flex flex-col rounded-[28px] p-8 md:p-12">
+            <article key={m.key} data-mode={m.key} className="glass flex flex-col rounded-[28px] p-8 md:p-10">
               <p data-mode-line className="label">
                 {m.kicker}
               </p>
-              <p data-mode-line className="display mt-5 text-[clamp(38px,4.2vw,64px)] leading-[0.98]">
+              <p data-mode-line className="display mt-6 text-[clamp(32px,3.2vw,46px)] leading-[1.02]">
                 {m.title}
               </p>
               <p data-mode-line className="mt-6 max-w-[52ch] text-text-2">
@@ -371,10 +386,10 @@ export default function Landing() {
         </div>
 
         {/* Graduation: the fixed point every bonding launch graduates at. Live progress toward it is per launch. */}
-        <div data-grad className="mt-16 grid gap-8 md:grid-cols-12">
+        <div data-grad className="glass mt-5 grid gap-8 rounded-[28px] p-8 md:grid-cols-12 md:items-center md:p-10">
           <div className="md:col-span-4">
             <p className="label">Graduation</p>
-            <h3 className="display mt-4 text-[clamp(30px,3vw,44px)] leading-[1.05]">One buy turns the curve into a pool.</h3>
+            <h3 className="display mt-4 text-[clamp(28px,2.6vw,38px)] leading-[1.08]">One buy turns the curve into a pool.</h3>
           </div>
           <div className="md:col-span-8">
             <p className="max-w-[62ch] text-text-2">
@@ -415,23 +430,23 @@ export default function Landing() {
         <div className="mb-14 grid gap-6 md:grid-cols-12">
           <div className="md:col-span-6">
             <p className="label">Where every fee goes</p>
-            <h2 className="display mt-6 text-[clamp(44px,6vw,92px)] leading-[1]">
+            <h2 className="display mt-6 text-[clamp(40px,5vw,76px)] leading-[1]">
               <Words text="Fees," />
               <br />
               <Words text="routed in code." className="italic text-copper-hi" />
             </h2>
           </div>
-          <p className="self-end text-text-2 md:col-span-6">
+          <p className="max-w-[46ch] self-end text-text-2 md:col-span-6">
             Each launch picks a buy tier and a sell tier: 1%, 2%, 3% or 5%. MOPSY keeps 0.4% of each trade, inside the tier and
             never on top. The rest is distributable and goes where the creator chose at launch, to one destination or split
             between two.
           </p>
         </div>
         <FeeFlow />
-        <ol className="mt-16 grid gap-x-10 md:grid-cols-3">
+        <ol className="glass mt-16 grid rounded-[28px] md:grid-cols-3">
           {FEE_KINDS.map(([title, body]) => (
-            <li key={title} data-fee-kind className="border-t border-line py-6">
-              <h3 className="display text-[26px] leading-tight">{title}</h3>
+            <li key={title} data-fee-kind className="border-line p-7 max-md:[&:not(:first-child)]:border-t md:[&:not(:first-child)]:border-l">
+              <h3 className="display text-[24px] leading-tight">{title}</h3>
               <p className="mt-2 text-[14px] text-text-2">{body}</p>
             </li>
           ))}
@@ -447,9 +462,9 @@ export default function Landing() {
 
       {/* 5 · Liquidity protection */}
       <section data-lock className="grid gap-12 py-32 md:grid-cols-12">
-        <div className="md:sticky md:top-28 md:col-span-6 md:self-start">
+        <div className="md:sticky md:top-28 md:col-span-5 md:self-start">
           <p className="label">The lock</p>
-          <h2 className="display mt-6 text-[clamp(48px,7vw,112px)] leading-[1]">
+          <h2 className="display mt-6 text-[clamp(44px,5.8vw,84px)] leading-[1]">
             <Words text="Principal" />
             <br />
             <Words text="cannot leave." className="italic text-copper-hi" />
@@ -460,14 +475,18 @@ export default function Landing() {
             to MOPSY&apos;s fee wallet. Nobody can remove the liquidity, MOPSY included.
           </p>
         </div>
-        <ol className="md:col-span-6 md:pt-10">
+        <ol className="md:col-span-7">
           {TERMS.map(([title, body, by], i) => (
-            <li key={title} data-term className="py-6">
+            <li key={title} data-term className="py-5">
               <div data-rule className="h-px origin-left bg-line-2" />
-              <div data-body className="mt-6 grid gap-2 sm:grid-cols-[3rem_1fr]">
-                <span className="num text-[12px] text-text-3">0{i + 1}</span>
+              <div data-body className="mt-6 grid gap-4 sm:grid-cols-[2.5rem_1fr] sm:gap-6">
+                <span aria-hidden="true" className="flex size-10 items-center justify-center rounded-xl border border-line-2 bg-white/[0.03] text-copper-hi">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                    {TERM_ICONS[i]}
+                  </svg>
+                </span>
                 <div>
-                  <h3 className="display text-[30px] leading-tight">{title}</h3>
+                  <h3 className="display text-[27px] leading-tight">{title}</h3>
                   <p className="mt-2 text-[14px] text-text-2">{body}</p>
                   <p className="num mt-2 text-[11.5px] text-text-3">enforced by {by}</p>
                 </div>
@@ -482,7 +501,7 @@ export default function Landing() {
         <div className="mb-10 flex flex-wrap items-end justify-between gap-6">
           <div>
             <p className="label">The ledger</p>
-            <h2 className="display mt-5 text-[clamp(44px,6vw,92px)]">Latest launches.</h2>
+            <h2 className="display mt-5 text-[clamp(40px,5vw,76px)]">Latest launches.</h2>
           </div>
           <Link href="/explore" className="btn btn-ghost">
             Explore all
@@ -502,7 +521,7 @@ export default function Landing() {
       {/* 7 · Final call */}
       <section data-cta className="flex min-h-[80svh] flex-col items-center justify-center py-32 text-center">
         <p className="label">One transaction</p>
-        <h2 className="display mt-6 max-w-[14ch] text-[clamp(56px,9vw,144px)]">
+        <h2 className="display mt-6 max-w-[14ch] text-[clamp(52px,7.6vw,110px)]">
           <Words text="Write the terms" /> <Words text="once." className="italic text-copper-hi" />
         </h2>
         <p className="mt-8 max-w-[52ch] text-text-2">

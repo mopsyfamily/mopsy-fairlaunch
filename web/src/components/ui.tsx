@@ -39,18 +39,18 @@ export function PageHead({ kicker, title, dek, children }: { kicker: string; tit
     { scope: ref },
   );
   return (
-    <div ref={ref} className="legible grid gap-8 pb-12 pt-36 md:grid-cols-12 md:pt-44">
-      <div className="md:col-span-8">
+    <div ref={ref} className="legible grid gap-8 pb-12 pt-32 md:grid-cols-12">
+      <div className="md:col-span-7">
         <p data-fade className="label">
           {kicker}
         </p>
-        <h1 className="display mt-5 text-[clamp(52px,8.4vw,124px)]">
+        <h1 className="display mt-5 text-[clamp(46px,5.3vw,76px)]">
           <Words text={title} />
         </h1>
       </div>
-      <div className="flex flex-col justify-end gap-5 md:col-span-4">
+      <div className="flex flex-col justify-end gap-5 md:col-span-5">
         {dek && (
-          <p data-fade className="max-w-[44ch] text-[15.5px] text-text-2">
+          <p data-fade className="max-w-[44ch] text-[15px] text-text-2">
             {dek}
           </p>
         )}
