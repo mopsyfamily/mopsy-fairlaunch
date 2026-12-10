@@ -234,6 +234,9 @@ export default function MopsyCore() {
     <div aria-hidden className="pointer-events-none fixed inset-0 -z-10">
       <Boundary>
         <Canvas
+          // R3F sets pointer-events: auto on its own container, which would override the wrapper's none and make the
+          // full-viewport stage swallow clicks meant for the footer; the Core takes no pointer input.
+          style={{ pointerEvents: "none" }}
           // Reduced motion: the scene is static, so render only when R3F is told something changed (mount, resize).
           frameloop={!compiled ? "never" : still ? "demand" : "always"}
           dpr={mobile ? [1, 1.25] : [1, 1.75]}
