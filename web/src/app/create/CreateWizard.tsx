@@ -545,7 +545,7 @@ export default function CreateWizard() {
         </div>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
+      <div className="grid gap-8 lg:grid-cols-[1fr_378px]">
         <div ref={panel} className="scroll-mt-28">
           {/* Progress: every step is a real button; you can go back freely, forward once the step is valid. */}
           <ol className="legible mb-5 grid grid-cols-5 gap-2" aria-label="Steps">
@@ -566,10 +566,10 @@ export default function CreateWizard() {
             ))}
           </ol>
 
-          <section className="glass overflow-hidden rounded-[28px] p-6 sm:p-10" aria-labelledby="step-title">
+          <section className="glass overflow-hidden rounded-[28px] p-6 sm:p-8" aria-labelledby="step-title">
             <div data-step-body>
               <p className="label sm:hidden">Step {step + 1} of 5</p>
-              <h2 id="step-title" className="display mt-1 text-[clamp(40px,5vw,64px)]">
+              <h2 id="step-title" className="display mt-1 text-[clamp(34px,3.4vw,46px)]">
                 {STEPS[step].title}
               </h2>
               <p className="mt-3 max-w-[56ch] text-[14.5px] text-text-2">{STEPS[step].hint}</p>
@@ -940,9 +940,20 @@ export default function CreateWizard() {
 
         {/* The record, filling in as you write it. */}
         <aside className="lg:sticky lg:top-28 lg:self-start">
-          <div className="glass rounded-[28px] p-7">
+          <div className="glass rounded-[28px] p-6">
             <p className="label">On the record</p>
-            <p className="display mt-3 text-[30px] leading-tight">{name || "Untitled launch"}</p>
+            <div className="mt-5 flex items-center gap-3.5">
+              {/* Placeholder mark from the ticker until the token exists; decorative, the name follows. */}
+              <span aria-hidden="true" className="num flex size-10 shrink-0 items-center justify-center rounded-xl border border-line-2 bg-white/[0.03] text-[12px] text-copper-hi">
+                {symbol.trim().slice(0, 2).toUpperCase() || "M"}
+              </span>
+              <div className="min-w-0">
+                <p className="display truncate text-[28px] leading-tight">{name || "Untitled launch"}</p>
+                <p className="num mt-0.5 truncate text-[12px] text-text-3">
+                  {symbol.trim().toUpperCase() || "TICKER"} · {bondingMode ? "Bonding curve" : "Direct"}
+                </p>
+              </div>
+            </div>
             <dl className="mt-6 divide-y divide-line text-[13.5px]">
               {record.slice(1).map(([k, v]) => (
                 <div key={k} className="flex justify-between gap-4 py-2.5">

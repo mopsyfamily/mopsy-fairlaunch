@@ -23,7 +23,7 @@ const SOCIALS = [
 export default function Footer() {
   return (
     <footer className="relative z-[2] mx-auto mt-32 w-full max-w-[1360px] px-5 pb-10 sm:px-8 lg:px-12">
-      <div className="grid gap-10 border-t border-line pt-10 md:grid-cols-[1.2fr_1fr_1fr]">
+      <div className="grid gap-10 border-t border-line pt-10 md:grid-cols-[1.5fr_0.9fr_1.1fr]">
         <div>
           <p className="text-[13px] font-semibold tracking-[0.42em]">MOPSY</p>
           <p className="mt-4 max-w-[46ch] text-[13.5px] text-text-2">
@@ -54,6 +54,7 @@ export default function Footer() {
           </ul>
         </div>
         <nav aria-label="Footer" className="grid content-start gap-1 text-[14px]">
+          <p className="label mb-3">Navigation</p>
           {[
             ["/explore", "Explore launches"],
             ["/create", "Create a launch"],
@@ -67,7 +68,10 @@ export default function Footer() {
             </Link>
           ))}
         </nav>
-        <FooterContracts />
+        <div>
+          <p className="label mb-4">Contracts</p>
+          <FooterContracts />
+        </div>
       </div>
     </footer>
   );
