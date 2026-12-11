@@ -198,7 +198,14 @@ export default function Landing() {
 
           // ── 1 · Hero: words resolve from blur, the Core rises out of the dark ──
           Object.assign(core, hero, { y: hero.y - 0.25, ring: 0, opacity: 0 });
-          gsap.to(core, { y: hero.y, opacity: heroOpacity, duration: 2.2, ease: "expo.out", delay: 0.2 });
+          const rise = gsap.to(core, { y: hero.y, opacity: heroOpacity, duration: 2.2, ease: "expo.out", delay: 0.2 });
+          // A scroll during the rise hands the Core to the scroll timelines; otherwise the timed rise would keep fading it
+          // back in over whatever section the reader has already reached.
+          const stopRise = () => {
+            rise.kill();
+            ScrollTrigger.update();
+          };
+          window.addEventListener("scroll", stopRise, { once: true, passive: true });
           gsap.from("[data-hero] .reveal-word", { opacity: 0, filter: "blur(18px)", y: 24, duration: 1.4, ease: "expo.out", stagger: 0.07, delay: 0.15 });
           gsap.from("[data-hero-fade]", { opacity: 0, y: 16, duration: 1, ease: "power3.out", delay: 0.7, stagger: 0.1 });
           gsap.to("[data-hero]", {
@@ -262,7 +269,7 @@ export default function Landing() {
           // Right of the centred headline, once the market row above has scrolled past that corner.
           if (desktop) fade("[data-cta]", { scale: 0.4, opacity: 0.5, ring: 0.4 }, "top 55%", "top 20%");
           const footer = document.querySelector("footer");
-          if (footer) leg(footer, { palette: 3.0, core: desktop ? { opacity: 0 } : undefined }, "top 70%"); // the footer's contract list sits on the right
+          if (footer) leg(footer, { palette: 3.0, core: desktop ? { opacity: 0 } : undefined }, "top 88%"); // gone before the footer's contract list (right) arrives
 
           // ── 2 · Manifesto: each word comes up out of the dark as you read ──
           gsap.fromTo(
@@ -349,6 +356,7 @@ export default function Landing() {
           });
 
           return () => {
+            window.removeEventListener("scroll", stopRise);
             gsap.killTweensOf(core);
           };
         },
