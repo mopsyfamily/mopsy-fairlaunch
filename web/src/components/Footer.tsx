@@ -22,8 +22,8 @@ const SOCIALS = [
 
 export default function Footer() {
   return (
-    <footer className="relative z-[2] mx-auto mt-32 w-full max-w-[1360px] px-5 pb-10 sm:px-8 lg:px-12">
-      <div className="grid gap-10 border-t border-line pt-10 md:grid-cols-[1.5fr_0.9fr_1.1fr]">
+    <footer className="relative z-[2] mx-auto mt-20 w-full max-w-[1360px] px-5 pb-12 sm:px-8 lg:px-12">
+      <div className="grid gap-10 border-t border-line pt-10 md:grid-cols-[1.35fr_0.85fr_1fr] md:gap-12">
         <div>
           <p className="text-[13px] font-semibold tracking-[0.42em]">MOPSY</p>
           <p className="mt-4 max-w-[46ch] text-[13.5px] text-text-2">
@@ -69,7 +69,7 @@ export default function Footer() {
           ))}
         </nav>
         <div>
-          <p className="label mb-4">Contracts</p>
+          <p className="label mb-3">Contracts</p>
           <FooterContracts />
         </div>
       </div>

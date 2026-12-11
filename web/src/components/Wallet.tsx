@@ -107,7 +107,7 @@ function Connected({ side }: { side: string }) {
         <span className="sr-only">Connected to Elysium. Open wallet menu</span>
       </button>
       {open && address && (
-        <div role="menu" className={`glass glass-strong absolute ${side} top-12 z-50 w-72 max-w-[calc(100vw-2rem)] rounded-[20px] p-2`}>
+        <div role="menu" className={`glass glass-strong pop-in absolute ${side} top-12 z-50 w-72 max-w-[calc(100vw-2rem)] rounded-[20px] p-2`}>
           <div className="px-3 pb-3 pt-2">
             <p className="label">Connected · Elysium</p>
             <p className="num mt-1 break-all text-[12.5px] text-text-2">{address}</p>
@@ -182,7 +182,7 @@ function Panel({ label, side, onClose, children }: { label: string; side: string
       aria-label={label}
       tabIndex={-1}
       // Near-opaque: it holds values to read and copy, so the page must not show through.
-      className={`glass absolute ${side} top-12 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-[20px] bg-[rgb(14_12_11/0.96)] p-4 text-[13.5px] text-text-2 outline-none`}
+      className={`glass pop-in absolute ${side} top-12 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-[20px] bg-[rgb(14_12_11/0.96)] p-4 text-[13.5px] text-text-2 outline-none`}
     >
       <div className="flex items-start justify-between gap-3">
         <p className="label pt-1">{label}</p>
@@ -291,7 +291,7 @@ function WalletNote({ text, onClose, side }: { text: string; onClose: () => void
     return () => clearTimeout(t);
   }, [text, onClose]);
   return (
-    <p role="alert" className={`glass glass-strong absolute ${side} top-12 z-50 w-64 max-w-[calc(100vw-2rem)] rounded-2xl px-4 py-3 text-[12.5px] text-text-2`}>
+    <p role="alert" className={`glass glass-strong pop-in absolute ${side} top-12 z-50 w-64 max-w-[calc(100vw-2rem)] rounded-2xl px-4 py-3 text-[12.5px] text-text-2`}>
       {text}
     </p>
   );
@@ -343,7 +343,7 @@ function InjectedConnect({ side }: { side: string }) {
         {isPending ? "Check your wallet…" : "Connect wallet"}
       </button>
       {choosing && (
-        <div role="menu" aria-label="Choose a wallet" className={`glass glass-strong absolute ${side} top-12 z-50 w-60 max-w-[calc(100vw-2rem)] rounded-[20px] p-2`}>
+        <div role="menu" aria-label="Choose a wallet" className={`glass glass-strong pop-in absolute ${side} top-12 z-50 w-60 max-w-[calc(100vw-2rem)] rounded-[20px] p-2`}>
           {options.map((c) => (
             <button
               key={c.uid}

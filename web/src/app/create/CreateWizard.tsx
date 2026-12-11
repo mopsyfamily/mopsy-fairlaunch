@@ -26,6 +26,7 @@ import {
   type TokenLinks,
 } from "@/lib/links";
 import { ImageField } from "@/components/ImageField";
+import { VerifiedImage } from "@/components/VerifiedImage";
 import { useHypeUsd } from "@/lib/price";
 import { useReady } from "@/components/Wallet";
 import { fairLaunchFactoryAbi } from "@/lib/abi";
@@ -99,6 +100,12 @@ const MODE_OPTIONS: { value: Mode; label: string }[] = [
 ];
 /** How far MOPSY's on-chain reference start market cap may sit from $3,000 at the live price before the wizard warns. */
 const REF_DRIFT_WARN = 0.1;
+
+const DEST_HINT: Record<Destination, string> = {
+  creator: "Direct to your wallet",
+  holders: "Streamed to token holders",
+  recipient: "Wallet or GitHub account",
+};
 
 const STEPS = [
   { key: "token", title: "The token", hint: "Fixed supply, 18 decimals, minted once. Nothing about it can change later." },
@@ -545,7 +552,7 @@ export default function CreateWizard() {
         </div>
       )}
 
-      <div className="grid gap-8 lg:grid-cols-[1fr_378px]">
+      <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_380px]">
         <div ref={panel} className="scroll-mt-28">
           {/* Progress: every step is a real button; you can go back freely, forward once the step is valid. */}
           <ol className="legible mb-5 grid grid-cols-5 gap-2" aria-label="Steps">
@@ -558,8 +565,11 @@ export default function CreateWizard() {
                   className="group block w-full py-3 text-left disabled:cursor-not-allowed sm:py-0"
                 >
                   <span className={`block h-[3px] rounded-full transition-colors duration-500 ${i < step ? "bg-copper" : i === step ? "bg-text" : "bg-white/10"}`} />
-                  <span className={`sr-only text-[12px] font-semibold sm:not-sr-only sm:mt-2.5 sm:block ${i === step ? "text-text" : "text-text-3 group-enabled:group-hover:text-text-2"}`}>
-                    {String(i + 1).padStart(2, "0")} · {s.title}
+                  <span className={`sr-only flex items-center gap-1.5 text-[12px] font-semibold sm:not-sr-only sm:mt-2.5 sm:flex ${i === step ? "text-text" : "text-text-3 group-enabled:group-hover:text-text-2"}`}>
+                    <span>
+                      {String(i + 1).padStart(2, "0")} · {s.title}
+                    </span>
+                    {i < step && (stepOk(i) ? <span className="text-copper-hi" aria-hidden="true">✓</span> : <span className="h-1.5 w-1.5 rounded-full bg-down" aria-hidden="true" />)}
                   </span>
                 </button>
               </li>
@@ -569,12 +579,12 @@ export default function CreateWizard() {
           <section className="glass overflow-hidden rounded-[28px] p-6 sm:p-8" aria-labelledby="step-title">
             <div data-step-body>
               <p className="label sm:hidden">Step {step + 1} of 5</p>
-              <h2 id="step-title" className="display mt-1 text-[clamp(34px,3.4vw,46px)]">
+              <h2 id="step-title" className="display mt-1 text-[clamp(32px,3.6vw,46px)] leading-[1.05]">
                 {STEPS[step].title}
               </h2>
-              <p className="mt-3 max-w-[56ch] text-[14.5px] text-text-2">{STEPS[step].hint}</p>
+              <p className="mt-2.5 max-w-[56ch] text-[14.5px] leading-[1.6] text-text-2">{STEPS[step].hint}</p>
 
-              <div className="mt-10 grid gap-6">
+              <div className="mt-7 grid gap-5">
                 {step === 0 && (
                   <>
                     <div className="grid gap-6 sm:grid-cols-2">
@@ -702,23 +712,28 @@ export default function CreateWizard() {
                         Your share is the fee after MOPSY&apos;s 0.4%. Send all of it to one destination, or split it between two. Fixed forever at
                         launch.
                       </p>
-                      <div className="grid gap-2 sm:grid-cols-3">
+                      <div className="grid gap-3 sm:grid-cols-3">
                         {DESTINATIONS.map((d) => {
                           const on = dests.includes(d);
                           const full = !on && dests.length >= 2;
                           return (
                             <label
                               key={d}
-                              className={`flex min-h-11 items-center gap-3 rounded-xl border px-4 py-2.5 text-[14px] ${on ? "border-text text-text" : "border-line text-text-2"} ${full ? "opacity-50" : "cursor-pointer"}`}
+                              className={`flex min-h-11 items-start gap-3 rounded-2xl border p-4 text-[14px] transition-colors duration-200 ${
+                                on ? "border-copper/60 bg-copper/[0.08] text-text" : "border-line bg-white/[0.02] text-text-2 hover:border-line-2 hover:bg-white/[0.04]"
+                              } ${full ? "opacity-50" : "cursor-pointer"}`}
                             >
                               <input
                                 type="checkbox"
-                                className="size-4 accent-[var(--color-copper,#c08457)]"
+                                className="mt-0.5 size-4 shrink-0 accent-[var(--color-copper,#c08457)]"
                                 checked={on}
                                 disabled={full}
                                 onChange={() => setDests(on ? dests.filter((x) => x !== d) : [...dests, d])}
                               />
-                              {DESTINATION_LABEL[d]}
+                              <span className="min-w-0">
+                                <span className="block font-medium">{DESTINATION_LABEL[d]}</span>
+                                <span className="mt-0.5 block text-[12px] text-text-3">{DEST_HINT[d]}</span>
+                              </span>
                             </label>
                           );
                         })}
@@ -740,7 +755,7 @@ export default function CreateWizard() {
                             step={1}
                             value={Number.isFinite(splitN) ? Math.min(100, Math.max(0, splitN)) : 50}
                             onChange={(e) => setSplitPct(e.target.value)}
-                            className="h-11 w-full accent-[var(--color-copper,#c08457)] sm:h-6"
+                            className="range h-11 sm:h-6"
                             aria-valuetext={routeMap ? `${pct(routeMap[pair[0]])} to ${DESTINATION_LABEL[pair[0]]}, ${pct(routeMap[pair[1]])} to ${DESTINATION_LABEL[pair[1]]}` : undefined}
                           />
                           <input
@@ -836,7 +851,7 @@ export default function CreateWizard() {
                             step={1}
                             value={lockPct}
                             onChange={(e) => setLockPct(e.target.value)}
-                            className="mt-3 h-11 w-full accent-[var(--color-copper,#c08457)] sm:h-6"
+                            className="range mt-3 h-11 sm:h-6"
                             aria-valuetext={`${lockPctN}% locked`}
                           />
                         </div>
@@ -942,21 +957,27 @@ export default function CreateWizard() {
         <aside className="lg:sticky lg:top-28 lg:self-start">
           <div className="glass rounded-[28px] p-6">
             <p className="label">On the record</p>
-            <div className="mt-5 flex items-center gap-3.5">
-              {/* Placeholder mark from the ticker until the token exists; decorative, the name follows. */}
-              <span aria-hidden="true" className="num flex size-10 shrink-0 items-center justify-center rounded-xl border border-line-2 bg-white/[0.03] text-[12px] text-copper-hi">
-                {symbol.trim().slice(0, 2).toUpperCase() || "M"}
-              </span>
+            <div className="mt-4 flex items-center gap-3.5">
+              {image ? (
+                <VerifiedImage image={image} alt={`${symbol || name || "Token"} preview`} className="size-10 shrink-0 rounded-xl border border-line object-cover" />
+              ) : (
+                <span
+                  aria-hidden="true"
+                  className="num flex size-10 shrink-0 items-center justify-center rounded-xl border border-line bg-white/[0.04] text-[12px] text-copper-hi"
+                >
+                  {(symbol || name || "M").slice(0, 2).toUpperCase()}
+                </span>
+              )}
               <div className="min-w-0">
-                <p className="display truncate text-[28px] leading-tight">{name || "Untitled launch"}</p>
-                <p className="num mt-0.5 truncate text-[12px] text-text-3">
-                  {symbol.trim().toUpperCase() || "TICKER"} · {bondingMode ? "Bonding curve" : "Direct"}
+                <p className="display truncate text-[28px] leading-none">{name || "Untitled launch"}</p>
+                <p className="num mt-1.5 truncate text-[12px] text-text-3">
+                  {symbol || "TICKER"} · {bondingMode ? "Bonding curve" : "Direct"}
                 </p>
               </div>
             </div>
-            <dl className="mt-6 divide-y divide-line text-[13.5px]">
+            <dl className="mt-5 divide-y divide-line text-[13px]">
               {record.slice(1).map(([k, v]) => (
-                <div key={k} className="flex justify-between gap-4 py-2.5">
+                <div key={k} className="flex justify-between gap-4 py-2">
                   <dt className="shrink-0 text-text-3">{k}</dt>
                   <dd className="num text-right">{v}</dd>
                 </div>

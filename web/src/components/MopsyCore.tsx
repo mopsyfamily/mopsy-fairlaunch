@@ -5,185 +5,227 @@ import { Component, useCallback, useEffect, useMemo, useRef, useState, type Reac
 import * as THREE from "three";
 import { core, prefersReducedMotion } from "@/lib/atmosphere";
 
-// 3D simplex noise (Ashima / Stefan Gustavson, MIT), used to grow the molten surface on the GPU.
-const NOISE = /* glsl */ `
-vec4 permute(vec4 x){ return mod(((x*34.0)+1.0)*x, 289.0); }
-vec4 taylorInvSqrt(vec4 r){ return 1.79284291400159 - 0.85373472095314 * r; }
-float snoise(vec3 v){
-  const vec2 C = vec2(1.0/6.0, 1.0/3.0);
-  const vec4 D = vec4(0.0, 0.5, 1.0, 2.0);
-  vec3 i = floor(v + dot(v, C.yyy));
-  vec3 x0 = v - i + dot(i, C.xxx);
-  vec3 g = step(x0.yzx, x0.xyz);
-  vec3 l = 1.0 - g;
-  vec3 i1 = min(g.xyz, l.zxy);
-  vec3 i2 = max(g.xyz, l.zxy);
-  vec3 x1 = x0 - i1 + C.xxx;
-  vec3 x2 = x0 - i2 + 2.0 * C.xxx;
-  vec3 x3 = x0 - 1.0 + 3.0 * C.xxx;
-  i = mod(i, 289.0);
-  vec4 p = permute(permute(permute(i.z + vec4(0.0, i1.z, i2.z, 1.0)) + i.y + vec4(0.0, i1.y, i2.y, 1.0)) + i.x + vec4(0.0, i1.x, i2.x, 1.0));
-  float n_ = 1.0/7.0;
-  vec3 ns = n_ * D.wyz - D.xzx;
-  vec4 j = p - 49.0 * floor(p * ns.z * ns.z);
-  vec4 x_ = floor(j * ns.z);
-  vec4 y_ = floor(j - 7.0 * x_);
-  vec4 x = x_ * ns.x + ns.yyyy;
-  vec4 y = y_ * ns.x + ns.yyyy;
-  vec4 h = 1.0 - abs(x) - abs(y);
-  vec4 b0 = vec4(x.xy, y.xy);
-  vec4 b1 = vec4(x.zw, y.zw);
-  vec4 s0 = floor(b0) * 2.0 + 1.0;
-  vec4 s1 = floor(b1) * 2.0 + 1.0;
-  vec4 sh = -step(h, vec4(0.0));
-  vec4 a0 = b0.xzyw + s0.xzyw * sh.xxyy;
-  vec4 a1 = b1.xzyw + s1.xzyw * sh.zzww;
-  vec3 p0 = vec3(a0.xy, h.x);
-  vec3 p1 = vec3(a0.zw, h.y);
-  vec3 p2 = vec3(a1.xy, h.z);
-  vec3 p3 = vec3(a1.zw, h.w);
-  vec4 norm = taylorInvSqrt(vec4(dot(p0,p0), dot(p1,p1), dot(p2,p2), dot(p3,p3)));
-  p0 *= norm.x; p1 *= norm.y; p2 *= norm.z; p3 *= norm.w;
-  vec4 m = max(0.6 - vec4(dot(x0,x0), dot(x1,x1), dot(x2,x2), dot(x3,x3)), 0.0);
-  m = m * m;
-  return 42.0 * dot(m*m, vec4(dot(p0,x0), dot(p1,x1), dot(p2,x2), dot(p3,x3)));
+const VERT = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = vec4(position.xy, 0.0, 1.0);
 }
-// Molten body: a slow low-frequency swell plus finer folds, like metal cooling while it turns.
-float field(vec3 p, float t) {
-  return snoise(p * 0.85 + vec3(0.0, t * 0.12, 0.0)) * 0.3
-       + snoise(p * 1.9 - vec3(t * 0.16, 0.0, t * 0.06)) * 0.05;
-}
-vec3 displaced(vec3 p, float t) { return p + normalize(p) * field(p, t); }
 `;
 
-/** Environment light: a dark room with copper, blue and silver panels, baked once into a PMREM map. */
-function StudioEnvironment() {
-  const get = useThree((s) => s.get);
-  useEffect(() => {
-    const { gl, scene } = get();
-    const room = new THREE.Scene();
-    room.background = new THREE.Color("#030304");
-    const panel = (color: string, intensity: number, w: number, h: number, pos: [number, number, number]) => {
-      const m = new THREE.Mesh(
-        new THREE.PlaneGeometry(w, h),
-        new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(intensity), side: THREE.DoubleSide }),
-      );
-      m.position.set(...pos);
-      m.lookAt(0, 0, 0);
-      room.add(m);
-    };
-    panel("#ff8a45", 5, 6, 3, [-6, 1.5, 2]); // molten copper key
-    panel("#4f7dff", 3.2, 5, 4, [6, -1, -2]); // cold blue rim
-    panel("#e8ecf2", 2.2, 10, 0.5, [0, 6, 0]); // silver top strip, the long highlight
-    panel("#c26a3a", 1.2, 8, 2, [0, -6, 3]); // warm bounce from below
-    const pmrem = new THREE.PMREMGenerator(gl);
-    const env = pmrem.fromScene(room, 0.035).texture;
-    scene.environment = env;
-    return () => {
-      scene.environment = null;
-      env.dispose();
-      pmrem.dispose();
-    };
-  }, [get]);
-  return null;
+const FRAG = /* glsl */ `
+precision highp float;
+
+varying vec2 vUv;
+
+uniform vec2 uResolution;
+uniform float uTime;
+uniform vec2 uOffset;
+uniform float uScale;
+uniform float uOpacity;
+uniform float uRing;
+uniform float uSlosh;
+uniform float uImpulse;
+uniform float uRotX;
+uniform float uRotY;
+uniform float uRotZ;
+uniform float uTwist;
+uniform float uSpread;
+
+mat2 rot2(float a) {
+  float c = cos(a);
+  float s = sin(a);
+  return mat2(c, -s, s, c);
 }
 
-function Core({ detail, still }: { detail: number; still: boolean }) {
-  const group = useRef<THREE.Group>(null);
-  const ring = useRef<THREE.Mesh>(null);
-  const { viewport } = useThree();
-  const uniforms = useRef({ uTime: { value: 0 } });
-  const mat = useRef<THREE.MeshPhysicalMaterial>(null);
-  const ringMatRef = useRef<THREE.MeshPhysicalMaterial>(null);
+float waveVal(float x) {
+  float u = clamp(abs(x) / 0.86, 0.0, 1.0);
+  return -0.34 * 0.5 * (1.0 + cos(3.14159265 * u));
+}
 
-  const material = useMemo(() => {
-    const m = new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color("#9c6a48"),
-      metalness: 1,
-      roughness: 0.3,
-      clearcoat: 0.6,
-      clearcoatRoughness: 0.18,
-      transparent: true,
-    });
-    m.onBeforeCompile = (shader) => {
-      shader.uniforms.uTime = uniforms.current.uTime;
-      shader.vertexShader = shader.vertexShader
-        .replace("#include <common>", `#include <common>\nuniform float uTime;\n${NOISE}`)
-        .replace(
-          "#include <beginnormal_vertex>",
-          /* glsl */ `
-          // Normal from finite differences on the displaced surface, so lighting follows the folds.
-          vec3 p0 = displaced(position, uTime);
-          vec3 tng = normalize(cross(normal, abs(normal.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
-          vec3 btn = cross(normal, tng);
-          float e = 0.01;
-          vec3 pT = displaced(position + tng * e, uTime);
-          vec3 pB = displaced(position + btn * e, uTime);
-          vec3 objectNormal = normalize(cross(pT - p0, pB - p0));
-          #ifdef USE_TANGENT
-            vec3 objectTangent = vec3(tangent.xyz);
-          #endif`,
-        )
-        .replace("#include <begin_vertex>", "vec3 transformed = p0;");
-    };
-    return m;
-  }, []);
+float waveSlope(float x) {
+  float ax = abs(x);
+  if (ax >= 0.86) return 0.0;
+  float s = 0.34 * 0.5 * (3.14159265 / 0.86) * sin(3.14159265 * ax / 0.86);
+  return x >= 0.0 ? s : -s;
+}
 
-  const geometry = useMemo(() => new THREE.IcosahedronGeometry(1, detail), [detail]);
-  const ringGeo = useMemo(() => new THREE.TorusGeometry(1.62, 0.011, 12, 240), []);
-  const ringMat = useMemo(
-    () => new THREE.MeshPhysicalMaterial({ color: "#c9ced6", metalness: 1, roughness: 0.18, transparent: true }),
-    [],
+// Smooth viscous liquid-metal MOPSY emblem SDF with helical per-ribbon follow-through twist
+float sdLogo(vec3 p) {
+  vec3 base = p;
+  base.xy *= rot2(uRotZ);
+  base.yz *= rot2(uRotX);
+
+  float calm = 1.0 - uRing * 0.88;
+  float d = 1e5;
+  float halfW = 1.12;
+  float halfH = 0.106;
+  float halfZ = 0.17;
+  float bevel = 0.032;
+
+  for (int i = 0; i < 4; i++) {
+    float fi = float(i);
+    vec3 q = base;
+    q.z -= (fi - 2.0) * uSpread * calm;
+    q.xz *= rot2(uRotY + (fi - 2.0) * uTwist * calm);
+
+    float w = waveVal(q.x);
+    float slope = waveSlope(q.x);
+    float invSlope = inversesqrt(1.0 + slope * slope);
+
+    float bend = uImpulse * 0.05 * cos(q.x * 1.55) * calm;
+    float lag = sin(uTime * 2.2 - fi * 0.7) * (0.009 + 0.032 * uSlosh) * calm;
+    float cy = (0.76 - fi * 0.365) + w + lag + bend;
+
+    float dy = (abs(q.y - cy) * invSlope) - halfH;
+    float dx = abs(q.x) - halfW;
+    float dz = abs(q.z) - halfZ;
+    vec3 b = vec3(dx, dy, dz);
+    float di = length(max(b, 0.0)) + min(max(b.x, max(b.y, b.z)), 0.0) - bevel;
+    d = min(d, di);
+  }
+
+  // 5th row clipped flat at yFloor = -0.86 into the 2 corner wedges
+  vec3 q4 = base;
+  q4.z -= 2.0 * uSpread * calm;
+  q4.xz *= rot2(uRotY + 2.0 * uTwist * calm);
+
+  float w4 = waveVal(q4.x);
+  float slope4 = waveSlope(q4.x);
+  float invSlope4 = inversesqrt(1.0 + slope4 * slope4);
+  float bend4 = uImpulse * 0.05 * cos(q4.x * 1.55) * calm;
+  float lag4 = sin(uTime * 2.2 - 4.0 * 0.7) * (0.009 + 0.032 * uSlosh) * calm;
+  float yTop5 = (0.76 - 4.0 * 0.365) + halfH + w4 + lag4 + bend4;
+  float yFloor = -0.86;
+  float dyTop = (q4.y - yTop5) * invSlope4;
+  float dyBot = yFloor - q4.y;
+  float dyW = max(dyTop, dyBot);
+  float dxW = abs(q4.x) - halfW;
+  float dzW = abs(q4.z) - halfZ;
+  vec3 bw = vec3(dxW, dyW, dzW);
+  float dWedge = length(max(bw, 0.0)) + min(max(bw.x, max(bw.y, bw.z)), 0.0) - bevel;
+  d = min(d, dWedge);
+
+  // Subtle surface ripple so studio reflections glide across turning faces
+  float ripple = sin(base.x * 3.8 + uTime * 2.2) * cos(base.y * 3.4 - uTime * 1.7) * (0.005 + 0.022 * uSlosh) * calm;
+  return d + ripple;
+}
+
+float sdLockRing(vec3 p) {
+  vec3 q = p;
+  float tilt = mix(1.12, 1.5707963, uRing);
+  q.yz *= rot2(tilt);
+  q.xz *= rot2(mix(0.32, 0.0, uRing));
+  float rad = mix(1.66, 1.54, uRing);
+  vec2 t = vec2(length(q.xz) - rad, q.y);
+  return length(t) - 0.024;
+}
+
+vec2 mapScene(vec3 p) {
+  float d1 = sdLogo(p);
+  if (uRing <= 0.05) return vec2(d1, 0.0);
+  float d2 = sdLockRing(p);
+  return d1 < d2 ? vec2(d1, 0.0) : vec2(d2, 1.0);
+}
+
+vec3 calcNormal(vec3 p) {
+  const float h = 0.0022;
+  const vec2 k = vec2(1.0, -1.0);
+  return normalize(
+    k.xyy * mapScene(p + k.xyy * h).x +
+    k.yyx * mapScene(p + k.yyx * h).x +
+    k.yxy * mapScene(p + k.yxy * h).x +
+    k.xxx * mapScene(p + k.xxx * h).x
   );
+}
 
-  useEffect(
-    () => () => {
-      geometry.dispose();
-      ringGeo.dispose();
-      material.dispose();
-      ringMat.dispose();
-    },
-    [geometry, ringGeo, material, ringMat],
-  );
+// High-contrast molten-copper studio reflection map with deep obsidian troughs
+vec3 sampleStudio(vec3 r) {
+  vec3 col = vec3(0.008, 0.007, 0.009);
+  // Vivid molten copper key (left)
+  col += vec3(1.05, 0.48, 0.20) * pow(max(0.0, dot(r, normalize(vec3(-0.78, 0.24, 0.56)))), 6.0) * 2.15;
+  // Warm amber sweep across angled front faces
+  col += vec3(0.95, 0.62, 0.36) * pow(max(0.0, dot(r, normalize(vec3(-0.32, 0.36, 0.87)))), 14.0) * 1.15;
+  // Cool blue rim light (right-back)
+  col += vec3(0.32, 0.52, 1.0) * pow(max(0.0, dot(r, normalize(vec3(0.80, -0.16, 0.54)))), 7.0) * 1.55;
+  // Crisp silver top highlight strip
+  col += vec3(0.94, 0.96, 1.0) * pow(max(0.0, dot(r, normalize(vec3(0.04, 0.92, 0.38)))), 26.0) * 1.85;
+  // Warm bounce from below
+  col += vec3(0.82, 0.40, 0.18) * pow(max(0.0, dot(r, normalize(vec3(0.12, -0.88, 0.45)))), 5.0) * 0.72;
+  return col;
+}
 
-  useFrame((state, dt) => {
-    const g = group.current;
-    if (!g || !ring.current || !mat.current || !ringMatRef.current) return;
-    const t = state.clock.elapsedTime;
-    if (!still) uniforms.current.uTime.value = t;
-    // Frame-rate independent easing toward the scroll-driven targets; under reduced motion, straight there.
-    const k = still ? 1 : 1 - Math.pow(0.0015, dt);
-    const tx = core.x * (viewport.width / 2);
-    const ty = core.y * (viewport.height / 2);
-    g.position.x += (tx - g.position.x) * k;
-    g.position.y += (ty - g.position.y) * k;
-    const s = core.scale * Math.min(1, viewport.width / 9);
-    g.scale.setScalar(g.scale.x + (s - g.scale.x) * k);
-    if (!still) {
-      g.rotation.y += dt * 0.12;
-      g.rotation.x = Math.sin(t * 0.21) * 0.12;
+void main() {
+  if (uOpacity <= 0.01) discard;
+
+  vec2 ndc = vUv * 2.0 - 1.0;
+  float aspect = uResolution.x / max(1.0, uResolution.y);
+  float tanHalfFov = 0.3152988; // tan(35 deg / 2)
+
+  vec3 ro = vec3(0.0, 0.0, 6.0);
+  vec3 rd = normalize(vec3(ndc.x * aspect * tanHalfFov, ndc.y * tanHalfFov, -1.0));
+
+  float invScale = 1.0 / max(0.1, uScale);
+
+  // Bounding sphere around the emblem and its ring (local radius 1.8): pixels whose ray misses it end here, so the
+  // march runs only on the few percent of the screen the Core covers, and starts and stops at the sphere.
+  vec3 oc = ro - vec3(uOffset, 0.0);
+  float rad = 1.8 * uScale;
+  float bq = dot(oc, rd);
+  float disc = bq * bq - (dot(oc, oc) - rad * rad);
+  if (disc <= 0.0) discard;
+  float sq = sqrt(disc);
+  float t = max(0.0, -bq - sq);
+  float tEnd = -bq + sq;
+
+  float matId = -1.0;
+  bool hit = false;
+
+  for (int i = 0; i < 64; i++) {
+    vec3 worldPos = ro + rd * t;
+    vec3 localPos = (worldPos - vec3(uOffset, 0.0)) * invScale;
+    vec2 res = mapScene(localPos);
+    float d = res.x * uScale;
+    if (d < 0.0022) {
+      hit = true;
+      matId = res.y;
+      break;
     }
-    // The ring: an open tilted orbit that closes flat around the core as liquidity locks.
-    const r = core.ring;
-    ring.current.rotation.x = THREE.MathUtils.lerp(1.15, Math.PI / 2, r) + (still ? 0 : Math.sin(t * 0.3) * 0.05 * (1 - r));
-    ring.current.rotation.y = THREE.MathUtils.lerp(0.35, 0, r);
-    ring.current.scale.setScalar(THREE.MathUtils.lerp(1.08, 0.86, r));
-    mat.current.opacity = core.opacity;
-    ringMatRef.current.opacity = core.opacity;
-    g.visible = core.opacity > 0.01;
-  });
+    t += d * 0.82;
+    if (t > tEnd) break;
+  }
 
-  return (
-    <group ref={group}>
-      <mesh geometry={geometry}>
-        <primitive object={material} ref={mat} attach="material" />
-      </mesh>
-      <mesh ref={ring} geometry={ringGeo}>
-        <primitive object={ringMat} ref={ringMatRef} attach="material" />
-      </mesh>
-    </group>
-  );
+  if (!hit) discard;
+
+  vec3 worldHit = ro + rd * t;
+  vec3 localHit = (worldHit - vec3(uOffset, 0.0)) * invScale;
+  vec3 n = calcNormal(localHit);
+  vec3 v = -rd;
+  vec3 r = reflect(-v, n);
+
+  vec3 env = sampleStudio(r);
+  float fresnel = pow(1.0 - max(0.0, dot(n, v)), 4.0);
+
+  vec3 col;
+  float alpha = uOpacity;
+
+  if (matId < 0.5) {
+    // Rich molten copper-bronze with gleaming bevel highlights
+    vec3 baseTint = vec3(0.92, 0.56, 0.34);
+    col = env * mix(baseTint, vec3(1.0), fresnel * 0.52);
+    float spec = pow(max(0.0, dot(r, normalize(vec3(-0.42, 0.62, 0.66)))), 42.0);
+    col += vec3(1.0, 0.88, 0.76) * spec * 0.85;
+  } else {
+    vec3 silverTint = vec3(0.79, 0.82, 0.86);
+    col = env * silverTint;
+    alpha *= clamp((uRing - 0.15) / 0.85, 0.0, 1.0);
+  }
+
+  col = col / (col + vec3(0.62));
+  col = pow(col, vec3(1.0 / 2.2));
+  gl_FragColor = vec4(col, alpha);
 }
+`;
 
 class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -191,66 +233,147 @@ class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
     return { failed: true };
   }
   render() {
-    return this.state.failed ? null : this.props.children; // no WebGL: the atmosphere still carries the page
+    return this.state.failed ? null : this.props.children;
   }
 }
 
-/** Fixed full-viewport stage for the Core on the landing page. Pointer events pass through. */
-/** Compiles every shader in the scene off the main thread (KHR_parallel_shader_compile) before the first frame,
- * so the Core never stalls scrolling or input with a synchronous compile. */
-function Warm({ onReady }: { onReady: () => void }) {
-  const { gl, scene, camera, invalidate } = useThree();
+function LiquidLogoStage({ still, onReady }: { still: boolean; onReady: () => void }) {
+  const matRef = useRef<THREE.ShaderMaterial>(null);
+  const meshRef = useRef<THREE.Mesh>(null);
+  const { viewport, size } = useThree();
+  const stateRef = useRef({
+    x: core.x * (viewport.width / 2),
+    y: core.y * (viewport.height / 2),
+    scale: core.scale * Math.min(1, viewport.width / 9),
+    lastY: typeof window !== "undefined" ? window.scrollY : 0,
+    spinY: 0.32,
+    spinVel: 0,
+    sloshPos: 0,
+    sloshVel: 0,
+    energy: 0,
+    opacity: 0,
+  });
+
+  const uniforms = useMemo(
+    () => ({
+      uResolution: { value: new THREE.Vector2(size.width, size.height) },
+      uTime: { value: 0 },
+      uOffset: { value: new THREE.Vector2(0, 0) },
+      uScale: { value: 1 },
+      uOpacity: { value: 0 },
+      uRing: { value: 0 },
+      uSlosh: { value: 0 },
+      uImpulse: { value: 0 },
+      uRotX: { value: 0 },
+      uRotY: { value: 0.32 },
+      uRotZ: { value: 0 },
+      uTwist: { value: 0 },
+      uSpread: { value: 0 },
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
   useEffect(() => {
-    let on = true;
-    const done = () => {
-      if (!on) return;
-      onReady();
-      invalidate();
-    };
-    gl.compileAsync(scene, camera).then(done, done);
-    return () => {
-      on = false;
-    };
-  }, [gl, scene, camera, invalidate, onReady]);
-  return null;
+    onReady();
+  }, [onReady]);
+
+  useFrame((state, rawDt) => {
+    const mat = matRef.current;
+    if (!mat) return;
+    const dt = Math.min(rawDt, 0.033);
+    const t = state.clock.elapsedTime;
+    const s = stateRef.current;
+    const r = core.ring;
+
+    const k = still ? 1 : 1 - Math.pow(0.0015, rawDt);
+    const tx = core.x * (viewport.width / 2);
+    const ty = core.y * (viewport.height / 2);
+    const ts = core.scale * Math.min(1, viewport.width / 9);
+    s.x += (tx - s.x) * k;
+    s.y += (ty - s.y) * k;
+    s.scale += (ts - s.scale) * k;
+    s.opacity += (core.opacity - s.opacity) * (still ? 1 : 1 - Math.pow(0.002, rawDt));
+
+    if (!still) {
+      const curY = window.scrollY;
+      const dy = curY - s.lastY;
+      s.lastY = curY;
+
+      // Scroll-coupled kinetic spin momentum + continuous smooth turntable rotation
+      const scrollTorque = THREE.MathUtils.clamp(dy * 0.0055, -0.35, 0.35);
+      s.spinVel += scrollTorque * 8.0 * dt;
+      s.spinVel *= Math.exp(-3.2 * dt);
+      const baseSpinRate = 0.42 * (1 - r * 0.65);
+      s.spinY += (baseSpinRate + s.spinVel) * dt;
+
+      // Heavily damped viscous spring for ribbon inertia & helical follow-through twist
+      const impulse = THREE.MathUtils.clamp(dy / 80, -0.9, 0.9);
+      s.sloshVel += impulse * 1.6;
+      const accel = -18 * s.sloshPos - 6.2 * s.sloshVel;
+      s.sloshVel += accel * dt;
+      s.sloshPos += s.sloshVel * dt;
+
+      const targetEnergy = THREE.MathUtils.clamp(
+        Math.abs(dy) / 34 + Math.abs(s.sloshPos) * 0.6 + Math.abs(s.spinVel) * 0.28,
+        0,
+        0.55,
+      );
+      s.energy += (targetEnergy - s.energy) * Math.min(1, dt * 7);
+    }
+
+    // Fully faded out (most of the page): skip the draw call entirely.
+    if (meshRef.current) meshRef.current.visible = s.opacity > 0.01;
+
+    mat.uniforms.uResolution.value.set(size.width, size.height);
+    mat.uniforms.uTime.value = still ? 0 : t;
+    mat.uniforms.uOffset.value.set(s.x, s.y);
+    mat.uniforms.uScale.value = s.scale;
+    mat.uniforms.uOpacity.value = s.opacity;
+    mat.uniforms.uRing.value = r;
+    mat.uniforms.uSlosh.value = still ? 0 : s.energy;
+    mat.uniforms.uImpulse.value = still ? 0 : THREE.MathUtils.clamp(s.sloshPos, -0.45, 0.45);
+    mat.uniforms.uRotY.value = still ? 0.32 : s.spinY;
+    mat.uniforms.uRotX.value = still ? -0.08 : (Math.sin(t * 0.55) * 0.24 - s.sloshPos * 0.2) * (1 - r * 0.7);
+    mat.uniforms.uRotZ.value = still ? 0.04 : (Math.cos(t * 0.42) * 0.1 + s.sloshPos * 0.14) * (1 - r * 0.7);
+    mat.uniforms.uTwist.value = still ? 0 : (s.sloshPos * 0.18 + Math.sin(t * 1.1) * 0.035 + s.spinVel * 0.06) * (1 - r);
+    mat.uniforms.uSpread.value = still ? 0 : (0.012 + s.energy * 0.085) * (1 - r);
+  });
+
+  return (
+    <mesh ref={meshRef} frustumCulled={false}>
+      <planeGeometry args={[2, 2]} />
+      <shaderMaterial ref={matRef} vertexShader={VERT} fragmentShader={FRAG} uniforms={uniforms} transparent depthWrite={false} />
+    </mesh>
+  );
 }
 
 export default function MopsyCore() {
   const mobile = typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches;
   const still = prefersReducedMotion();
-  // Building the geometry and compiling the shaders takes a few hundred ms of main thread: start it once the
-  // page is idle, after first paint and the intro, so it never blocks loading or the first interactions.
   const [ready, setReady] = useState(false);
   const [compiled, setCompiled] = useState(false);
-  const onCompiled = useCallback(() => setCompiled(true), []);
+  const onReady = useCallback(() => setCompiled(true), []);
+
   useEffect(() => {
     const ric = window.requestIdleCallback ?? ((cb: () => void) => window.setTimeout(cb, 300));
     const cancel = window.cancelIdleCallback ?? window.clearTimeout;
     const id = ric(() => setReady(true), { timeout: 1500 });
     return () => cancel(id);
   }, []);
+
   if (!ready) return null;
   return (
     <div aria-hidden className="pointer-events-none fixed inset-0 -z-10">
       <Boundary>
         <Canvas
-          // R3F sets pointer-events: auto on its own container, which would override the wrapper's none and make the
-          // full-viewport stage swallow clicks meant for the footer; the Core takes no pointer input.
           style={{ pointerEvents: "none" }}
-          // Reduced motion: the scene is static, so render only when R3F is told something changed (mount, resize).
           frameloop={!compiled ? "never" : still ? "demand" : "always"}
-          dpr={mobile ? [1, 1.25] : [1, 1.75]}
+          dpr={mobile ? 1 : [1, 1.5]}
           camera={{ position: [0, 0, 6], fov: 35 }}
-          gl={{ antialias: !mobile, alpha: true, powerPreference: "high-performance" }}
-          onCreated={({ gl }) => {
-            gl.toneMapping = THREE.ACESFilmicToneMapping;
-            gl.toneMappingExposure = 1.05;
-          }}
+          gl={{ antialias: false, alpha: true, powerPreference: "high-performance" }}
         >
-          <StudioEnvironment />
-          {/* Icosphere detail n has 60·n² vertices, each running 6 noise evaluations: 40 ≈ 98k on desktop, 28 on phones. */}
-          <Core detail={mobile ? 28 : 40} still={still} />
-          <Warm onReady={onCompiled} />
+          <LiquidLogoStage still={still} onReady={onReady} />
         </Canvas>
       </Boundary>
     </div>

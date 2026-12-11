@@ -4,7 +4,6 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 import gsap from "gsap";
-import { useBlockNumber } from "wagmi";
 import { atmosphere } from "@/lib/atmosphere";
 import { ConnectButton } from "./Wallet";
 
@@ -31,20 +30,6 @@ function useRouteMood(path: string) {
     const m = key ? MOOD[key] : { palette: 0.6, intensity: 0.36 };
     gsap.to(atmosphere, { ...m, drift: 0, duration: 1.6, ease: "power2.inOut", overwrite: true });
   }, [path]);
-}
-
-function Block() {
-  const { data } = useBlockNumber({ watch: { enabled: true, pollingInterval: 12_000 } });
-  return (
-    <span
-      className="num hidden h-7 items-center gap-2 rounded-full border border-line px-3 text-[11px] text-text-3 xl:inline-flex"
-      title="Latest Elysium block"
-    >
-      {/* Green once the RPC has answered with a block; grey until then. */}
-      <span aria-hidden="true" className={`size-1.5 rounded-full ${data !== undefined ? "bg-[#7fae8c]" : "bg-text-3"}`} />
-      {data !== undefined ? `#${data.toLocaleString("en-US")}` : "Elysium"}
-    </span>
-  );
 }
 
 function Bar({ path }: { path: string }) {
@@ -79,7 +64,7 @@ function Bar({ path }: { path: string }) {
               href={n.href}
               aria-current={isActive(n.href) ? "page" : undefined}
               className={`rounded-full border px-4 py-2 text-[11px] font-semibold uppercase tracking-[0.18em] transition-colors duration-200 ${
-                isActive(n.href) ? "border-line-2 bg-white/[0.06] text-text" : "border-transparent text-text-2 hover:text-text"
+                isActive(n.href) ? "border-white/[0.12] bg-white/[0.08] text-text" : "border-transparent text-text-2 hover:bg-white/[0.04] hover:text-text"
               }`}
             >
               {n.label}
@@ -87,7 +72,6 @@ function Bar({ path }: { path: string }) {
           ))}
         </nav>
         <div className="flex items-center gap-3">
-          <Block />
           <div className="hidden md:block">
             <ConnectButton align="end" />
           </div>
@@ -103,7 +87,7 @@ function Bar({ path }: { path: string }) {
         </div>
       </div>
       {open && (
-        <div id="mobile-nav" className="glass glass-strong mx-auto mt-2 max-w-[1360px] rounded-[22px] p-3 md:hidden">
+        <div id="mobile-nav" className="glass glass-strong pop-in mx-auto mt-2 max-w-[1360px] rounded-[22px] p-3 md:hidden">
           <nav aria-label="Main">
             {NAV.map((n) => (
               <Link
