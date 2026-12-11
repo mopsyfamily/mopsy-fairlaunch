@@ -148,6 +148,12 @@ export function PriceChart({ points, quote, loading, error }: { points: PricePoi
               if (e.key === "Escape") setHover(null);
             }}
           >
+            <defs>
+              <linearGradient id="price-area-grad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="rgb(208 138 90 / 0.22)" />
+                <stop offset="100%" stopColor="rgb(208 138 90 / 0)" />
+              </linearGradient>
+            </defs>
             {geo.ticks.map((v, i) => (
               <g key={i}>
                 <line x1={PAD.l} x2={w - geo.r} y1={geo.y(v)} y2={geo.y(v)} stroke="rgb(255 255 255 / 0.06)" />
@@ -156,7 +162,7 @@ export function PriceChart({ points, quote, loading, error }: { points: PricePoi
                 </text>
               </g>
             ))}
-            <path d={geo.area} fill="rgb(208 138 90 / 0.08)" />
+            <path d={geo.area} fill="url(#price-area-grad)" />
             <path d={geo.d} fill="none" stroke="#d08a5a" strokeWidth="1.6" strokeLinejoin="round" />
             {shown
               .filter((p) => p.kind === "swap")
@@ -176,6 +182,24 @@ export function PriceChart({ points, quote, loading, error }: { points: PricePoi
               </g>
             )}
           </svg>
+        )}
+        {geo && hp && (
+          <div
+            aria-hidden="true"
+            className="glass glass-strong pointer-events-none absolute top-2 z-10 rounded-xl px-3 py-2 text-[11.5px] shadow-lg"
+            style={
+              geo.x(hp.t) > w * 0.62
+                ? { right: Math.max(8, w - geo.x(hp.t) + 12) }
+                : { left: Math.max(8, geo.x(hp.t) + 12) }
+            }
+          >
+            <p className="num font-medium text-text">
+              {fmtNum(hp.price, 6)} {quote}
+            </p>
+            <p className="text-text-3">
+              {hp.kind === "swap" ? (hp.side === "buy" ? "Buy" : "Sell") : hp.kind === "open" ? "Opening" : "Now"} · {when(hp.t)}
+            </p>
+          </div>
         )}
       </div>
       <p className="mt-3 text-[11.5px] text-text-3">

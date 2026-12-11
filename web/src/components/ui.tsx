@@ -39,18 +39,18 @@ export function PageHead({ kicker, title, dek, children }: { kicker: string; tit
     { scope: ref },
   );
   return (
-    <div ref={ref} className="legible grid gap-8 pb-12 pt-32 md:grid-cols-12">
+    <div ref={ref} className="legible grid gap-6 pb-8 pt-28 md:grid-cols-12 md:items-end md:gap-8 md:pb-10 md:pt-32">
       <div className="md:col-span-7">
         <p data-fade className="label">
           {kicker}
         </p>
-        <h1 className="display mt-5 text-[clamp(46px,5.3vw,76px)]">
+        <h1 className="display mt-3 text-[clamp(40px,5.4vw,76px)] leading-[0.98]">
           <Words text={title} />
         </h1>
       </div>
-      <div className="flex flex-col justify-end gap-5 md:col-span-5">
+      <div className="flex flex-col justify-end gap-4 md:col-span-5">
         {dek && (
-          <p data-fade className="max-w-[44ch] text-[15px] text-text-2">
+          <p data-fade className="max-w-[46ch] text-[15px] leading-[1.6] text-text-2">
             {dek}
           </p>
         )}
@@ -113,9 +113,10 @@ export function Field({ label, error, hint, children }: { label: string; error?:
 
 export function Notice({ title, children, tone = "plain" }: { title: string; children?: ReactNode; tone?: "plain" | "error" }) {
   return (
-    <div className="glass rounded-[22px] px-7 py-8 sm:px-9" role={tone === "error" ? "alert" : "status"}>
-      <p className={`display text-[34px] leading-tight ${tone === "error" ? "text-down" : ""}`}>{title}</p>
-      {children && <div className="mt-3 max-w-[62ch] text-[14.5px] text-text-2">{children}</div>}
+    <div className="glass rounded-[22px] px-6 py-7 sm:px-8" role={tone === "error" ? "alert" : "status"}>
+      <div className={`mb-4 h-[2px] w-10 rounded-full ${tone === "error" ? "bg-down/70" : "bg-copper/70"}`} aria-hidden="true" />
+      <p className={`display text-[28px] leading-[1.12] sm:text-[32px] ${tone === "error" ? "text-down" : ""}`}>{title}</p>
+      {children && <div className="mt-3 max-w-[62ch] text-[14.5px] leading-[1.6] text-text-2">{children}</div>}
     </div>
   );
 }
@@ -135,6 +136,38 @@ export function Skeleton({ rows = 3 }: { rows?: number }) {
     <div className="space-y-3" role="status" aria-busy="true" aria-label="Loading">
       {Array.from({ length: rows }, (_, i) => (
         <div key={i} className="h-16 animate-pulse rounded-2xl bg-white/[0.04] motion-reduce:animate-none" />
+      ))}
+    </div>
+  );
+}
+
+export function CardGridSkeleton({ count = 3 }: { count?: number }) {
+  return (
+    <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3" role="status" aria-busy="true" aria-label="Loading launches">
+      {Array.from({ length: count }, (_, i) => (
+        <div key={i} className="glass rounded-[22px] p-6">
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="size-10 animate-pulse rounded-xl bg-white/[0.05] motion-reduce:animate-none" />
+              <div className="space-y-2">
+                <div className="h-6 w-32 animate-pulse rounded bg-white/[0.06] motion-reduce:animate-none" />
+                <div className="h-3 w-16 animate-pulse rounded bg-white/[0.04] motion-reduce:animate-none" />
+              </div>
+            </div>
+            <div className="h-6 w-20 animate-pulse rounded-full bg-white/[0.04] motion-reduce:animate-none" />
+          </div>
+          <div className="mt-8 grid grid-cols-2 gap-x-6 gap-y-4">
+            {Array.from({ length: 4 }, (_, j) => (
+              <div key={j} className="space-y-2">
+                <div className="h-3 w-16 animate-pulse rounded bg-white/[0.04] motion-reduce:animate-none" />
+                <div className="h-4 w-24 animate-pulse rounded bg-white/[0.06] motion-reduce:animate-none" />
+              </div>
+            ))}
+          </div>
+          <div className="mt-6 border-t border-line pt-4">
+            <div className="h-3 w-48 animate-pulse rounded bg-white/[0.04] motion-reduce:animate-none" />
+          </div>
+        </div>
       ))}
     </div>
   );
@@ -172,7 +205,7 @@ export function Segmented<T extends string>({
           aria-checked={value === o.value}
           onClick={() => onChange(o.value)}
           className={`${touch ? "h-11 min-w-11 px-3 sm:h-9 sm:px-4" : "h-9 px-4"} rounded-full text-[12.5px] font-semibold transition-colors duration-200 ${
-            value === o.value ? "bg-text text-void" : "text-text-2 hover:text-text"
+            value === o.value ? "bg-text text-void shadow-[0_1px_3px_rgb(0_0_0/0.4)]" : "text-text-2 hover:bg-white/[0.05] hover:text-text"
           }`}
         >
           {o.label}
@@ -250,16 +283,27 @@ export function Select<T extends string>({
         <span id={`${id}-v`} className="truncate">
           {current?.label}
         </span>
-        <span aria-hidden className={`text-text-3 transition-transform duration-200 ${open ? "rotate-180" : ""}`}>
-          ⌄
-        </span>
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          width="14"
+          height="14"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className={`shrink-0 text-text-3 transition-transform duration-200 ${open ? "rotate-180" : ""}`}
+        >
+          <path d="M6 9l6 6 6-6" />
+        </svg>
       </button>
       {open && (
         <ul
           role="listbox"
           aria-labelledby={`${id}-l`}
           aria-activedescendant={`${id}-o${hi}`}
-          className="glass glass-strong absolute left-0 right-0 top-[calc(100%+6px)] z-40 max-h-72 overflow-auto rounded-2xl p-1.5"
+          className="glass glass-strong pop-in absolute left-0 right-0 top-[calc(100%+6px)] z-40 max-h-72 overflow-auto rounded-2xl p-1.5"
         >
           {options.map((o, i) => (
             <li
@@ -444,6 +488,7 @@ export function TxButton({
         aria-busy={busy}
         data-tx=""
       >
+        {busy && <span aria-hidden="true" className="h-3.5 w-3.5 animate-spin rounded-full border-[1.5px] border-current border-t-transparent motion-reduce:animate-none" />}
         {st.s === "signing" ? "Confirm in wallet…" : st.s === "mining" ? "Waiting for block…" : st.s === "unknown" ? "Check status" : label}
       </button>
       <p className="mt-2 min-h-[1.25em] text-[12.5px]" aria-live="polite">

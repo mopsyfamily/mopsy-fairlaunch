@@ -6,7 +6,7 @@ import gsap from "gsap";
 import { useGSAP } from "@gsap/react";
 import { LaunchCard } from "@/components/LaunchCard";
 import { LaunchTable } from "@/components/LaunchTable";
-import { NotDeployed, Notice, PageHead, Segmented, Select, Skeleton } from "@/components/ui";
+import { CardGridSkeleton, NotDeployed, Notice, PageHead, Segmented, Select } from "@/components/ui";
 import { launchMode, usePublicLaunches } from "@/lib/hooks";
 
 type Sort = "new" | "old" | "fdv" | "price" | "fee";
@@ -86,7 +86,7 @@ export default function ExploreList() {
       The Elysium RPC did not answer: {error.message.split("\n")[0]}. Retrying automatically.
     </Notice>
   ) : isLoading ? (
-    <Skeleton rows={4} />
+    <CardGridSkeleton count={6} />
   ) : rows.length === 0 ? (
     <Notice title="No launches yet.">
       The factory is live.{" "}
@@ -96,7 +96,19 @@ export default function ExploreList() {
       .
     </Notice>
   ) : shown.length === 0 ? (
-    <Notice title="Nothing matches.">No launch fits these filters. Clear the search or set the filters back to All.</Notice>
+    <Notice title="Nothing matches.">
+      <p>No launch fits these filters. Clear the search or set the filters back to All.</p>
+      <button
+        type="button"
+        className="btn btn-ghost mt-5 h-10"
+        onClick={() => {
+          setQ("");
+          setMode("all");
+        }}
+      >
+        Reset filters
+      </button>
+    </Notice>
   ) : view === "cards" ? (
     <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
       {visible.map((r) => (
@@ -124,13 +136,30 @@ export default function ExploreList() {
         <div className="glass relative z-10 mb-8 grid gap-4 rounded-[24px] p-4 sm:p-5 lg:grid-cols-[1.6fr_1fr_auto] lg:items-end">
           <label className="block">
             <span className="label">Search</span>
-            <input
-              className="field mt-2"
-              type="search"
-              placeholder="Name, symbol or token address"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-            />
+            <div className="relative mt-2">
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                width="16"
+                height="16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-text-3"
+              >
+                <circle cx="11" cy="11" r="7" />
+                <path d="m20 20-3.5-3.5" />
+              </svg>
+              <input
+                className="field pl-10"
+                type="search"
+                placeholder="Name, symbol or token address"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+              />
+            </div>
           </label>
           <Select label="Sort" value={sort} onChange={setSort} options={SORTS} />
           <div className="flex flex-wrap items-end gap-3">

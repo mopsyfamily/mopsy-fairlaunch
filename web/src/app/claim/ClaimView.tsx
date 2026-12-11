@@ -89,7 +89,7 @@ function SignIn({ providers }: { providers: Record<ProviderName, boolean> }) {
               Sign in with {PROVIDER_LABEL[p]}
             </a>
           ) : (
-            <span key={p} className="btn" aria-disabled="true" title={`${PROVIDER_LABEL[p]} sign-in isn't set up on this site yet.`}>
+            <span key={p} className="btn btn-ghost" aria-disabled="true" title={`${PROVIDER_LABEL[p]} sign-in isn't set up on this site yet.`}>
               {PROVIDER_LABEL[p]} isn&apos;t available yet
             </span>
           ),
@@ -110,7 +110,7 @@ function SignedInOnly({ session, onSignOut }: { session: NonNullable<SessionInfo
             {PROVIDER_LABEL[session.provider]} @{session.login} <span className="num text-[14px] text-text-3">· user id {session.id}</span>
           </p>
         </div>
-        <button type="button" className="btn" onClick={onSignOut}>
+        <button type="button" className="btn btn-ghost" onClick={onSignOut}>
           Sign out
         </button>
       </div>

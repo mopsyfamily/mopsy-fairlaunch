@@ -196,9 +196,39 @@ export default function CurveTrade({ row, bonding, onTraded }: { row: LaunchRow;
           />
           <span className="num shrink-0 text-[14px] text-text-2">{symIn}</span>
         </div>
+        {balIn !== undefined && balIn > 0n && (
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {([25, 50, 75, 100] as const).map((p) => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => setAmount(formatUnits((balIn * BigInt(p)) / 100n, 18))}
+                className="num h-7 min-w-6 rounded-full border border-line bg-white/[0.03] px-2.5 text-[11.5px] text-text-2 transition-colors hover:border-line-2 hover:bg-white/[0.06] hover:text-text"
+              >
+                {p === 100 ? "Max" : `${p}%`}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
-      <div className="mt-2 rounded-2xl border border-line p-4">
+      <div className="relative z-10 -my-3 flex justify-center">
+        <button
+          type="button"
+          aria-label={`Switch to ${side === "buy" ? "sell" : "buy"}`}
+          onClick={() => {
+            setSide(side === "buy" ? "sell" : "buy");
+            setAmount("");
+          }}
+          className="flex h-8 w-8 items-center justify-center rounded-full border border-line-2 bg-[#0e0c0b] text-text-2 transition-colors hover:border-copper hover:text-text"
+        >
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 5v14M6 13l6 6 6-6" />
+          </svg>
+        </button>
+      </div>
+
+      <div className="rounded-2xl border border-line p-4">
         <p className="text-[12.5px] text-text-3">You receive, at least</p>
         <p className="num mt-2 text-[24px] leading-none" aria-live="polite">
           {quote.isFetching && minOut === undefined ? <span className="text-text-3">quoting…</span> : minOut !== undefined ? fmt(minOut, 18, 6) : "—"}{" "}

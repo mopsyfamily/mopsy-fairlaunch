@@ -189,13 +189,13 @@ function Launched({
   const info = meta.data?.links;
 
   return (
-    <article ref={root} className="pt-36 md:pt-44">
-      <header className="grid gap-8 pb-10 lg:grid-cols-12">
+    <article ref={root} className="pt-28 md:pt-32">
+      <header className="grid gap-8 pb-8 lg:grid-cols-12">
         <div className="lg:col-span-8">
           <p className="label">
             {l.bonding ? (onCurve ? "Bonding curve" : "Graduated") : "Direct"} · {l.initialBuyTokens > 0n ? "Creator bought at launch" : "No creator buy"} · {date(l.launchedAt)}
           </p>
-          <h1 className="display mt-5 break-words text-[clamp(56px,9vw,140px)]">
+          <h1 className="display mt-4 break-words text-[clamp(42px,5.8vw,84px)] leading-[0.98]">
             <Words text={row.name ?? "…"} />
           </h1>
           <p className="num mt-4 flex items-center gap-3 text-[14px] text-text-2">
