@@ -47,7 +47,7 @@ function launchBlockOf(client: NonNullable<ReturnType<typeof usePublicClient>>, 
 }
 
 /** getLogs, splitting the range in half whenever the RPC's 10,000-log cap is hit. */
-async function logsIn<T extends Log>(get: (from: bigint, to: bigint) => Promise<T[]>, from: bigint, to: bigint, depth = 0): Promise<T[]> {
+export async function logsIn<T extends Log>(get: (from: bigint, to: bigint) => Promise<T[]>, from: bigint, to: bigint, depth = 0): Promise<T[]> {
   try {
     return await get(from, to);
   } catch (e) {
