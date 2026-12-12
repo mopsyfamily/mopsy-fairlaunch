@@ -4,6 +4,27 @@ pragma solidity 0.8.26;
 import "./Base.t.sol";
 import {TokenLock, TokenLocker} from "../src/TokenLocker.sol";
 
+/// What an EIP-7702 smart account does for a wallet batch: run each call from the account itself, all or nothing.
+contract BatchExecutor {
+    struct Call {
+        address to;
+        uint256 value;
+        bytes data;
+    }
+
+    function execute(Call[] calldata calls) external payable {
+        require(msg.sender == address(this), "only the account itself");
+        for (uint256 i; i < calls.length; ++i) {
+            (bool ok, bytes memory ret) = calls[i].to.call{value: calls[i].value}(calls[i].data);
+            if (!ok) {
+                assembly {
+                    revert(add(ret, 32), mload(ret))
+                }
+            }
+        }
+    }
+}
+
 /// Locks made after a launch, through the real factory, hook and PoolManager on an Elysium fork.
 contract TokenLockerForkTest is ForkBase {
     address constant WHYPE = Elysium.WHYPE;
@@ -72,6 +93,54 @@ contract TokenLockerForkTest is ForkBase {
         uint256 w1 = IERC20(WHYPE).balanceOf(creator);
         assertEq(l.sweep(IERC20(WHYPE)), pushed);
         assertEq(IERC20(WHYPE).balanceOf(creator) - w1, pushed);
+    }
+
+    /// Launch and lock in one transaction with the deployed contracts as they are: the creator's wallet batches
+    /// launch -> approve -> lockTokens (EIP-5792 / EIP-7702). The token address is the factory's next CREATE address,
+    /// and minTokensOut is a floor the launch guarantees, so the batch can lock it. The launch's creator stays the
+    /// wallet, not a helper contract. If another launch lands first, the predicted token is someone else's and the
+    /// whole batch reverts: nothing is launched half-locked.
+    function test_atomicLaunchAndLock_viaWalletBatch() public {
+        vm.setEvmVersion("prague");
+        (address wallet, uint256 key) = makeAddrAndKey("batchCreator");
+        BatchExecutor impl = new BatchExecutor();
+        vm.signAndAttachDelegation(address(impl), key);
+        vm.deal(wallet, 10 ether);
+
+        FairLaunchFactory.LaunchParams memory p = _params(WHYPE);
+        p.minTokensOut = 1_000_000 ether;
+        address predicted = vm.computeCreateAddress(address(factory), vm.getNonce(address(factory)));
+        uint40 unlock = uint40(vm.getBlockTimestamp() + 180 days);
+        BatchExecutor.Call[] memory calls = new BatchExecutor.Call[](3);
+        calls[0] = BatchExecutor.Call(address(factory), 1 ether, abi.encodeCall(FairLaunchFactory.launch, (p)));
+        calls[1] = BatchExecutor.Call(predicted, 0, abi.encodeCall(IERC20.approve, (address(tl), p.minTokensOut)));
+        calls[2] = BatchExecutor.Call(
+            address(tl), 0, abi.encodeCall(TokenLocker.lockTokens, (IERC20(predicted), wallet, p.minTokensOut, unlock))
+        );
+        vm.prank(wallet, wallet);
+        BatchExecutor(wallet).execute(calls);
+
+        uint256 id = factory.launchCount() - 1;
+        assertEq(factory.getLaunch(id).token, predicted);
+        assertEq(factory.getLaunch(id).creator, wallet, "the wallet is the creator");
+        TokenLock l = TokenLock(tl.lockAddress(tl.lockCount() - 1));
+        assertEq(address(l.token()), predicted);
+        assertEq(l.beneficiary(), wallet);
+        assertEq(l.total(), p.minTokensOut);
+        assertGt(IERC20(predicted).balanceOf(wallet), 0, "the rest of the buy is free");
+
+        // Someone else's launch lands first: the next prediction is stale and the batch reverts as a whole.
+        address stale = vm.computeCreateAddress(address(factory), vm.getNonce(address(factory)));
+        _launch(_params(WHYPE));
+        calls[1] = BatchExecutor.Call(stale, 0, abi.encodeCall(IERC20.approve, (address(tl), p.minTokensOut)));
+        calls[2] = BatchExecutor.Call(
+            address(tl), 0, abi.encodeCall(TokenLocker.lockTokens, (IERC20(stale), wallet, p.minTokensOut, unlock))
+        );
+        uint256 launches = factory.launchCount();
+        vm.prank(wallet, wallet);
+        vm.expectRevert();
+        BatchExecutor(wallet).execute(calls);
+        assertEq(factory.launchCount(), launches, "no launch without its lock");
     }
 
     /// Vesting a launch token after the launch, with part of the creator buy left free.

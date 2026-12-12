@@ -26,6 +26,47 @@ contract FeeOnTransferToken is MockToken("Fee", "FEE") {
     }
 }
 
+/// Calls `onTokens` on the hooked receiver whenever it is paid, after the balances move (ERC-777 style).
+contract CallbackToken is MockToken("Callback", "CB") {
+    address public hooked;
+
+    function hook(address r) external {
+        hooked = r;
+    }
+
+    function _update(address from, address to, uint256 value) internal override {
+        super._update(from, to, value);
+        if (to == hooked) Receiver(to).onTokens(value);
+    }
+}
+
+/// A beneficiary that tries to claim again, and to pull the principal out through sweep, while being paid.
+contract Receiver {
+    TokenLock public lock;
+    uint256 public received;
+    uint256 public reentered;
+
+    function set(TokenLock l) external {
+        lock = l;
+    }
+
+    function claim() external {
+        lock.claim();
+    }
+
+    function onTokens(uint256 value) external {
+        received += value;
+        if (msg.sender != address(lock.token()) || reentered != 0) return;
+        reentered = 1;
+        try lock.claim() returns (uint256 more) {
+            reentered = 2 + more; // a second payout would show here
+        } catch {}
+        try lock.sweep(lock.token()) {
+            reentered = 1000;
+        } catch {}
+    }
+}
+
 /// TokenLocker on its own, with plain ERC-20s. The fork tests lock real MOPSY launch tokens.
 contract TokenLockerTest is Test {
     uint256 constant AMT = 1_000_000 ether;
@@ -222,6 +263,73 @@ contract TokenLockerTest is Test {
         (, TokenLock l) = _lock(uint40(block.timestamp + 1));
         vm.expectRevert(); // a plain ERC-20 has no holder rewards
         l.claimRewards();
+    }
+
+    function test_clonesInitializeOnceOnlyByLocker() public {
+        (, TokenLock l) = _lock(uint40(block.timestamp + 30 days));
+        TokenLock impl = TokenLock(locker.implementation());
+        assertEq(impl.locker(), address(locker));
+        assertEq(l.locker(), address(locker), "clones read the implementation's immutable");
+        // The implementation can never be initialized, by anyone.
+        vm.prank(address(locker));
+        vm.expectRevert(TokenLock.OnlyLocker.selector);
+        impl.initialize(token, eve, eve, 0, 1, 2);
+        // A live lock can never be re-initialized: not by an outsider, not by the locker itself.
+        vm.prank(eve);
+        vm.expectRevert(TokenLock.OnlyLocker.selector);
+        l.initialize(token, eve, eve, 0, 1, 2);
+        vm.prank(address(locker));
+        vm.expectRevert(TokenLock.OnlyLocker.selector);
+        l.initialize(token, eve, eve, 0, 1, 2);
+        assertEq(l.beneficiary(), bob);
+        assertEq(l.end(), uint40(block.timestamp + 30 days));
+    }
+
+    function test_locksAreDistinctClones() public {
+        (, TokenLock a) = _lock(uint40(block.timestamp + 1 days));
+        (, TokenLock b) = _lock(uint40(block.timestamp + 2 days));
+        assertTrue(address(a) != address(b));
+        assertEq(address(a).code.length, 45, "an EIP-1167 minimal proxy");
+        assertEq(token.balanceOf(address(a)), AMT);
+        assertEq(token.balanceOf(address(b)), AMT);
+    }
+
+    /// A callback token that re-enters claim and sweep during the payout gets exactly the vested amount, once.
+    function test_reentrantBeneficiaryGetsNothingExtra() public {
+        CallbackToken cb = new CallbackToken();
+        cb.mint(alice, AMT);
+        Receiver r = new Receiver();
+        uint40 s = uint40(block.timestamp);
+        vm.startPrank(alice);
+        cb.approve(address(locker), AMT);
+        (, address a) = locker.createVesting(cb, address(r), AMT, s, s, s + 100 days);
+        vm.stopPrank();
+        r.set(TokenLock(a));
+        cb.hook(address(r));
+        vm.warp(s + 50 days);
+        r.claim();
+        assertEq(cb.balanceOf(address(r)), AMT / 2, "half vested, half paid, once");
+        assertEq(r.reentered(), 1, "the nested claim reverted (NothingToClaim) and sweep refused the locked token");
+        assertEq(cb.balanceOf(a), AMT / 2);
+    }
+
+    /// Nothing but the beneficiary's claim, on schedule, ever moves the locked token out.
+    function testFuzz_principalOnlyLeavesByClaim(uint256 warpBy, address caller) public {
+        vm.assume(caller != bob);
+        uint40 s = uint40(block.timestamp);
+        (, TokenLock l) = _vest(s, s + 10 days, s + 100 days);
+        vm.warp(s + bound(warpBy, 0, 200 days));
+        vm.startPrank(caller);
+        vm.expectRevert(TokenLock.NotBeneficiary.selector);
+        l.claim();
+        vm.expectRevert(TokenLock.LockedToken.selector);
+        l.sweep(token);
+        vm.expectRevert();
+        l.claimRewards();
+        vm.expectRevert(TokenLock.OnlyLocker.selector);
+        l.initialize(token, caller, caller, 0, 0, 1);
+        vm.stopPrank();
+        assertEq(token.balanceOf(address(l)), AMT);
     }
 
     function test_unknownLockReverts() public {

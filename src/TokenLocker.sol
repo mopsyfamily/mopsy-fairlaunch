@@ -3,6 +3,7 @@ pragma solidity 0.8.26;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 
 /// The parts of LaunchToken a lock uses to collect the holder rewards its tokens earn.
 interface IHolderRewards {
@@ -19,15 +20,21 @@ interface IHolderRewards {
 /// Each lock is its own contract because a LaunchToken's reward exclusions are fixed when the token is created:
 /// locked tokens keep earning holder rewards, and a separate address per lock keeps those rewards its beneficiary's.
 /// They, and any other token sent here, go to the beneficiary at any time (claimRewards, sweep; anyone may call).
+/// Locks are EIP-1167 clones of one implementation, which cost a fraction of a full deployment. Each clone is
+/// initialized once, by the locker, in the transaction that creates it; the implementation itself can never be.
 contract TokenLock {
     using SafeERC20 for IERC20;
 
-    IERC20 public immutable token;
-    address public immutable creator;
-    address public immutable beneficiary;
-    uint40 public immutable start;
-    uint40 public immutable cliff;
-    uint40 public immutable end;
+    /// The TokenLocker that deployed the implementation: the only address that may initialize a clone.
+    address public immutable locker;
+
+    // Three slots: token + start + cliff, beneficiary + end, creator. Fixed by initialize, never written again.
+    IERC20 public token;
+    uint40 public start;
+    uint40 public cliff;
+    address public beneficiary;
+    uint40 public end;
+    address public creator;
     uint256 public claimed;
 
     event Claimed(address indexed beneficiary, uint256 amount);
@@ -36,14 +43,29 @@ contract TokenLock {
     error NotBeneficiary();
     error NothingToClaim();
     error LockedToken();
+    error OnlyLocker();
 
-    constructor(IERC20 token_, address creator_, address beneficiary_, uint40 start_, uint40 cliff_, uint40 end_) {
+    constructor() {
+        locker = msg.sender;
+        token = IERC20(address(1)); // the implementation stays uninitializable
+    }
+
+    /// @dev Called once by TokenLocker right after cloning; the token address is never zero afterwards.
+    function initialize(
+        IERC20 token_,
+        address creator_,
+        address beneficiary_,
+        uint40 start_,
+        uint40 cliff_,
+        uint40 end_
+    ) external {
+        if (msg.sender != locker || address(token) != address(0)) revert OnlyLocker();
         token = token_;
-        creator = creator_;
-        beneficiary = beneficiary_;
         start = start_;
         cliff = cliff_;
+        beneficiary = beneficiary_;
         end = end_;
+        creator = creator_;
     }
 
     /// @notice Everything this lock has received so far: what it holds plus what was claimed.
@@ -101,6 +123,8 @@ contract TokenLocker {
     using SafeERC20 for IERC20;
 
     uint256 public constant MAX_LOCK = 1460 days;
+    /// The TokenLock every lock is a clone of.
+    address public immutable implementation;
 
     struct LockInfo {
         address lock;
@@ -136,6 +160,10 @@ contract TokenLocker {
     error InvalidSchedule();
     error UnknownLock();
 
+    constructor() {
+        implementation = address(new TokenLock());
+    }
+
     /// @notice Lock `amount` of `token` (approve this contract first) until `unlockTime`; everything at once.
     function lockTokens(IERC20 token, address beneficiary, uint256 amount, uint40 unlockTime)
         external
@@ -164,7 +192,8 @@ contract TokenLocker {
         if (address(token) == address(0) || beneficiary == address(0)) revert ZeroAddress();
         if (amount == 0) revert ZeroAmount();
         if (end > block.timestamp + MAX_LOCK) revert InvalidSchedule();
-        lock = address(new TokenLock(token, msg.sender, beneficiary, start, cliff, end));
+        lock = Clones.clone(implementation);
+        TokenLock(lock).initialize(token, msg.sender, beneficiary, start, cliff, end);
         token.safeTransferFrom(msg.sender, lock, amount);
         // What actually arrived, so a fee-on-transfer token never over-promises.
         uint256 received = token.balanceOf(lock);
