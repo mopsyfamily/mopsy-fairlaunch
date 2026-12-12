@@ -1,27 +1,29 @@
 # MOPSY web
 
-Frontend for MOPSY on Elysium (chain 99901), intended domain **mopsy.family**.
+Frontend for MOPSY on Elysium (chain 99901), live at **[mopsy.family](https://mopsy.family)**.
 Next.js 16 (App Router, Cache Components), TypeScript, Tailwind CSS 4, wagmi 3, viem 2. Wallets: browser wallets only (MetaMask, Rabby, any EIP-6963 wallet; on phones, the wallet app's built-in browser). No accounts.
 
 ## Pages
 
 | Route | What it does |
 |---|---|
-| `/` | The terms every launch is bound by (each tied to the contract that enforces it), the latest launches, and the V1 market (HYPE, held as WHYPE) with the factory's live status |
-| `/explore` | Every launch, newest first: price and fully diluted value from each pool's live state, plus fees and mode. Search by name, symbol or address; filter by quote and mode |
-| `/create` | The launch form. Mirrors every contract rule, shows the exact on-chain record, simulates `FairLaunchFactory.launch` before the wallet prompt, then opens the new token's page |
-| `/token/[address]` | Live price and value. Trading through Uniswap's Universal Router 2.2.0, with minimum outputs from the real V4Quoter and Permit2 approvals. Also: holder rewards and claiming, sending pending trading fees, collecting LP fees, vesting schedules, and the full record (pool id, locked vs live liquidity, recipients) |
-| `/launches` | Launches the connected wallet created, and launches that pay fees to it |
-| `/portfolio` | Balances in MOPSY launches valued at the pool price, claimable rewards, and allocations vesting to the wallet |
+| `/` | The two launch modes, the terms every launch is bound by (each tied to the contract that enforces it), the fee flow, and the latest launches |
+| `/explore` | Every launch, newest first: price and fully diluted value from each pool's or curve's live state, plus fees and mode. Search by name, symbol or address; filter by mode and sort |
+| `/create` | The launch form for Direct and bonding-curve launches. Mirrors every contract rule, shows the exact on-chain record, simulates the launch before the wallet prompt, then opens the new token's page |
+| `/token/[address]` | Live price, chart and holders. Bonding launches trade on the curve until they graduate; pools trade through Uniswap's Universal Router 2.2.0, in native HYPE or WHYPE, with minimum outputs from the real V4Quoter. Also: holder rewards and claiming, sending pending trading fees, the creator-buy lock, and the full record (pool id, locked vs live liquidity, fee recipients) |
+| `/portfolio` | Holdings: balances valued at the pool or curve price, claimable rewards, and My locks (countdown, beneficiary, history, unlock). My launches (`?tab=launches`, also reached from `/launches`): launches the wallet created or that pay fees to it |
+| `/claim` | Social fee claims: sign in with the account a launch named, then claim to your wallet |
+| `/admin` | LP fee collection for the protocol's locked positions (not indexed) |
+| `/terms`, `/privacy` | Terms of use and privacy notice |
 
-No page shows invented data. Until the factory is deployed, every chain-dependent section says so. The Create form still works as a draft.
+No page shows invented data. A pre-launch build (`MOPSY_PRELAUNCH=1`, no factory) says so in every chain-dependent section.
 
 ## Setup
 
 ```powershell
 cd web
 npm install
-copy .env.example .env.local   # set NEXT_PUBLIC_FACTORY once MOPSY is deployed
+copy .env.example .env.local   # set NEXT_PUBLIC_FACTORY to the deployed factory
 npm run dev
 ```
 
@@ -54,7 +56,7 @@ npm run e2e   # browser tests on a local Elysium fork: see e2e/README.md
 
 - **Look:** cinematic and dark.
   - A WebGL light field behind every page.
-  - A liquid-metal 3D "Core" on the landing page that moves with the scroll story (GSAP ScrollTrigger, three.js / React Three Fiber).
+  - The Ripple Core on the landing page: a ray-marched ribbon (three.js / React Three Fiber) that moves with the scroll story (GSAP ScrollTrigger).
   - Glass panels for the working surfaces.
 - **Type:** Cormorant Garamond for display, Manrope for the interface, IBM Plex Mono for figures and addresses.
 - **Motion:** respects `prefers-reduced-motion`. Animations stop, and neither WebGL layer redraws while idle.
@@ -62,7 +64,7 @@ npm run e2e   # browser tests on a local Elysium fork: see e2e/README.md
 
 ## Known limits
 
-- **Discovery** reads launches from chain with no indexer. Immutable launch data is cached, and Explore pages 24 at a time. This was measured at 150 launches. Portfolio still reads one balance per launch, so add event indexing past a few thousand launches.
-- **Market:** V1 launches pair with HYPE only. Create shows a read-only "Paired with" row and always sends WHYPE; the app checks `isQuoteAsset(WHYPE)` and the factory enforces its allow-list. A later market is enabled on chain by the owner, then added to `QUOTE_CANDIDATES` (`src/lib/chain.ts`) with a real selector in Create. The HYPE icon is a neutral MOPSY mark, not Hyper Foundation's logo (see the root docs/DEPLOYMENT.md, "Third-party marks").
-- **Trading:** exact-input swaps through Universal Router 2.2.0. Payment is in WHYPE, with a one-click HYPE wrap; there's no native-HYPE route.
-- **Real wallets:** none tested yet, and no factory exists on mainnet. Every flow is covered by browser tests on a mainnet fork.
+- **Discovery** reads launches from chain with no indexer. Immutable launch data is cached, and Explore pages 24 at a time. This was measured at 150 launches. Portfolio still reads one balance per launch, so add event indexing past a few thousand launches ([mopsy-indexer](https://github.com/mopsyfamily/mopsy-indexer) indexes the same events).
+- **Market:** WHYPE is the only quote asset the factory accepts today, so every launch pairs with HYPE. Create shows a read-only "Paired with" row and always sends WHYPE; the app checks `isQuoteAsset(WHYPE)` and the factory enforces its allow-list. A later market is enabled on chain by the owner, then added to `QUOTE_CANDIDATES` (`src/lib/chain.ts`) with a real selector in Create. The HYPE icon is a neutral MOPSY mark, not Hyper Foundation's logo (see the root docs/DEPLOYMENT.md, "Third-party marks").
+- **Trading:** exact-input swaps only. Pool trades default to native HYPE: the router wraps on buys and unwraps on sells in the same transaction. Permit2 approvals are needed only when paying in WHYPE and for sells.
+- **Tests:** every flow is covered by browser tests on a mainnet fork (see e2e/README.md).
