@@ -3,7 +3,7 @@
 import type { Address } from "viem";
 import { useReadContract } from "wagmi";
 import { fairLaunchFactoryAbi } from "@/lib/abi";
-import { FACTORY, V4, explorer } from "@/lib/chain";
+import { FACTORY, TOKEN_LOCKER, V4, explorer } from "@/lib/chain";
 import { useHydrated, useProtocol } from "@/lib/hooks";
 
 /** The contracts a reader needs to check the site's claims: read from the factory, so they can't drift from it. */
@@ -17,6 +17,7 @@ export function FooterContracts() {
     ["Bonding curve", bonding],
     ["LP locker", locker],
     ["Social fee vault", hydrated ? (social.data as Address | undefined) : undefined],
+    ["Token locker", TOKEN_LOCKER],
     ["Uniswap v4 PoolManager", V4.poolManager],
     ["Universal Router", V4.universalRouter],
   ].filter((c): c is [string, Address] => !!c[1]);

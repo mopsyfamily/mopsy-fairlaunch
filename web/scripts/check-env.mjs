@@ -147,6 +147,22 @@ if (factory && !prelaunch) {
   }
 }
 
+// The standalone locker is optional; when set it must be the one script/VerifyTokenLocker.s.sol checked on chain and
+// recorded (deployments/99901-token-locker.json). MOPSY_LOCKER_RECORD overrides the path (tests, fork rehearsals).
+const lockerAddr = env.NEXT_PUBLIC_LOCKER ?? "";
+let lockerRecord;
+if (lockerAddr) {
+  const path = process.env.MOPSY_LOCKER_RECORD ?? "../deployments/99901-token-locker.json";
+  if (!/^0x[0-9a-fA-F]{40}$/.test(lockerAddr)) errors.push("NEXT_PUBLIC_LOCKER is not an address.");
+  else if (!existsSync(path)) errors.push(`No verified locker record at ${path}: run VerifyTokenLocker with WRITE_RECORD=true and commit it.`);
+  else {
+    lockerRecord = JSON.parse(readFileSync(path, "utf8"));
+    if (lockerRecord.chainId !== 99901) errors.push(`${path} is for chain ${lockerRecord.chainId}, not 99901.`);
+    else if (getAddress(lockerRecord.tokenLocker) !== getAddress(lockerAddr))
+      errors.push(`NEXT_PUBLIC_LOCKER is not the verified locker in ${path} (${lockerRecord.tokenLocker}).`);
+  }
+}
+
 async function rpc(url, method, params = []) {
   const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), signal: AbortSignal.timeout(10_000) });
   const j = await r.json();
@@ -184,6 +200,13 @@ if (!offline) {
           if (record && (owner.length !== 66 || getAddress(`0x${owner.slice(26)}`) !== getAddress(record.owner)))
             errors.push(`Factory owner on ${host} is ${owner.length === 66 ? `0x${owner.slice(26)}` : "unreadable"}, not the verified ${record.owner}.`);
         }
+      }
+      // The locker's code on chain must still be the code that was verified.
+      if (id === 99901 && lockerRecord && getAddress(lockerRecord.tokenLocker) === getAddress(lockerAddr)) {
+        const code = await rpc(u, "eth_getCode", [lockerAddr, "latest"]);
+        if (!code || code === "0x" || keccak256(code) !== lockerRecord.tokenLockerCodehash)
+          errors.push(`Locker code on ${host} differs from the verified record.`);
+        else notes.push(`locker ${lockerAddr} matches its verified record.`);
       }
     } catch (e) {
       errors.push(`RPC ${host} did not answer: ${String(e.message ?? e).slice(0, 80)}`);

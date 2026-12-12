@@ -34,7 +34,7 @@ $env:E2E_FACTORY="<FACTORY from step 2>"; npm run e2e
 ```
 
 **Locker** (`locker.spec.ts`) also needs the standalone TokenLocker on the fork. Deploy it after step 2, then add
-`$env:NEXT_PUBLIC_TOKEN_LOCKER="<TokenLocker>"` to the build and `$env:E2E_TOKEN_LOCKER="<TokenLocker>"` to the run.
+`$env:NEXT_PUBLIC_LOCKER="<TokenLocker>"` to the build and `$env:E2E_TOKEN_LOCKER="<TokenLocker>"` to the run.
 Without it those tests are skipped. With anvil's test account the script writes no deployments file:
 
 ```powershell

@@ -22,9 +22,13 @@ const word = (a) => "0x" + a.slice(2).toLowerCase().padStart(64, "0");
 const dir = mkdtempSync(join(tmpdir(), "check-env-test-"));
 const RECORD = join(dir, "99901.json");
 writeFileSync(RECORD, JSON.stringify({ chainId: 99901, factory: FACTORY, factoryCodehash: keccak256(CODE), hook: HOOK, owner: OWNER }));
+const LOCKER = "0x4189914ddb43e4C8377742aBF400ff7F2818C321";
+const LOCKER_CODE = "0x6080604052feedface";
+const LOCKER_RECORD = join(dir, "99901-token-locker.json");
+writeFileSync(LOCKER_RECORD, JSON.stringify({ chainId: 99901, tokenLocker: LOCKER, tokenLockerCodehash: keccak256(LOCKER_CODE) }));
 
 // The build RPC: answers like Elysium unless a test changes `chain`.
-const chain = { id: "0x1863d", code: CODE, hook: HOOK, owner: OWNER, refuse: false };
+const chain = { id: "0x1863d", code: CODE, hook: HOOK, owner: OWNER, refuse: false, lockerCode: LOCKER_CODE };
 const build = createServer((req, res) => {
   let body = "";
   req.on("data", (d) => (body += d)).on("end", () => {
@@ -32,7 +36,7 @@ const build = createServer((req, res) => {
     const reply = (x) => res.end(JSON.stringify({ jsonrpc: "2.0", id, ...x }));
     if (chain.refuse) return reply({ error: { code: -32600, message: "Unspecified origin not on whitelist." } });
     if (method === "eth_chainId") return reply({ result: chain.id });
-    if (method === "eth_getCode") return reply({ result: chain.code });
+    if (method === "eth_getCode") return reply({ result: params[0].toLowerCase() === LOCKER.toLowerCase() ? chain.lockerCode : chain.code });
     const sel = params?.[0]?.data;
     if (sel === "0x7f5a7c7b") return reply({ result: word(chain.hook) });
     if (sel === "0x27cca59f") return reply({ result: word("0x0") });
@@ -63,14 +67,14 @@ after(() => {
  *  Asynchronous: the mock RPCs live in this process and must keep answering while it runs. */
 function run(vars, args = []) {
   const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(NEXT_PUBLIC_|BUILD_RPC_URL|MOPSY_|PINATA|SOCIAL_|ATTESTER_|GITHUB_|X_CLIENT|X_BEARER|UPSTASH_|KV_|VERCEL)/.test(k)));
-  const child = spawn(process.execPath, [SCRIPT, ...args], { cwd: dir, env: { ...base, MOPSY_RECORD: RECORD, ...vars } });
+  const child = spawn(process.execPath, [SCRIPT, ...args], { cwd: dir, env: { ...base, MOPSY_RECORD: RECORD, MOPSY_LOCKER_RECORD: LOCKER_RECORD, ...vars } });
   let out = "";
   child.stdout.on("data", (d) => (out += d));
   child.stderr.on("data", (d) => (out += d));
   return new Promise((resolve) => child.on("close", (code) => resolve({ code, out })));
 }
 const prod = (extra = {}) => ({ NEXT_PUBLIC_FACTORY: FACTORY, NEXT_PUBLIC_RPC_URL: BROWSER, BUILD_RPC_URL: BUILD, ...extra });
-const reset = () => Object.assign(chain, { id: "0x1863d", code: CODE, hook: HOOK, owner: OWNER, refuse: false });
+const reset = () => Object.assign(chain, { id: "0x1863d", code: CODE, hook: HOOK, owner: OWNER, refuse: false, lockerCode: LOCKER_CODE });
 
 test("passes using the build RPC only; the origin-restricted browser RPC is never contacted; no key is printed", async () => {
   reset();
@@ -104,6 +108,24 @@ test("wrong chain, changed factory code, another hook or another owner each fail
     assert.equal(r.code, 1, `${k}: ${r.out}`);
     assert.match(r.out, msg);
   }
+});
+
+test("the locker: only the verified one, with its verified code; not a secret despite the name", async () => {
+  reset();
+  const ok = await run(prod({ NEXT_PUBLIC_LOCKER: LOCKER }));
+  assert.equal(ok.code, 0, ok.out);
+  assert.match(ok.out, /locker 0x4189\w+ matches its verified record/);
+  const other = await run(prod({ NEXT_PUBLIC_LOCKER: "0x0000000000000000000000000000000000000bad" }));
+  assert.equal(other.code, 1);
+  assert.match(other.out, /NEXT_PUBLIC_LOCKER is not the verified locker/);
+  chain.lockerCode = "0x60806040";
+  const changed = await run(prod({ NEXT_PUBLIC_LOCKER: LOCKER }));
+  assert.equal(changed.code, 1);
+  assert.match(changed.out, /Locker code on .* differs from the verified record/);
+  reset();
+  const missing = await run(prod({ NEXT_PUBLIC_LOCKER: LOCKER, MOPSY_LOCKER_RECORD: join(dir, "none.json") }));
+  assert.equal(missing.code, 1);
+  assert.match(missing.out, /No verified locker record/);
 });
 
 test("BUILD_RPC_URL defaults to the public Elysium RPC", async () => {

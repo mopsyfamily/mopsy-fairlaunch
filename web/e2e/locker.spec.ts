@@ -8,7 +8,7 @@ import { injectWallet } from "./wallet";
 /**
  * The standalone Locker, through the app: a MOPSY token locked after its launch (its WHYPE holder rewards collected
  * while locked, then the unlock) and an existing ERC-20 vested with a cliff to another wallet. Asserted on chain.
- * Needs the locker on the fork (script/DeployTokenLocker.s.sol) and the app built with NEXT_PUBLIC_TOKEN_LOCKER.
+ * Needs the locker on the fork (script/DeployTokenLocker.s.sol) and the app built with NEXT_PUBLIC_LOCKER.
  */
 const FACTORY = getAddress(process.env.E2E_FACTORY ?? "0x0000000000000000000000000000000000000000");
 const LOCKER = process.env.E2E_TOKEN_LOCKER ? getAddress(process.env.E2E_TOKEN_LOCKER) : undefined;

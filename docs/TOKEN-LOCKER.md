@@ -1,7 +1,20 @@
 # TokenLocker: security review and deployment plan
 
-**Status: not deployed.** Nothing here is live until the owner approves the deployment below. The existing MOPSY
-contracts, permanent LP locks, VestingVault, keeper and production site are unchanged by this work.
+**Status: deployed on Elysium mainnet, 2026-12-13, with the owner's approval.**
+
+| | |
+|---|---|
+| TokenLocker | [`0x4189914ddb43e4C8377742aBF400ff7F2818C321`](https://elysium.kinetiq.xyz/address/0x4189914ddb43e4C8377742aBF400ff7F2818C321) |
+| TokenLock implementation | [`0xBfCF095aad821AFdD390a245e1da07a6E034211C`](https://elysium.kinetiq.xyz/address/0xBfCF095aad821AFdD390a245e1da07a6E034211C) |
+| Transaction | `0xf4b46f144d951126522a9aeee52c89fbf361bca600c6c2b5303e67d2ee3803bd`, block 23,535,503 |
+| Gas used | 1,484,031 (0.000742831718534031 HYPE) |
+
+- **Bytecode:** `script/VerifyTokenLocker.s.sol` matched both contracts against this source.
+- **Record:** [deployments/99901-token-locker.json](../deployments/99901-token-locker.json).
+- **Explorer:** both contracts are source-verified.
+
+The existing MOPSY contracts, permanent LP locks, VestingVault, keeper and production site are unchanged. The sections
+below are the review and plan the deployment followed.
 
 `src/TokenLocker.sol` holds two contracts:
 - **TokenLocker:** creates locks and indexes them.
@@ -167,7 +180,7 @@ With the owner's wallet, small amounts:
 
 ## Website rollout (after the contract is verified)
 
-1. **Production setting:** set `NEXT_PUBLIC_TOKEN_LOCKER=<TokenLocker>` in the Vercel Production environment. This is
+1. **Production setting:** set `NEXT_PUBLIC_LOCKER=<TokenLocker>` in the Vercel Production environment. This is
    an owner decision, because it changes a Production setting.
 2. **Merge:** fast-forward main to the reviewed PR head and push. No `gh pr merge`. Vercel builds from main.
 3. **Check production:**
@@ -175,7 +188,7 @@ With the owner's wallet, small amounts:
    - Portfolio and token pages load;
    - the smoke-test locks show in My locks.
 4. **Rollback:**
-   - Unset `NEXT_PUBLIC_TOKEN_LOCKER` and redeploy: pages say the locker isn't deployed, and existing locks stay
+   - Unset `NEXT_PUBLIC_LOCKER` and redeploy: pages say the locker isn't deployed, and existing locks stay
      safe on chain.
    - Or promote the previous production deployment.
    - The locker itself can't be paused or removed. It needs no keeper and no server.

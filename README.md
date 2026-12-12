@@ -121,6 +121,10 @@ Details: [docs/V2.md](docs/V2.md).
   end date, and everything unlocks at it.
 - **Beneficiary:** the wallet that sent the launch. Locks are write-once, and nobody can shorten or redirect them.
 - **In the app:** Portfolio → My locks shows each lock's countdown and unlocks it once it expires.
+- **Locker:** the standalone `TokenLocker` locks or vests any ERC-20, MOPSY tokens included, before or after a
+  launch: a token lock, or linear vesting with an optional cliff, to any beneficiary, for up to 4 years. Each lock is
+  its own contract and keeps earning holder rewards for its beneficiary. No owner, no fees. Review, gas and
+  deployment: [docs/TOKEN-LOCKER.md](docs/TOKEN-LOCKER.md).
 
 Details: [docs/CREATOR-BUY.md](docs/CREATOR-BUY.md).
 
@@ -156,9 +160,12 @@ All MOPSY contracts are source-verified on the [Elysium explorer](https://elysiu
 | VestingVault | [`0x8B13421b6312C43Ba018fddFc3f0e779CA5Fc751`](https://elysium.kinetiq.xyz/address/0x8B13421b6312C43Ba018fddFc3f0e779CA5Fc751) |
 | SocialFeeVault | [`0x501DF02868F7264c6f7Bd15c3BDBdd3ed64dB7F7`](https://elysium.kinetiq.xyz/address/0x501DF02868F7264c6f7Bd15c3BDBdd3ed64dB7F7) |
 | ProtocolFeeVault | [`0x2c354090d175b35871d32545E629306D95240E7b`](https://elysium.kinetiq.xyz/address/0x2c354090d175b35871d32545E629306D95240E7b) |
+| TokenLocker | [`0x4189914ddb43e4C8377742aBF400ff7F2818C321`](https://elysium.kinetiq.xyz/address/0x4189914ddb43e4C8377742aBF400ff7F2818C321) |
+| TokenLock (implementation) | [`0xBfCF095aad821AFdD390a245e1da07a6E034211C`](https://elysium.kinetiq.xyz/address/0xBfCF095aad821AFdD390a245e1da07a6E034211C) |
 
 The full deployment record, with roles and code hashes, is in
-[deployments/99901-v2.json](deployments/99901-v2.json). `script/Verify.s.sol` checks a live deployment's bytecode,
+[deployments/99901-v2.json](deployments/99901-v2.json); the locker's is in
+[deployments/99901-token-locker.json](deployments/99901-token-locker.json). `script/Verify.s.sol` checks a live deployment's bytecode,
 wiring and ownership without sending anything.
 
 MOPSY builds on Uniswap v4 as deployed on Elysium: PoolManager `0xE2e105d3F7209A9DA11f83cCf3E7398a753823F1`,
