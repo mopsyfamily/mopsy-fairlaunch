@@ -11,6 +11,8 @@
   &nbsp;·&nbsp;
   <a href="#contracts-on-elysium">Contracts</a>
   &nbsp;·&nbsp;
+  <a href="https://github.com/mopsyfamily/mopsy-docs">Docs</a>
+  &nbsp;·&nbsp;
   <a href="SECURITY.md">Security</a>
 </p>
 
@@ -39,6 +41,7 @@ created and can't be changed afterwards.
 - [Holder rewards](#holder-rewards)
 - [Social fee recipients](#social-fee-recipients)
 - [Contracts on Elysium](#contracts-on-elysium)
+- [Ecosystem](#ecosystem)
 - [Repository](#repository)
 - [Build and test](#build-and-test)
 - [Security](#security)
@@ -161,6 +164,16 @@ wiring and ownership without sending anything.
 MOPSY builds on Uniswap v4 as deployed on Elysium: PoolManager `0xE2e105d3F7209A9DA11f83cCf3E7398a753823F1`,
 PositionManager `0x1d1C51b9d07fD27d36412A2b66CC23D19Eb3E518`, Permit2 `0x000000000022D473030F116dDEE9F6B43aC78BA3`.
 The quote asset is WHYPE, `0xbA876237B0F021A6c6D852d6c26E107997cC5E81`.
+
+## Ecosystem
+
+| Repository | |
+|---|---|
+| **mopsy-fairlaunch** | This repository: the contracts, the mopsy.family app and the keeper |
+| [mopsy-docs](https://github.com/mopsyfamily/mopsy-docs) | Documentation for creators, traders and developers, with every stated figure checked on chain |
+| [mopsy-sdk](https://github.com/mopsyfamily/mopsy-sdk) | TypeScript SDK on viem: discovery, launches, quotes, transactions, bonding progress and token locks |
+| [mopsy-indexer](https://github.com/mopsyfamily/mopsy-indexer) | Event indexer: launches, trades, graduations, locks and releases in SQLite, with a JSON API |
+| [mopsy-integrations](https://github.com/mopsyfamily/mopsy-integrations) | Verified ABIs, addresses and event topics, with guides for trackers, aggregators, bots and wallets |
 
 ## Repository
 
