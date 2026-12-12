@@ -141,7 +141,7 @@ export default function Holdings() {
         )}
       </section>
 
-      {vault && <MyLocks vault={vault} rows={rows} now={now} data={locks} />}
+      <MyLocks vault={vault} address={address} rows={rows} now={now} data={locks} />
     </>
   );
 }

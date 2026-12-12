@@ -350,6 +350,11 @@ contract TokenLockerTest is Test {
         assertEq(page[0].beneficiary, bob);
         assertEq(page[0].total, AMT);
         assertEq(locker.getLocks(5, 10).length, 0);
+        TokenLocker.LockInfo memory one = locker.getLock(a);
+        assertEq(one.end, uint40(block.timestamp + 1));
+        assertEq(one.creator, alice);
+        vm.expectRevert(TokenLocker.UnknownLock.selector);
+        locker.getLock(2);
     }
 
     // ───────── fuzz ─────────

@@ -228,6 +228,12 @@ contract TokenLocker {
         return _byToken[t];
     }
 
+    /// @notice One lock's terms and progress.
+    function getLock(uint256 id) external view returns (LockInfo memory) {
+        if (id >= _locks.length) revert UnknownLock();
+        return _info(_locks[id]);
+    }
+
     /// @notice Batch read for explorers and apps: locks [from, from + count).
     function getLocks(uint256 from, uint256 count) external view returns (LockInfo[] memory out) {
         uint256 len = _locks.length;
@@ -235,18 +241,22 @@ contract TokenLocker {
         if (count > len - from) count = len - from;
         out = new LockInfo[](count);
         for (uint256 i; i < count; ++i) {
-            TokenLock l = TokenLock(_locks[from + i]);
-            out[i] = LockInfo(
-                address(l),
-                address(l.token()),
-                l.creator(),
-                l.beneficiary(),
-                l.start(),
-                l.cliff(),
-                l.end(),
-                l.total(),
-                l.claimed()
-            );
+            out[i] = _info(_locks[from + i]);
         }
+    }
+
+    function _info(address a) private view returns (LockInfo memory) {
+        TokenLock l = TokenLock(a);
+        return LockInfo(
+            address(l),
+            address(l.token()),
+            l.creator(),
+            l.beneficiary(),
+            l.start(),
+            l.cliff(),
+            l.end(),
+            l.total(),
+            l.claimed()
+        );
     }
 }

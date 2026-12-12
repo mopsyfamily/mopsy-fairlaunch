@@ -33,6 +33,14 @@ $env:NEXT_DIST_DIR=".next-e2e"; npx next start --port 3211
 $env:E2E_FACTORY="<FACTORY from step 2>"; npm run e2e
 ```
 
+**Locker** (`locker.spec.ts`) also needs the standalone TokenLocker on the fork. Deploy it after step 2, then add
+`$env:NEXT_PUBLIC_TOKEN_LOCKER="<TokenLocker>"` to the build and `$env:E2E_TOKEN_LOCKER="<TokenLocker>"` to the run.
+Without it those tests are skipped. With anvil's test account the script writes no deployments file:
+
+```powershell
+forge script script/DeployTokenLocker.s.sol --rpc-url http://127.0.0.1:8545 --broadcast --unlocked --sender 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266
+```
+
 On a fresh fork, step 2 deploys the factory to `0x998abeb3E57409262aE5b751f60747921B33613E` (v2: the social vault
 takes the deployer nonce before the hook and the factory).
 

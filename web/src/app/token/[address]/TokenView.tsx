@@ -24,6 +24,7 @@ import { destinationName, routeOf } from "@/lib/economics";
 import { accountLabel } from "@/lib/social";
 import Trade from "./Trade";
 import CurveTrade from "./CurveTrade";
+import { TokenLocks } from "./TokenLocks";
 import { GRADUATED, PENDING, gradSupplyShare, saleProgress, salePrice, supplySold } from "@/lib/bonding";
 
 type Schedule = { token: Address; beneficiary: Address; total: bigint; released: bigint; start: bigint; cliff: bigint; end: bigint };
@@ -369,6 +370,8 @@ function Launched({
               )}
             </Panel>
           )}
+
+          <TokenLocks token={l.token} symbol={row.symbol ?? ""} now={now} />
 
           <Panel kicker="The record" title="Every term, as stored.">
             <dl className="divide-y divide-line text-[13.5px]">

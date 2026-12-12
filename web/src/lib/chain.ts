@@ -76,4 +76,9 @@ const factoryEnv = process.env.NEXT_PUBLIC_FACTORY?.trim() ?? "";
 /** Undefined until MOPSY is deployed and NEXT_PUBLIC_FACTORY is set. Pages say so instead of showing anything made up. */
 export const FACTORY: Address | undefined = isAddress(factoryEnv) ? getAddress(factoryEnv) : undefined;
 
+const lockerEnv = process.env.NEXT_PUBLIC_TOKEN_LOCKER?.trim() ?? "";
+/** The standalone TokenLocker. Undefined until it is deployed and NEXT_PUBLIC_TOKEN_LOCKER is set: the Locker page and
+ *  lock lists then say it isn't live, instead of showing anything made up. */
+export const TOKEN_LOCKER: Address | undefined = isAddress(lockerEnv) ? getAddress(lockerEnv) : undefined;
+
 export const explorer = (kind: "address" | "tx" | "token", v: string) => `${chain.blockExplorers.default.url}/${kind}/${v}`;

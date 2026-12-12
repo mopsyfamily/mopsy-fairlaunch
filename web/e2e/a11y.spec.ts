@@ -14,7 +14,7 @@ const FACTORY = getAddress(process.env.E2E_FACTORY ?? "0x00000000000000000000000
 
 async function routes() {
   const n = await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "launchCount" });
-  const r = ["/", "/explore", "/create", "/portfolio", "/portfolio?tab=launches", "/claim", "/terms", "/privacy"];
+  const r = ["/", "/explore", "/create", "/locker", "/portfolio", "/portfolio?tab=launches", "/claim", "/terms", "/privacy"];
   if (n > 0n) r.push(`/token/${(await rpc.readContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "getLaunch", args: [0n] })).token}`);
   return r;
 }

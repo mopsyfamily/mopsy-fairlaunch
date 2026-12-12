@@ -15,7 +15,11 @@ import {TokenLock, TokenLocker} from "../src/TokenLocker.sol";
 contract DeployTokenLocker is Script {
     function run() external returns (TokenLocker locker) {
         require(block.chainid == Elysium.CHAIN_ID, "not Elysium 99901");
-        bool live = vm.isContext(VmSafe.ForgeContext.ScriptBroadcast) || vm.isContext(VmSafe.ForgeContext.ScriptResume);
+        // A local fork reports chain 99901 too: anvil's public test account marks it, and its addresses must never
+        // reach the deployments file.
+        bool fork = msg.sender == 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266;
+        bool live = !fork
+            && (vm.isContext(VmSafe.ForgeContext.ScriptBroadcast) || vm.isContext(VmSafe.ForgeContext.ScriptResume));
 
         vm.startBroadcast();
         locker = new TokenLocker();
