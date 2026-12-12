@@ -460,8 +460,10 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     await expect(buy).toContainText("simulated on chain just now");
     await expect(buy).toContainText("0.5 HYPE");
     await expect(buy).toContainText("(50%) until");
+    await expect(A.getByText("The vault releases locked tokens only to the wallet that sends the launch")).toBeVisible();
     await A.getByRole("button", { name: "Continue" }).click();
     await expect(A.getByText(/0\.5 HYPE → ≈/).first()).toBeVisible();
+    await expect(A.getByText(`${TRADER.slice(0, 6)}…${TRADER.slice(-4)} (the launching wallet)`).first()).toBeVisible();
     await A.getByRole("button", { name: "Launch on Elysium" }).click();
     await A.waitForURL(/\/token\/0x[0-9a-fA-F]{40}$/);
     flex = getAddress(A.url().split("/token/")[1]);
@@ -479,11 +481,28 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
     const release = A.getByRole("button", { name: "Release locked tokens" });
     await expect(release).toBeDisabled(); // not withdrawable before expiry
 
+    const tokenPage = A.url();
+
+    // Portfolio, My locks: the lock with its amount, beneficiary, unlock time, countdown and creating transaction.
+    await A.goto("/portfolio");
+    const card = A.locator('section[aria-labelledby="h-vest"] li').filter({ hasText: "Fork Flex" });
+    await expect(card).toContainText("Locked");
+    await expect(card).toContainText(`${TRADER.slice(0, 6)}…${TRADER.slice(-4)}`);
+    await expect(card).toContainText(/Time left\s*1d 23h/);
+    await expect(card).toContainText("UTC");
+    await expect(card.getByRole("list", { name: "Transactions" })).toContainText("Locked");
+    const unlock = card.getByRole("button", { name: "Unlock tokens" });
+    await expect(unlock).toBeDisabled(); // not withdrawable before expiry
+
     await warp(2 * 86_400 + 60);
-    await A.reload();
+    await A.goto(tokenPage);
     await expect(release).toBeEnabled();
-    await release.click();
+    await A.goto("/portfolio");
+    await expect(card).toContainText("Unlockable");
+    await unlock.click();
     await expect.poll(() => bal(flex, TRADER)).toBe(l.initialBuyTokens);
+    await expect(card).toContainText("Released");
+    await expect(card.getByRole("list", { name: "Transactions" })).toContainText("Released");
     const s = await rpc.readContract({ address: vault, abi: vestingVaultAbi, functionName: "getSchedule", args: [l.lockScheduleId] });
     expect(s.released).toBe(l.lockedTokens);
   });

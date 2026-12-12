@@ -33,7 +33,7 @@ import { fairLaunchFactoryAbi } from "@/lib/abi";
 import { FACTORY, HYPE_MARKET, chain } from "@/lib/chain";
 import { useNow, useProtocol, useQuoteAssets, useWrite } from "@/lib/hooks";
 import { BONDING_SUPPLY, GRADUATION_MCAP_USD, REF_MAX_AGE, START_MCAP_USD, TRADING, init as curveInit, quoteBuy, startMcapQuote, type Sale } from "@/lib/bonding";
-import { fdvAtTick, fmtNum, gasReserve, LAUNCH_GAS, pct, startTickFor } from "@/lib/mopsy";
+import { fdvAtTick, fmtNum, gasReserve, LAUNCH_GAS, pct, short, startTickFor } from "@/lib/mopsy";
 import { RewardRules } from "@/components/RewardRules";
 import { enabledProviders, normalizeHandle, PROVIDER_LABEL, PROVIDERS, type ProviderName } from "@/lib/social";
 import { MarketField } from "@/components/MarketField";
@@ -533,6 +533,7 @@ export default function CreateWizard() {
     ],
     ["Your launch buy", buyWei > 0n && estimate ? `${fmtNum(buyN, 6)} HYPE → ≈ ${fmtNum(exactOut !== undefined ? Number(formatEther(exactOut)) : estimate.tokens, 4)} tokens` : "None"],
     ["Locked", buyWei > 0n && lockPctN > 0 ? `${lockPctN}% for ${lockDaysN} ${lockDaysN === 1 ? "day" : "days"}` : "Nothing"],
+    ...(buyWei > 0n && lockPctN > 0 ? [["Lock beneficiary", address ? `${short(address)} (the launching wallet)` : "The launching wallet"] as [string, string]] : []),
     ["Links", linkEntries(linkCheck.links).length ? `${linkEntries(linkCheck.links).length} in the launch transaction` : "None"],
     ["Image", image ? "On IPFS, CID in the launch" : "None"],
     ["Description", desc.description ? `${[...desc.description].length} characters` : "None"],
@@ -864,6 +865,15 @@ export default function CreateWizard() {
                             <Field label="Or days" hint={`${MIN_LOCK_DAYS} to ${MAX_LOCK_DAYS}`}>
                               <input className="field num" inputMode="numeric" value={lockDays} onChange={(e) => setLockDays(e.target.value.replace(/[^0-9]/g, ""))} />
                             </Field>
+                            <p className="text-[12.5px] text-text-3 sm:col-span-2">
+                              The vault releases locked tokens only to the wallet that sends the launch
+                              {address ? (
+                                <>
+                                  : <span className="num text-text-2">{short(address)}</span>
+                                </>
+                              ) : null}
+                              . To lock for another wallet, launch from that wallet. Track and unlock it under Portfolio, My locks.
+                            </p>
                           </div>
                         )}
                         <div>
