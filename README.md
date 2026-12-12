@@ -21,9 +21,9 @@
   <img alt="Solidity 0.8.26" src="https://img.shields.io/badge/Solidity-0.8.26-3b3f46?style=flat-square&labelColor=111113">
 </p>
 
-MOPSY is a token launchpad on Elysium (chain 99901). A launch is one transaction: it deploys a fixed-supply token,
-puts the supply into a Uniswap v4 pool or a bonding curve, and locks the pool's liquidity permanently. Nobody, MOPSY
-included, can withdraw it.
+MOPSY is a token launchpad on Elysium (chain 99901). A launch is one transaction: it deploys a fixed-supply token and
+puts the supply into a Uniswap v4 pool, or onto a bonding curve that graduates into one. Pool liquidity is locked
+permanently. Nobody, MOPSY included, can withdraw it.
 
 The contracts have no proxies and no upgrade path. Trading, liquidity and locks can't be paused; the only pause
 switch holds social-fee claims (see [SECURITY.md](SECURITY.md)). Each launch's rules are written on chain when it is
@@ -66,7 +66,7 @@ flowchart LR
     F -->|Direct| P[(Uniswap v4 pool<br/>+ FairLaunchHook)]
     F -->|Bonding| B[BondingCurve]
     B -->|graduation| P
-    P --> L[ProtocolLPLocker<br/>LP locked forever]
+    P --> L[ProtocolLPLocker<br/>locked forever]
     F -.->|optional creator buy| V[VestingVault<br/>time lock]
 ```
 
@@ -92,7 +92,7 @@ flowchart LR
     H -->|creator side| D{Split fixed at launch}
     D --> W[Creator wallet]
     D --> R[Holder rewards]
-    D --> X[Recipient wallet<br/>or GitHub / X account]
+    D --> X[Recipient wallet<br/>or social account]
 ```
 
 Fees are taken only on amounts that actually trade, and always in the quote asset. Full rules:
