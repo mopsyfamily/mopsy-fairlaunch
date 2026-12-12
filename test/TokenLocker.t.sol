@@ -14,6 +14,37 @@ contract MockToken is ERC20 {
     }
 }
 
+/// A token with a second entry point (like a legacy proxy): the alias moves the same balances.
+contract DoubleEntryToken is MockToken("Double", "DBL") {
+    address public alias_;
+
+    function setAlias(address a) external {
+        alias_ = a;
+    }
+
+    function aliasTransfer(address from, address to, uint256 amount) external {
+        require(msg.sender == alias_, "alias");
+        _transfer(from, to, amount);
+    }
+}
+
+contract TokenAlias {
+    DoubleEntryToken immutable main;
+
+    constructor(DoubleEntryToken m) {
+        main = m;
+    }
+
+    function balanceOf(address a) external view returns (uint256) {
+        return main.balanceOf(a);
+    }
+
+    function transfer(address to, uint256 amount) external returns (bool) {
+        main.aliasTransfer(msg.sender, to, amount);
+        return true;
+    }
+}
+
 /// Burns 1% of every transfer.
 contract FeeOnTransferToken is MockToken("Fee", "FEE") {
     function _update(address from, address to, uint256 value) internal override {
@@ -257,6 +288,23 @@ contract TokenLockerTest is Test {
         assertEq(l.sweep(other), 7 ether);
         assertEq(other.balanceOf(bob), 7 ether);
         assertEq(token.balanceOf(address(l)), AMT);
+    }
+
+    function test_sweepRefusesASecondEntryToTheLockedToken() public {
+        DoubleEntryToken dbl = new DoubleEntryToken();
+        TokenAlias second = new TokenAlias(dbl);
+        dbl.setAlias(address(second));
+        dbl.mint(alice, AMT);
+        vm.startPrank(alice);
+        dbl.approve(address(locker), AMT);
+        (, address a) = locker.lockTokens(dbl, bob, AMT, uint40(block.timestamp + 365 days));
+        vm.stopPrank();
+        TokenLock l = TokenLock(a);
+        vm.prank(eve);
+        vm.expectRevert(TokenLock.LockedToken.selector);
+        l.sweep(IERC20(address(second)));
+        assertEq(dbl.balanceOf(a), AMT);
+        assertEq(dbl.balanceOf(bob), 0);
     }
 
     function test_claimRewardsNeedsARewardToken() public {

@@ -110,8 +110,12 @@ contract TokenLock {
         if (asset == token) revert LockedToken();
         amount = asset.balanceOf(address(this));
         if (amount == 0) return 0;
+        // A token reachable through a second address (a legacy proxy, a "double-entry" token) would pass the check
+        // above: the locked total must not move. A claim nested in the transfer moves balance into `claimed`, not out.
+        uint256 before = total();
         emit Forwarded(address(asset), beneficiary, amount);
         asset.safeTransfer(beneficiary, amount);
+        if (total() < before) revert LockedToken();
     }
 }
 
