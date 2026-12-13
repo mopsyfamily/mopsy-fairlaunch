@@ -1,6 +1,8 @@
 # MOPSY V3 (TOKEN/MOPSY) mainnet deployment: plan and commands (Elysium 99901)
 
-**Not deployed.** Prepared 2026-12-13 from a read-only plan against mainnet at block 23,966,112. Nothing in this file
+**Not deployed.** Re-planned 2026-12-13 against mainnet at block 24,092,465, after the V2 bonding reference renewal
+(Owner Safe nonce 3 → 4, block 24,089,566). The first plan (block 23,966,112, Safe nonce 3) is superseded: same
+addresses and code hashes, different plan hash. Nothing in this file
 has been sent. Every step marked **SENDS** or **CHANGES** waits for the owner's explicit GO. Decisions and review:
 [V3-BLUEPRINT.md](V3-BLUEPRINT.md); general procedure: [DEPLOYMENT.md](DEPLOYMENT.md) section I.
 
@@ -9,7 +11,7 @@ has been sent. Every step marked **SENDS** or **CHANGES** waits for the owner's 
 | Role | Address |
 |---|---|
 | Deployer (keystore `mopsy-deployer`) | `0x104CEbB648F7Ad8620e17C9Ee06804694a3e79Bc`: nonce 7, 0.0872 HYPE, no role in any contract |
-| Owner Safe | `0x13734839c1EBbBe483cF725328517C3613260218` (V3 locker owner, social vault owner) |
+| Owner Safe | `0x13734839c1EBbBe483cF725328517C3613260218` (V3 locker owner, social vault owner), nonce 4 |
 | Treasury Safe | `0xe6F196fB4f618eB9F951c9E60Edf8662c2Ead843` (V3 LP fee recipient, social vault guardian, fee vault treasury) |
 | LP collector (hot) | `0x31c238f2498F210d7b7f5D98172c8E6632839f4b` |
 | Attester (hot) | `0x7A1D27B222e43b71651BC4AfA85165AcD7FB126E` |
@@ -26,12 +28,12 @@ has been sent. Every step marked **SENDS** or **CHANGES** waits for the owner's 
 | VestingVault (created by the factory) | `0xdeebFA7983c1edcc7A2d781b49B1B4b794cA3eaa` | |
 | BondingCurveV3 (created by the factory) | `0xB0267a5fD47fAea30a63EbE13AAA6E0d653D85EF` | `0x6ce8378e…0c1fef` |
 
-Plan hash `0x9cb7a6aad3e297bb0c73976bacf9597143375729affd60f4fbe3bda4418cb044`. Full values: the gitignored
+Plan hash `0xddf71060e5154302849a0f9aee440cedb555c5a1d7c6c1a9664196fb373c4bf2`. Full values: the gitignored
 `deployments/99901-v3.plan.json` that step 1 writes.
 
 **When to re-plan.** The addresses hold while the deployer's nonce is 7 and the contracts' bytecode is unchanged. The
 plan hash also covers both Safes' nonces, so **any Safe transaction changes it**. The V2 bonding reference renewal
-(Owner Safe, due before 2026-12-15 13:42 UTC) is one. After any of these, run step 1 again and use its new values.
+(Owner Safe; the next is due before 2026-12-20 19:50 UTC) is one. After any of these, run step 1 again and use its new values.
 The gate refuses stale ones.
 
 ## Gas
@@ -43,7 +45,7 @@ The gate refuses stale ones.
 | FairLaunchFactoryV3 (deploys the locker, vault and curve) | 10,103,589 |
 | **Total** | **15,987,507** |
 
-At the plan's 0.5 gwei base fee this is about 0.008 HYPE. Forge's worst case at a 1 gwei max fee is 0.016 HYPE. The
+At the plan's 0.5002 gwei base fee this is about 0.008 HYPE. Forge's worst case at a 1 gwei max fee is 0.016 HYPE. The
 deployer holds 0.0872 HYPE, so no funding is needed unless gas passes about 5 gwei.
 
 ## 0. Check the keystore address (local, no network)
@@ -70,7 +72,7 @@ Use the values printed by step 1 (shown here: today's plan).
 
 ```powershell
 $env:MOPSY_V3_DEPLOY_APPROVED="99901"
-$env:EXPECTED_DEPLOYER="0x104CEbB648F7Ad8620e17C9Ee06804694a3e79Bc"; $env:EXPECTED_SOCIAL_VAULT="0xA28008B42F2E75F5B9890F3508fB07178a1fFAFC"; $env:EXPECTED_HOOK="0x3dBAA25b7f6c179C37a411daC2f58402EFA6A0Cc"; $env:EXPECTED_FACTORY="0xDF3125c47629c3C1c3523eC8918899891C3F6F0D"; $env:EXPECTED_PLAN_HASH="0x9cb7a6aad3e297bb0c73976bacf9597143375729affd60f4fbe3bda4418cb044"
+$env:EXPECTED_DEPLOYER="0x104CEbB648F7Ad8620e17C9Ee06804694a3e79Bc"; $env:EXPECTED_SOCIAL_VAULT="0xA28008B42F2E75F5B9890F3508fB07178a1fFAFC"; $env:EXPECTED_HOOK="0x3dBAA25b7f6c179C37a411daC2f58402EFA6A0Cc"; $env:EXPECTED_FACTORY="0xDF3125c47629c3C1c3523eC8918899891C3F6F0D"; $env:EXPECTED_PLAN_HASH="0xddf71060e5154302849a0f9aee440cedb555c5a1d7c6c1a9664196fb373c4bf2"
 forge script script/DeployV3.s.sol --rpc-url https://rpc.elysium.kinetiq.xyz --account mopsy-deployer --sender 0x104CEbB648F7Ad8620e17C9Ee06804694a3e79Bc --broadcast --slow
 Remove-Item Env:MOPSY_V3_DEPLOY_APPROVED
 ```
