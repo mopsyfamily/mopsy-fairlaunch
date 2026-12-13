@@ -6,7 +6,7 @@
 // The keeper key only pays gas from its own HYPE; it never receives or holds protocol or holder funds.
 // Recovery needs no bookkeeping of what was paid: the contracts record every payout (claimedRewards), so a pass after a
 // crash recomputes what is still owed and pays only that. The saved state is only an index (holders, scan cursors).
-import { createWalletClient, getAddress, http, parseAbi, parseAbiItem } from "viem";
+import { createWalletClient, encodeAbiParameters, getAddress, http, keccak256, parseAbi, parseAbiItem } from "viem";
 // The ABIs the app uses, generated from the Foundry build (Node 24 loads the .ts module directly).
 import {
   fairLaunchFactoryAbi as factoryAbi,
@@ -25,6 +25,28 @@ const LAUNCHED = parseAbiItem(
 );
 const TRANSFER = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 value)");
 const erc20Abi = parseAbi(["function balanceOf(address) view returns (uint256)"]);
+const stateViewAbi = parseAbi(["function getSlot0(bytes32) view returns (uint160, int24, uint24, uint24)"]);
+
+export const WHYPE = "0xbA876237B0F021A6c6D852d6c26E107997cC5E81";
+export const MOPSY = "0xaFe6A9a6a55Bc0E8712d77414892422cB16DAC0F";
+export const STATE_VIEW = "0x27eD73aE0652fdCf71d6793412A7525f32bE9dfE";
+/** The official MOPSY/WHYPE pool (V2 hook): MOPSY is currency0. V3 prices MOPSY in HYPE from it. */
+export const MOPSY_POOL_ID = keccak256(
+  encodeAbiParameters(
+    [{ type: "address" }, { type: "address" }, { type: "uint24" }, { type: "int24" }, { type: "address" }],
+    [MOPSY, WHYPE, 10_000, 200, "0x957ce558D0A73CfbbDF928f1f75EFA45b303a0Cc"],
+  ),
+);
+
+/** A HYPE amount (wei) in MOPSY wei at the pool's spot price: WHYPE per MOPSY = (sqrtP / 2^96)^2. Only sizes the
+ *  keeper's minimum payout (what a transaction must be worth), never an amount paid. */
+export const hypeToMopsy = (hypeWei, sqrtPriceX96) => (hypeWei << 192n) / (sqrtPriceX96 * sqrtPriceX96);
+
+export async function mopsyMinPayout(client, minPayoutHypeWei) {
+  const [sqrt] = await client.readContract({ address: STATE_VIEW, abi: stateViewAbi, functionName: "getSlot0", args: [MOPSY_POOL_ID] });
+  if (sqrt === 0n) throw new Error("MOPSY/WHYPE pool has no price");
+  return hypeToMopsy(minPayoutHypeWei, sqrt);
+}
 
 /**
  * Whether code belongs to a contract rather than a person's wallet. An EIP-7702 delegation designator (0xef0100 ||
@@ -64,8 +86,10 @@ async function reads(client, contracts) {
 
 /**
  * One keeper pass. Never sends unless `account` is given and `allowSend` is true.
- * opts: { client, factory, account?, transport?, allowSend?, state?, minPayout?, batch?, maxTxGas?, maxGasPrice?,
- *         minBalance?, skipContracts?, logChunk?, log?, alert?, onSent? }
+ * opts: { client, factory, account?, transport?, allowSend?, state?, minPayout?, minPayoutQuote?, batch?, maxTxGas?,
+ *         maxGasPrice?, minBalance?, skipContracts?, logChunk?, log?, alert?, onSent? }
+ * minPayout is in HYPE wei. Payouts are in the factory's quote: for a WHYPE factory (V2) that is the same unit; any
+ * other quote (V3: MOPSY) needs minPayoutQuote, the same threshold in that quote's wei (see mopsyMinPayout).
  * `state` is mutated in place (holder index and scan cursors); persist it between passes.
  */
 export async function runKeeper(opts) {
@@ -115,7 +139,7 @@ export async function runKeeper(opts) {
     let size = opts.batch ?? 200;
     for (let i = 0; i < list.length; ) {
       const part = list.slice(i, i + size);
-      const req = { address: token, abi: tokenAbi, functionName: "payout", args: [part, minPayout] };
+      const req = { address: token, abi: tokenAbi, functionName: "payout", args: [part, minQ] };
       const est = await client.estimateContractGas({ ...req, account: keeperAddress ?? factory });
       if (est > maxTxGas && size > 1) {
         size = Math.max(1, Math.floor(size / 2));
@@ -127,6 +151,10 @@ export async function runKeeper(opts) {
   };
 
   const hook = await client.readContract({ address: factory, abi: factoryAbi, functionName: "hook" });
+  // The hook's quote (its getter is named whype in every version): every fee and payout of this factory is in it.
+  const quote = getAddress(await client.readContract({ address: hook, abi: hookAbi, functionName: "whype" }));
+  const minQ = quote === getAddress(WHYPE) ? minPayout : opts.minPayoutQuote;
+  if (minQ === undefined) throw new Error(`minPayoutQuote is required for a factory quoted in ${quote}`);
   const n = await client.readContract({ address: factory, abi: factoryAbi, functionName: "launchCount" });
   const head = await client.getBlockNumber();
   // Launch blocks: incremental from the last scanned block.
@@ -138,8 +166,8 @@ export async function runKeeper(opts) {
     state.factoryScannedTo = head;
   }
 
-  /** @type {{ minPayout: bigint, gasPrice: bigint, balance: bigint | undefined, held: string | undefined, launches: { id: bigint, token: string, holders: number, pruned: number, payable: number, toPay: bigint, distribute: boolean }[], protocol: bigint, vault: bigint }} */
-  const plan = { minPayout, gasPrice, balance, held, launches: [], protocol: 0n, vault: 0n };
+  /** @type {{ minPayout: bigint, minPayoutQuote: bigint, quote: string, gasPrice: bigint, balance: bigint | undefined, held: string | undefined, launches: { id: bigint, token: string, holders: number, pruned: number, payable: number, toPay: bigint, distribute: boolean }[], protocol: bigint, vault: bigint }} */
+  const plan = { minPayout, minPayoutQuote: minQ, quote, gasPrice, balance, held, launches: [], protocol: 0n, vault: 0n };
   for (let id = 0n; id < n; id++) {
     const entry = { id, token: "", holders: 0, pruned: 0, payable: 0, toPay: 0n, distribute: false };
     plan.launches.push(entry);
@@ -150,7 +178,7 @@ export async function runKeeper(opts) {
       const pending = await client.readContract({ address: hook, abi: hookAbi, functionName: "pendingFees", args: [l.poolId] });
       // A distribute leaves up to 2 wei behind (1 per paid wallet bucket): compare only what it can pay, or a pool
       // with nothing new would get a no-op transaction every pass.
-      if (pending > 2n && pending - 2n >= minPayout) {
+      if (pending > 2n && pending - 2n >= minQ) {
         entry.distribute = true;
         await send({ address: hook, abi: hookAbi, functionName: "distribute", args: [l.poolId] });
       }
@@ -190,7 +218,7 @@ export async function runKeeper(opts) {
         client,
         candidates.map((h) => ({ address: l.token, abi: tokenAbi, functionName: "claimable", args: [h] })),
       );
-      const due = candidates.filter((_, i) => owed[i] >= minPayout && owed[i] > 0n);
+      const due = candidates.filter((_, i) => owed[i] >= minQ && owed[i] > 0n);
       // Prune addresses owed nothing that hold nothing: they can't earn until they receive tokens again, and that
       // transfer re-indexes them (the scan is incremental from the cursor). Keeps the index from growing with churn.
       const idle = candidates.filter((_, i) => owed[i] === 0n);
@@ -203,7 +231,7 @@ export async function runKeeper(opts) {
       entry.pruned = gone.size;
       entry.holders = t.holders.length;
       entry.payable = due.length;
-      entry.toPay = owed.reduce((s, a) => (a >= minPayout ? s + a : s), 0n);
+      entry.toPay = owed.reduce((s, a) => (a >= minQ ? s + a : s), 0n);
       if (due.length && wallet) await sendPayouts(l.token, due);
     } catch (e) {
       errors.push({ id, error: String(e?.shortMessage ?? e?.message ?? e) });
@@ -215,11 +243,18 @@ export async function runKeeper(opts) {
   try {
     const vault = await client.readContract({ address: hook, abi: hookAbi, functionName: "protocolVault" });
     plan.protocol = await client.readContract({ address: hook, abi: hookAbi, functionName: "pendingProtocol" });
-    if (plan.protocol > 1n && plan.protocol - 1n >= minPayout) await send({ address: hook, abi: hookAbi, functionName: "sweepProtocol" });
-    const whype = await client.readContract({ address: vault, abi: vaultAbi, functionName: "whype" });
-    plan.vault = await client.readContract({ address: whype, abi: erc20Abi, functionName: "balanceOf", args: [vault] });
-    // Only when worth a transaction: dust sent to the vault must not cost the keeper a send every pass.
-    if (plan.vault >= minPayout && plan.vault > 0n) await send({ address: vault, abi: vaultAbi, functionName: "forward" });
+    if (plan.protocol > 1n && plan.protocol - 1n >= minQ) await send({ address: hook, abi: hookAbi, functionName: "sweepProtocol" });
+    const vaultWhype = getAddress(await client.readContract({ address: vault, abi: vaultAbi, functionName: "whype" }));
+    plan.vault = await client.readContract({ address: quote, abi: erc20Abi, functionName: "balanceOf", args: [vault] });
+    // Only when worth a transaction: dust sent to the vault must not cost the keeper a send every pass. The shared
+    // vault forwards any token to its one treasury: WHYPE with forward(), another quote (MOPSY) with forwardToken.
+    if (plan.vault >= minQ && plan.vault > 0n) {
+      await send(
+        quote === vaultWhype
+          ? { address: vault, abi: vaultAbi, functionName: "forward" }
+          : { address: vault, abi: vaultAbi, functionName: "forwardToken", args: [quote] },
+      );
+    }
   } catch (e) {
     errors.push({ id: "protocol", error: String(e?.shortMessage ?? e?.message ?? e) });
     alert("error", `Keeper: protocol sweep/forward failed (${errors.at(-1).error}).`, {});
@@ -232,7 +267,7 @@ export async function runKeeper(opts) {
   for (const e of plan.launches) {
     log(`launch ${e.id} ${e.token}: ${e.holders} holders indexed${e.pruned ? ` (${e.pruned} pruned)` : ""}, ${e.payable} owed >= min (${e.toPay} wei)${e.distribute ? ", distribute" : ""}`);
   }
-  log(`protocol: ${plan.protocol} wei pending in the hook, ${plan.vault} in the vault; min payout ${minPayout} wei`);
+  log(`protocol: ${plan.protocol} wei pending in the hook, ${plan.vault} in the vault; min payout ${minQ} wei of ${quote}`);
   log(wallet ? `sent ${sent.length} transaction(s), ${errors.length} error(s)` : `dry run${held ? ` (held: ${held})` : ""}: nothing sent`);
   return { plan, sent, errors, state };
 }

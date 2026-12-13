@@ -163,6 +163,22 @@ if (lockerAddr) {
   }
 }
 
+// MOPSY V3 (TOKEN/MOPSY) is optional; when set it must be the factory script/VerifyV3.s.sol checked on chain and
+// recorded (deployments/99901-v3.json). MOPSY_V3_RECORD overrides the path (tests, fork rehearsals).
+const factoryV3 = env.NEXT_PUBLIC_FACTORY_V3 ?? "";
+let v3Record;
+if (factoryV3) {
+  const path = process.env.MOPSY_V3_RECORD ?? "../deployments/99901-v3.json";
+  if (!/^0x[0-9a-fA-F]{40}$/.test(factoryV3)) errors.push("NEXT_PUBLIC_FACTORY_V3 is not an address.");
+  else if (!existsSync(path)) errors.push(`No verified V3 record at ${path}: run VerifyV3 with WRITE_RECORD=true and commit it.`);
+  else {
+    v3Record = JSON.parse(readFileSync(path, "utf8"));
+    if (v3Record.chainId !== 99901) errors.push(`${path} is for chain ${v3Record.chainId}, not 99901.`);
+    else if (getAddress(v3Record.factory) !== getAddress(factoryV3))
+      errors.push(`NEXT_PUBLIC_FACTORY_V3 is not the verified V3 factory in ${path} (${v3Record.factory}).`);
+  }
+}
+
 async function rpc(url, method, params = []) {
   const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), signal: AbortSignal.timeout(10_000) });
   const j = await r.json();
@@ -207,6 +223,13 @@ if (!offline) {
         if (!code || code === "0x" || keccak256(code) !== lockerRecord.tokenLockerCodehash)
           errors.push(`Locker code on ${host} differs from the verified record.`);
         else notes.push(`locker ${lockerAddr} matches its verified record.`);
+      }
+      // The V3 factory's code on chain must still be the code that was verified.
+      if (id === 99901 && v3Record && getAddress(v3Record.factory) === getAddress(factoryV3)) {
+        const code = await rpc(u, "eth_getCode", [factoryV3, "latest"]);
+        if (!code || code === "0x" || keccak256(code) !== v3Record.factoryCodehash)
+          errors.push(`V3 factory code on ${host} differs from the verified record.`);
+        else notes.push(`V3 factory ${factoryV3} matches its verified record.`);
       }
     } catch (e) {
       errors.push(`RPC ${host} did not answer: ${String(e.message ?? e).slice(0, 80)}`);
