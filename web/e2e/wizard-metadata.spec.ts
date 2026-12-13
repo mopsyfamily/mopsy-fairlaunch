@@ -98,9 +98,9 @@ test.describe.serial("wizard metadata, presets and revenue share", () => {
     await p.getByRole("radiogroup", { name: "Buy fee" }).getByRole("radio", { name: "2%" }).click();
     // Holder rewards 70% + recipient wallet 30%: no creator-wallet part. Never three at once.
     await p.getByRole("checkbox", { name: "Holder rewards" }).check();
-    await expect(p.getByRole("checkbox", { name: "Recipient", exact: true })).toBeDisabled();
+    await expect(p.getByRole("checkbox", { name: /^Recipient\b/ })).toBeDisabled();
     await p.getByRole("checkbox", { name: "Creator wallet" }).uncheck();
-    await p.getByRole("checkbox", { name: "Recipient", exact: true }).check();
+    await p.getByRole("checkbox", { name: /^Recipient\b/ }).check();
     await p.getByLabel("Holder rewards, % of your share").fill("70");
     await cont(p).click();
     await expect(p.getByText("Enter the recipient wallet.")).toBeVisible();
@@ -166,7 +166,7 @@ test.describe.serial("wizard metadata, presets and revenue share", () => {
       expect((await r.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     }
     await cont(p).click();
-    await p.getByRole("checkbox", { name: "Recipient", exact: true }).check();
+    await p.getByRole("checkbox", { name: /^Recipient\b/ }).check();
     await p.getByLabel("Creator wallet, % of your share").fill("90");
     for (const c of await p.getByRole("checkbox").all()) {
       expect((await c.locator("xpath=ancestor::label").boundingBox())!.height).toBeGreaterThanOrEqual(44);

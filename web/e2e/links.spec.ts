@@ -30,7 +30,7 @@ test.describe.serial("token links", () => {
     // Unsafe or wrong values: progression is blocked and each field says why.
     await p.getByLabel("Website").fill("javascript:alert(1)");
     await p.getByLabel("X (Twitter)").fill("https://example.com/handle");
-    await p.getByLabel("Telegram").fill("http://t.me/linked");
+    await p.getByRole("textbox", { name: "Telegram" }).fill("http://t.me/linked");
     await p.getByRole("button", { name: "Add a link" }).click();
     await p.getByLabel("Label").fill("Discord");
     await p.getByRole("button", { name: "Continue" }).click();
@@ -50,7 +50,7 @@ test.describe.serial("token links", () => {
     // Fix everything; bare domains are normalised to https.
     await p.getByLabel("Website").fill("linked.example");
     await p.getByLabel("X (Twitter)").fill("twitter.com/linkedtoken");
-    await p.getByLabel("Telegram").fill("t.me/linkedtoken");
+    await p.getByRole("textbox", { name: "Telegram" }).fill("t.me/linkedtoken");
     await p.getByRole("textbox", { name: /^Link( |$)/ }).fill("https://discord.gg/linked");
 
     // Reload: everything typed so far comes back (sessionStorage draft).
@@ -66,7 +66,7 @@ test.describe.serial("token links", () => {
     // Removing a link and clearing the rest is allowed: every field is optional.
     await p.getByRole("button", { name: "Back" }).click();
     await p.getByRole("button", { name: /Remove additional link 1/ }).click();
-    for (const l of ["Website", "X (Twitter)", "Telegram"]) await p.getByLabel(l).fill("");
+    for (const l of ["Website", "X (Twitter)", "Telegram"]) await p.getByRole("textbox", { name: l }).fill("");
     await p.getByRole("button", { name: "Continue" }).click();
     await expect(p.getByRole("heading", { name: "The launch", level: 2 })).toBeVisible();
     await ctx.close();
@@ -82,7 +82,7 @@ test.describe.serial("token links", () => {
     await p.getByLabel("Symbol").fill("LFAIR");
     await p.getByLabel("Website").fill("linkedfair.example");
     await p.getByLabel("X (Twitter)").fill("https://x.com/linkedfair");
-    await p.getByLabel("Telegram").fill("https://t.me/linkedfair");
+    await p.getByRole("textbox", { name: "Telegram" }).fill("https://t.me/linkedfair");
     await p.getByRole("button", { name: "Add a link" }).click();
     await p.getByLabel("Label").fill("Docs");
     await p.getByRole("textbox", { name: /^Link( |$)/ }).fill("https://docs.linkedfair.example/start");
@@ -137,7 +137,7 @@ test.describe.serial("token links", () => {
     await expect(p.getByRole("button", { name: /Connected to Elysium/ }).first()).toBeVisible();
     await p.getByLabel("Name").fill("Linked Flex");
     await p.getByLabel("Symbol").fill("LFLEX");
-    await p.getByLabel("Telegram").fill("t.me/linkedflex");
+    await p.getByRole("textbox", { name: "Telegram" }).fill("t.me/linkedflex");
     await p.getByRole("button", { name: "Add a link" }).click();
     await p.getByLabel("Label").fill("GitHub");
     await p.getByRole("textbox", { name: /^Link( |$)/ }).fill("github.com/linkedflex");
