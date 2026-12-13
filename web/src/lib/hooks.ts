@@ -5,14 +5,17 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { useAccount, useBlock, useConfig, usePublicClient, useReadContract, useReadContracts, useWriteContract } from "wagmi";
 import { readContracts } from "wagmi/actions";
 import { BaseError, UnauthorizedProviderError, UserRejectedRequestError, type Address } from "viem";
-import { bondingCurveAbi, fairLaunchFactoryAbi } from "./abi";
+import { bondingCurveAbi, fairLaunchFactoryAbi, fairLaunchFactoryV3Abi, fairLaunchHookAbi } from "./abi";
 import { GRADUATED, TRADING, saleProgress, salePrice, type Sale } from "./bonding";
 import { erc20Abi, stateViewAbi } from "./external";
-import { FACTORY, QUOTE_CANDIDATES, V4, chain } from "./chain";
+import { FACTORIES, FACTORY, FACTORY_V3, MOPSY_HYPE_POOL, PAIR, QUOTE_CANDIDATES, V4, chain, type Market } from "./chain";
 import { hiddenFromDiscovery, isHiddenFromDiscovery } from "./discovery";
-import { priceFromSqrt, type Launch } from "./mopsy";
+import { poolIdOf, priceFromSqrt, type Launch } from "./mopsy";
 
 const factory = FACTORY ? ({ address: FACTORY, abi: fairLaunchFactoryAbi } as const) : undefined;
+/** A market's factory for the reads both factories share (getLaunch, launchCount, launchIdOf, hook, locker, vault,
+ *  bonding, socialVault): same signatures and the same Launch struct in V2 and V3, so V2's ABI types them both. */
+export const factoryOf = (m: Market) => (FACTORIES[m] ? ({ address: FACTORIES[m]!, abi: fairLaunchFactoryAbi } as const) : undefined);
 
 /** For batched reads that should all succeed: wagmi reports a failed call (RPC down, timeout) inside a successful
  * result, which reads as "zero" or "none". This turns any failed call into a query error, so pages say the chain
@@ -24,25 +27,28 @@ export function strictReads<T extends readonly { status: "success" | "failure"; 
 }
 
 /** Factory wiring: hook, locker and vault are created by (or bound to) the factory and never change. */
-export function useProtocol() {
+export function useProtocol(market: Market = "v2") {
+  const f = factoryOf(market);
   const q = useReadContracts({
-    contracts: factory
+    contracts: (f
       ? [
-          { ...factory, functionName: "hook" },
-          { ...factory, functionName: "locker" },
-          { ...factory, functionName: "vault" },
-          { ...factory, functionName: "launchCount" },
-          { ...factory, functionName: "bonding" },
-          { ...factory, functionName: "refStartMcap" },
-          { ...factory, functionName: "refUpdatedAt" },
+          { ...f, functionName: "hook" },
+          { ...f, functionName: "locker" },
+          { ...f, functionName: "vault" },
+          { ...f, functionName: "launchCount" },
+          { ...f, functionName: "bonding" },
+          // V3 has no owner reference: its bonding start is the BONDING_START_MCAP constant (MOPSY wei).
+          ...(market === "v2"
+            ? ([{ ...f, functionName: "refStartMcap" }, { ...f, functionName: "refUpdatedAt" }] as const)
+            : ([{ address: f.address, abi: fairLaunchFactoryV3Abi, functionName: "BONDING_START_MCAP" }] as const)),
         ]
-      : [],
+      : []) as unknown as readonly { address: Address; abi: typeof fairLaunchFactoryAbi; functionName: "launchCount" }[], // results are typed below
     // New launches from anyone appear without a reload.
-    query: { enabled: !!factory, refetchInterval: 12_000, select: strictReads },
+    query: { enabled: !!f, refetchInterval: 12_000, select: strictReads },
   });
   const [hook, locker, vault, count, bonding, refStartMcap, refUpdatedAt] = q.data?.map((r) => r.result) ?? [];
   return {
-    deployed: !!factory,
+    deployed: !!f,
     hook: hook as Address | undefined,
     locker: locker as Address | undefined,
     vault: vault as Address | undefined,
@@ -58,6 +64,9 @@ export function useProtocol() {
 }
 
 export type LaunchRow = {
+  /** Which factory: ids are per factory, so `key` (market and id) identifies a launch across both. */
+  market: Market;
+  key: string;
   id: number;
   launch: Launch;
   name?: string;
@@ -70,6 +79,8 @@ export type LaunchRow = {
   /** Bonding launches: the curve's live state (graduated once sale.state is GRADUATED). */
   sale?: Sale;
   fdv?: number;
+  /** HYPE per unit of the quote: 1 for HYPE pairs, MOPSY's live price in HYPE for MOPSY pairs (estimates only). */
+  quoteHype?: number;
 };
 
 // Launch records and token metadata never change after launch: read once per fixed block of ids and kept for the
@@ -80,8 +91,11 @@ const IMMUTABLE = { immutable: true } as const;
 type Static = { id: number; launch: Launch; name: string; symbol: string; supply: bigint };
 
 /** Launches by id, enriched with token and quote metadata and the live pool price. */
-export function useLaunchRows(ids: number[]) {
+export function useLaunchRows(ids: number[], market: Market = "v2") {
   const config = useConfig();
+  const factory = factoryOf(market);
+  const FACTORY = FACTORIES[market];
+  const mopsyHype = useMopsyHype(market === "v3" && ids.length > 0).data?.price;
   const idKey = ids.join(",");
   const chunks = useMemo(() => {
     const m = new Map<number, number[]>();
@@ -194,6 +208,8 @@ export function useLaunchRows(ids: number[]) {
     // Before graduation a bonding launch's pool doesn't exist (slot0 is zero): its price is the curve's.
     const price = onCurve ? (live ? salePrice(live.sale) : undefined) : sqrt && q ? priceFromSqrt(sqrt, tokenIs0, q.decimals) : undefined;
     return {
+      market,
+      key: `${market}:${s.id}`,
       id: s.id,
       launch: live?.launch ?? s.launch,
       sale: live?.sale,
@@ -204,6 +220,7 @@ export function useLaunchRows(ids: number[]) {
       quoteDecimals: q?.decimals,
       price,
       fdv: price !== undefined ? price * (Number(s.supply) / 1e18) : undefined,
+      quoteHype: market === "v2" ? 1 : mopsyHype,
     };
   });
 
@@ -219,14 +236,30 @@ export function useLaunchRows(ids: number[]) {
   };
 }
 
-/** Launches newest first: all of them, or only the latest `limit`. */
+/** Launches newest first, from both factories: all of them, or only the latest `limit`. */
 export function useAllLaunches(limit?: number) {
-  const p = useProtocol();
-  const n = Number(p.count ?? 0n);
-  const k = limit === undefined ? n : Math.min(n, limit);
-  const ids = Array.from({ length: k }, (_, i) => n - 1 - i);
-  const r = useLaunchRows(ids);
-  return { ...r, deployed: p.deployed, isLoading: p.isLoading || r.isLoading, error: p.error ?? r.error };
+  const latest = (count: bigint | undefined) => {
+    const n = Number(count ?? 0n);
+    return Array.from({ length: limit === undefined ? n : Math.min(n, limit) }, (_, i) => n - 1 - i);
+  };
+  const p = useProtocol("v2");
+  const p3 = useProtocol("v3");
+  const r = useLaunchRows(latest(p.count), "v2");
+  const r3 = useLaunchRows(latest(p3.count), "v3");
+  const rows = useMemo(() => {
+    const all = [...r.rows, ...r3.rows].sort((a, b) => Number(b.launch.launchedAt - a.launch.launchedAt) || (a.market === b.market ? b.id - a.id : a.market === "v3" ? -1 : 1));
+    return limit === undefined ? all : all.slice(0, limit);
+  }, [r.rows, r3.rows, limit]);
+  return {
+    rows,
+    deployed: p.deployed,
+    isLoading: p.isLoading || r.isLoading || p3.isLoading || r3.isLoading,
+    error: p.error ?? r.error ?? p3.error ?? r3.error,
+    refetch: () => {
+      r.refetch();
+      r3.refetch();
+    },
+  };
 }
 
 /** Launches for public discovery (Explore, landing): useAllLaunches without the QA launches in discovery.ts. Holdings,
@@ -264,14 +297,50 @@ export function useQuoteAssets() {
   return { assets, isLoading: q.isLoading };
 }
 
+/** The factory and launch id of a token: launchIdOf (id + 1, 0 = none) is asked of both factories. */
 export function useLaunchIdOf(token: Address | undefined) {
-  return useReadContract({
+  const v2 = useReadContract({
     address: FACTORY,
     abi: fairLaunchFactoryAbi,
     functionName: "launchIdOf",
     args: token ? [token] : undefined,
     query: { enabled: !!FACTORY && !!token },
   });
+  const v3 = useReadContract({
+    address: FACTORY_V3,
+    abi: fairLaunchFactoryAbi,
+    functionName: "launchIdOf",
+    args: token ? [token] : undefined,
+    query: { enabled: !!FACTORY_V3 && !!token },
+  });
+  const market: Market | undefined = v2.data ? "v2" : v3.data ? "v3" : undefined;
+  return {
+    market,
+    id: market ? Number((market === "v2" ? v2.data : v3.data)!) - 1 : undefined,
+    isLoading: v2.isLoading || v3.isLoading,
+    error: v2.error ?? v3.error,
+  };
+}
+
+/**
+ * The live MOPSY/WHYPE pool: MOPSY's price in HYPE (slot0) and the pool's fee tiers (the V2 hook's config). Used for
+ * USD estimates of MOPSY amounts and to show the stacked fees of a HYPE route; never fed into a signed value.
+ */
+export function useMopsyHype(enabled = true) {
+  const id = poolIdOf(MOPSY_HYPE_POOL);
+  const q = useReadContracts({
+    contracts: [
+      { address: V4.stateView, abi: stateViewAbi, functionName: "getSlot0", args: [id] },
+      { address: MOPSY_HYPE_POOL.hooks, abi: fairLaunchHookAbi, functionName: "getConfig", args: [id] },
+    ],
+    query: { enabled: enabled && !!FACTORY_V3, select: strictReads, staleTime: 15_000, refetchInterval: 30_000 },
+  });
+  const [slot0, config] = (q.data?.map((r) => r.result) ?? []) as [(readonly [bigint, number, number, number])?, { buyFeeBps: number; sellFeeBps: number }?];
+  return {
+    data: slot0 && config && slot0[0] > 0n ? { price: priceFromSqrt(slot0[0], true, 18), buyFeeBps: config.buyFeeBps, sellFeeBps: config.sellFeeBps } : undefined,
+    isLoading: q.isLoading,
+    error: q.error,
+  };
 }
 
 // Wall clock as an external store: 0 during prerender and hydration, then the real time, ticking every 30 s.
@@ -369,6 +438,9 @@ export function launchMode(r: LaunchRow): "Direct" | "Bonding" | "Graduating" | 
   if (r.sale && r.sale.state !== TRADING) return "Graduating";
   return "Bonding";
 }
+
+/** "/HYPE" or "/MOPSY" after a symbol, shown once MOPSY pairs exist (before that every launch pairs with HYPE). */
+export const pairSuffix = (r: Pick<LaunchRow, "market">) => (FACTORY_V3 ? `/${PAIR[r.market]}` : "");
 
 /** On the bonding curve right now (pool fee not charged yet). */
 export const onCurve = (r: LaunchRow) => r.launch.bonding && r.sale?.state !== GRADUATED;

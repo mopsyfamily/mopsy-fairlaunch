@@ -1,4 +1,4 @@
-import { encodeAbiParameters, encodePacked, formatUnits, type Address, type Hex } from "viem";
+import { encodeAbiParameters, encodePacked, formatUnits, keccak256, type Address, type Hex } from "viem";
 
 // Mirrors FairLaunchFactory constants. Kept in one place; the contract is the authority.
 export const LP_FEE = 10_000; // 1%
@@ -47,6 +47,12 @@ export function poolKey(l: Pick<Launch, "token" | "quote">, hook: Address) {
     tickSpacing: TICK_SPACING,
     hooks: hook,
   } as const;
+}
+
+const keyAbi = [{ type: "address" }, { type: "address" }, { type: "uint24" }, { type: "int24" }, { type: "address" }] as const;
+/** PoolId: keccak256 of the ABI-encoded PoolKey, as Uniswap v4's PoolIdLibrary computes it. */
+export function poolIdOf(k: { currency0: Address; currency1: Address; fee: number; tickSpacing: number; hooks: Address }): Hex {
+  return keccak256(encodeAbiParameters(keyAbi, [k.currency0, k.currency1, k.fee, k.tickSpacing, k.hooks]));
 }
 
 /** Quote per launch token (human units) from the pool's sqrtPriceX96. Launch tokens always have 18 decimals. */
@@ -173,6 +179,73 @@ export function nativeSellSwap(key: ReturnType<typeof poolKey>, zeroForOne: bool
       recipientAmount(ADDRESS_THIS, hypeOut), // unwrap into the router itself
       encodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint256" }], [NATIVE, MSG_SENDER, hypeOut]),
     ],
+  };
+}
+
+// ───────────── Two hops through MOPSY: HYPE ↔ MOPSY (MOPSY/WHYPE pool) ↔ TOKEN (a V3 pool) ─────────────
+
+const SWAP_EXACT_IN = 0x07;
+const OPEN_DELTA = 0n; // TAKE amount 0: the whole credit (ActionConstants.OPEN_DELTA)
+const pathAbi = {
+  type: "tuple[]",
+  components: [
+    { name: "intermediateCurrency", type: "address" },
+    { name: "fee", type: "uint24" },
+    { name: "tickSpacing", type: "int24" },
+    { name: "hooks", type: "address" },
+    { name: "hookData", type: "bytes" },
+  ],
+} as const;
+const exactInParams = [
+  {
+    type: "tuple",
+    components: [{ name: "currencyIn", type: "address" }, { ...pathAbi, name: "path" }, { name: "minHopPriceX36", type: "uint256[]" }, { name: "amountIn", type: "uint128" }, { name: "amountOutMinimum", type: "uint128" }],
+  },
+] as const;
+type Key = { currency0: Address; currency1: Address; fee: number; tickSpacing: number; hooks: Address };
+export type PathKey = { intermediateCurrency: Address; fee: number; tickSpacing: number; hooks: Address; hookData: Hex };
+const hop = (to: Address, k: Key): PathKey => ({ intermediateCurrency: to, fee: k.fee, tickSpacing: k.tickSpacing, hooks: k.hooks, hookData: "0x" });
+
+/** HYPE → MOPSY → TOKEN as a v4 path: WHYPE in, through the MOPSY/WHYPE pool, then the launch's TOKEN/MOPSY pool. */
+export const buyPath = (mopsyPool: Key, mopsy: Address, launchPool: Key, token: Address) => [hop(mopsy, mopsyPool), hop(token, launchPool)];
+/** TOKEN → MOPSY → HYPE: the same two pools, the other way. */
+export const sellPath = (mopsyPool: Key, mopsy: Address, launchPool: Key, whype: Address) => [hop(mopsy, launchPool), hop(whype, mopsyPool)];
+
+/**
+ * Buy a MOPSY-paired token with native HYPE through both pools, in one transaction: the router wraps exactly amountIn
+ * and settles exactly that from its own WHYPE (as nativeBuySwap), swaps along `path`, and sends the tokens to the buyer.
+ * `minOut` guards the whole route. Send exactly amountIn as the transaction's value.
+ */
+export function nativeBuyRoute(whype: Address, path: PathKey[], amountIn: bigint, minOut: bigint) {
+  const out = path[path.length - 1].intermediateCurrency;
+  const params = [
+    encodeAbiParameters(exactInParams, [{ currencyIn: whype, path, minHopPriceX36: [], amountIn, amountOutMinimum: minOut }]),
+    encodeAbiParameters([{ type: "address" }, { type: "uint256" }, { type: "bool" }], [whype, amountIn, false]), // router pays, exactly
+    recipientAmount(out, minOut),
+  ];
+  return {
+    commands: encodePacked(["uint8", "uint8"], [WRAP_ETH, V4_SWAP]),
+    inputs: [recipientAmount(ADDRESS_THIS, amountIn), v4Input([SWAP_EXACT_IN, SETTLE, TAKE_ALL], params)],
+  };
+}
+
+/**
+ * Sell a MOPSY-paired token for native HYPE through both pools: exact-in `tokensIn`, the WHYPE out taken to the router
+ * and unwrapped to the seller, at least `minOut`.
+ * shortcut: UNWRAP_WETH pays the router's whole WHYPE balance, so WHYPE someone stranded in the router would reach the
+ * seller too (never less than minOut). The single-pool HYPE sell avoids that with an exact-out swap; move this route to
+ * exact-out once exact-out through both hooks is part of the fork E2E.
+ */
+export function nativeSellRoute(token: Address, path: PathKey[], tokensIn: bigint, minOut: bigint) {
+  const whype = path[path.length - 1].intermediateCurrency;
+  const params = [
+    encodeAbiParameters(exactInParams, [{ currencyIn: token, path, minHopPriceX36: [], amountIn: tokensIn, amountOutMinimum: minOut }]),
+    recipientAmount(token, tokensIn), // SETTLE_ALL: exactly the tokens sold
+    encodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint256" }], [whype, ADDRESS_THIS, OPEN_DELTA]),
+  ];
+  return {
+    commands: encodePacked(["uint8", "uint8"], [V4_SWAP, UNWRAP_WETH]),
+    inputs: [v4Input([SWAP_EXACT_IN, SETTLE_ALL, TAKE], params), recipientAmount(MSG_SENDER, minOut)],
   };
 }
 

@@ -3,7 +3,7 @@ import { getAddress } from "viem";
 import { fairLaunchFactoryAbi } from "../src/lib/abi";
 import { erc20Abi } from "../src/lib/external";
 import { TRADER, rpc } from "./chain";
-import { injectWallet } from "./wallet";
+import { FORK_RPC, injectWallet } from "./wallet";
 
 /**
  * Discovery at scale. Needs a fork seeded with many launches (node e2e/seed-launches.mjs <factory> <n>), so it only runs with
@@ -17,7 +17,7 @@ async function measure(page: Page, path: string, ready: (n: number) => Promise<v
   let requests = 0;
   let bytes = 0;
   page.on("request", (r) => {
-    if (new URL(r.url()).port !== "8545") return;
+    if (new URL(r.url()).port !== new URL(FORK_RPC).port) return;
     requests++;
     bytes += (r.postData() ?? "").length;
   });

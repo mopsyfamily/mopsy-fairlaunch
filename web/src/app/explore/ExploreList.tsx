@@ -7,7 +7,7 @@ import { useGSAP } from "@gsap/react";
 import { LaunchCard } from "@/components/LaunchCard";
 import { LaunchTable } from "@/components/LaunchTable";
 import { CardGridSkeleton, NotDeployed, Notice, PageHead, Segmented, Select } from "@/components/ui";
-import { launchMode, usePublicLaunches } from "@/lib/hooks";
+import { launchMode, usePublicLaunches, type LaunchRow } from "@/lib/hooks";
 
 type Sort = "new" | "old" | "fdv" | "price" | "fee";
 const SORTS = [
@@ -19,6 +19,7 @@ const SORTS = [
 ] as const;
 
 const PAGE = 24;
+const inHype = (r: LaunchRow, v: number | undefined) => (v !== undefined && r.quoteHype !== undefined ? v * r.quoteHype : -1);
 
 export default function ExploreList() {
   const { rows, deployed, isLoading, error } = usePublicLaunches();
@@ -49,10 +50,11 @@ export default function ExploreList() {
       return hit && modeHit;
     });
     const by: Record<Sort, (a: (typeof out)[number], b: (typeof out)[number]) => number> = {
-      new: (a, b) => b.id - a.id,
-      old: (a, b) => a.id - b.id,
-      fdv: (a, b) => (b.fdv ?? -1) - (a.fdv ?? -1),
-      price: (a, b) => (b.price ?? -1) - (a.price ?? -1),
+      // Both factories, so by launch time (ids are per factory); values in HYPE, so MOPSY pairs compare with HYPE pairs.
+      new: (a, b) => Number(b.launch.launchedAt - a.launch.launchedAt) || b.id - a.id,
+      old: (a, b) => Number(a.launch.launchedAt - b.launch.launchedAt) || a.id - b.id,
+      fdv: (a, b) => inHype(b, b.fdv) - inHype(a, a.fdv),
+      price: (a, b) => inHype(b, b.price) - inHype(a, a.price),
       fee: (a, b) => a.launch.buyFeeBps + a.launch.sellFeeBps - (b.launch.buyFeeBps + b.launch.sellFeeBps),
     };
     return out.sort(by[sort]);
@@ -112,7 +114,7 @@ export default function ExploreList() {
   ) : view === "cards" ? (
     <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
       {visible.map((r) => (
-        <div key={r.id} data-item>
+        <div key={r.key} data-item>
           <LaunchCard r={r} />
         </div>
       ))}

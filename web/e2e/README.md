@@ -44,6 +44,20 @@ forge script script/DeployTokenLocker.s.sol --rpc-url http://127.0.0.1:8545 --br
 On a fresh fork, step 2 deploys the factory to `0x998abeb3E57409262aE5b751f60747921B33613E` (v2: the social vault
 takes the deployer nonce before the hook and the factory).
 
+**MOPSY V3** (`v3.spec.ts`: TOKEN/MOPSY pairs) needs the V3 factory on the same fork, deployed after step 2 and before
+the first run (the snapshot is taken then). The fork must be at a block after 23,556,693 (MOPSY's launch). The script
+checks the real Safes and roles on the fork; anvil's account 0 deploys:
+
+```powershell
+$env:OWNER="0x13734839c1EBbBe483cF725328517C3613260218"; $env:TREASURY="0xe6F196fB4f618eB9F951c9E60Edf8662c2Ead843"
+$env:LP_COLLECTOR="0x31c238f2498F210d7b7f5D98172c8E6632839f4b"; $env:ATTESTER="0x7A1D27B222e43b71651BC4AfA85165AcD7FB126E"
+forge script script/DeployV3.s.sol --rpc-url http://127.0.0.1:8545 --broadcast --unlocked --sender 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266
+```
+
+Add `$env:NEXT_PUBLIC_FACTORY_V3="<factory it prints>"` to the build and `$env:E2E_FACTORY_V3="<same>"` to the run.
+Without it the spec is skipped. To run a second fork beside another one, start anvil on another port and set
+`E2E_FORK_RPC` (for example `http://127.0.0.1:8547`) and `E2E_BASE_URL`; that fork keeps its own snapshot file.
+
 **Dual Launch** (`bonding.spec.ts`) sets the bonding reference start market cap itself, as the factory owner
 (DeployLocal makes anvil #1 the owner). Its pending-graduation test briefly replaces the PositionManager's code on the
 fork to make one graduation fail, then restores it.

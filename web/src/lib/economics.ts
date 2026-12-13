@@ -112,6 +112,11 @@ export function totalCostBps(tierBps: number): number {
   return 10_000 - ((10_000 - tierBps) * (10_000 - LP_FEE_BPS)) / 10_000;
 }
 
+/** Two pools in a row (HYPE → MOPSY → TOKEN, or back): each pool's tier plus its 1% LP fee, compounded. */
+export function routeCostBps(firstTierBps: number, secondTierBps: number): number {
+  return 10_000 - ((10_000 - totalCostBps(firstTierBps)) * (10_000 - totalCostBps(secondTierBps))) / 10_000;
+}
+
 /** FairLaunchFactory limits on the creator's launch buy. */
 export const MAX_INITIAL_BUY_BPS = 1_000; // 10% of supply
 export const MIN_LOCK_DAYS = 1;
@@ -158,6 +163,9 @@ export const VALUATION_PRESETS = [
   { key: "premium", label: "Premium", openUsd: 10_000 },
 ] as const;
 export type PresetKey = (typeof VALUATION_PRESETS)[number]["key"];
+/** MOPSY pairs (V3): opening market caps in MOPSY, never converted from USD, so the signed tick can't follow a pumped
+ *  USD price. USD is shown beside them only as an estimate. */
+export const MOPSY_MCAP_PRESETS = [10_000_000, 30_000_000, 100_000_000] as const;
 
 /** The quote a buyer actually sends for a pre-fee cost: the hook's buy fee comes off the input first, then 1% LP fee. */
 export function withBuyFees(cost: number, buyFeeBps: number): number {

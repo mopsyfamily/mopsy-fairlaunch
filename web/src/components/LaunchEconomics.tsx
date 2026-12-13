@@ -5,7 +5,6 @@ import { fmtNum, pct } from "@/lib/mopsy";
 import { providerNames } from "@/lib/social";
 import { groupDigits } from "@/lib/supply";
 
-const H = "HYPE";
 /** Exact token amount from wei, grouped: 123,456,790,248,456.625 */
 export const fmtTokens = (wei: bigint) => {
   const [i, f] = formatUnits(wei, 18).split(".");
@@ -27,7 +26,7 @@ function Item({ label, value, note, wide }: { label: string; value: ReactNode; n
  * The pool step's live economics, as FairLaunchFactory builds the pool: a token-only position from the opening price
  * up, so no HYPE goes in and the creator deposits nothing. FDV is a valuation of the whole supply, not pool money.
  */
-export function PoolEconomics({ price, fdv, tick, split, poolBps }: { price?: number; fdv?: number; tick?: number; split?: Split; poolBps: number }) {
+export function PoolEconomics({ price, fdv, tick, split, poolBps, quote: H = "HYPE" }: { price?: number; fdv?: number; tick?: number; split?: Split; poolBps: number; quote?: string }) {
   const pool = split ? Number(formatUnits(split.pool, 18)) : undefined;
   const supply = split ? Number(formatUnits(split.supply, 18)) : undefined;
   const cost = (share: number) => (price !== undefined && pool && supply ? buyCost(pool, price, share * supply) : undefined);
@@ -41,14 +40,14 @@ export function PoolEconomics({ price, fdv, tick, split, poolBps }: { price?: nu
       </h3>
       <dl className="grid rounded-2xl border border-line sm:grid-cols-2">
         <Item label="Opening price" value={price === undefined ? "—" : `${fmtNum(price, 6)} ${H}`} note={tick === undefined ? "per token" : `per token · start tick ${tick}`} />
-        <Item label="Opening FDV" value={hype(fdv)} note="Price × total supply. A valuation, not HYPE in the pool." />
+        <Item label="Opening FDV" value={hype(fdv)} note={`Price × total supply. A valuation, not ${H} in the pool.`} />
         <Item
           label="Tokens in the pool"
           value={split ? fmtTokens(split.pool) : "—"}
           note={`${pct(poolBps)} of supply, from the opening price up. Locked forever.`}
         />
-        <Item label="HYPE in the pool at launch" value={`0 ${H}`} note="Tokens only at launch; buyers add HYPE." />
-        <Item label="You deposit" value={`0 ${H}`} note="No HYPE, only the network fee." />
+        <Item label={`${H} in the pool at launch`} value={`0 ${H}`} note={`Tokens only at launch; buyers add ${H}.`} />
+        <Item label="You deposit" value={`0 ${H}`} note={`No ${H}, only the network fee.`} />
         <Item label="Market cap at launch" value={`0 ${H}`} note="Nothing circulates at launch: buys and vesting releases add to it." />
         <Item
           wide
@@ -72,6 +71,7 @@ export function FeeBreakdown({
   shareBps = 0,
   shareKind = 0,
   bonding = false,
+  quote = "HYPE",
 }: {
   buyBps: number;
   sellBps: number;
@@ -81,13 +81,15 @@ export function FeeBreakdown({
   shareKind?: number;
   /** On the bonding curve there is no pool fee: the trader pays the tier only, until graduation. */
   bonding?: boolean;
+  /** The pair's quote, which every fee is charged in. */
+  quote?: string;
 }) {
   const b = feeSplit(buyBps, rewardBps, shareBps);
   const s = feeSplit(sellBps, rewardBps, shareBps);
   type Row = [string, string, string, string?];
   const shareNote = shareKind === 0 ? "Paid to that wallet automatically" : `Bound to the account at launch; its owner claims on MOPSY (${providerNames()})`;
   const rows: Row[] = [
-    ["Trading fee (your tier)", pct(buyBps), pct(sellBps), "Charged by the MOPSY hook, in HYPE"],
+    ["Trading fee (your tier)", pct(buyBps), pct(sellBps), `Charged by the MOPSY hook, in ${quote}`],
     ["MOPSY protocol", pct(b.protocol), pct(s.protocol), "Inside the tier, never on top"],
     ["Distributable", pct(b.creator), pct(s.creator), "The rest of the tier, split as you choose below"],
     ...(rewardBps + shareBps < 10_000 ? ([["→ Creator wallet", pct(b.recipient), pct(s.recipient), "Paid automatically"]] as Row[]) : []),
@@ -150,8 +152,10 @@ export function InitialBuyPanel({
   lockDays,
   minTokensOut,
   curve,
+  quote: H = "HYPE",
 }: {
   curve?: boolean;
+  quote?: string;
   hypeIn: number;
   estimate?: ReturnType<typeof initialBuyEstimate>;
   exactTokens?: bigint;
@@ -174,7 +178,11 @@ export function InitialBuyPanel({
           value={tokens !== undefined ? `${fmtNum(tokens, 4)} tokens` : "—"}
           note={tokens !== undefined ? `${fmtNum((tokens / supply) * 100, 3)}% of total supply${exactTokens !== undefined ? " · simulated on chain just now" : ""}` : undefined}
         />
-        <Item label="HYPE required" value={`${fmtNum(hypeIn, 6)} ${H}`} note="Plus the network fee. Sent with the launch transaction." />
+        <Item
+          label={`${H} required`}
+          value={`${fmtNum(hypeIn, 6)} ${H}`}
+          note={H === "HYPE" ? "Plus the network fee. Sent with the launch transaction." : `Plus the network fee in HYPE. The factory takes the ${H} you allowed it, in the launch transaction.`}
+        />
         <Item
           label="Fees on this buy"
           value={estimate ? `${fmtNum(estimate.hookFee + estimate.lpFee, 4)} ${H}` : "—"}

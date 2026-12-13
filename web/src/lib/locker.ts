@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { erc20Abi, type Address, type Hash } from "viem";
 import { usePublicClient, useReadContract, useReadContracts } from "wagmi";
 import { launchTokenAbi, tokenLockAbi, tokenLockerAbi } from "./abi";
-import { TOKEN_LOCKER, WHYPE } from "./chain";
+import { FACTORY_V3, MOPSY, TOKEN_LOCKER, WHYPE } from "./chain";
 import { logsIn } from "./history";
 import { strictReads } from "./hooks";
 
@@ -88,16 +88,20 @@ export function useLockerLocks(by: { beneficiary?: Address; token?: Address }) {
       { address: l.token, abi: launchTokenAbi, functionName: "rewardToken" } as const,
       { address: l.token, abi: launchTokenAbi, functionName: "claimable", args: [l.lock] } as const,
       { address: WHYPE, abi: erc20Abi, functionName: "balanceOf", args: [l.lock] } as const,
+      // MOPSY pairs (V3) pay holder rewards in MOPSY.
+      ...(FACTORY_V3 ? [{ address: MOPSY, abi: erc20Abi, functionName: "balanceOf", args: [l.lock] } as const] : []),
     ]),
     query: { enabled: locks.length > 0 },
   });
   const rewardsOf = (i: number) => {
-    const r = rewards.data?.slice(i * 3, i * 3 + 3);
+    const k = FACTORY_V3 ? 4 : 3;
+    const r = rewards.data?.slice(i * k, i * k + k);
     const rewardToken = r?.[0]?.result as Address | undefined;
-    const pays = !!rewardToken && rewardToken.toLowerCase() === WHYPE.toLowerCase();
+    const inMopsy = !!FACTORY_V3 && !!rewardToken && rewardToken.toLowerCase() === MOPSY.toLowerCase();
+    const pays = inMopsy || (!!rewardToken && rewardToken.toLowerCase() === WHYPE.toLowerCase());
     return {
       owed: pays ? ((r?.[1]?.result as bigint | undefined) ?? 0n) : 0n,
-      held: (r?.[2]?.result as bigint | undefined) ?? 0n,
+      held: ((inMopsy ? r?.[3]?.result : r?.[2]?.result) as bigint | undefined) ?? 0n,
     };
   };
   return {

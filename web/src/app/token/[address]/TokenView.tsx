@@ -10,7 +10,7 @@ import { useAccount, useReadContracts } from "wagmi";
 import { PriceChart } from "@/components/PriceChart";
 import { Addr, Exact, Figure, NotDeployed, Notice, Skeleton, TxButton, Words } from "@/components/ui";
 import { fairLaunchHookAbi, launchTokenAbi, protocolLPLockerAbi, vestingVaultAbi } from "@/lib/abi";
-import { FACTORY, V4, chain, explorer } from "@/lib/chain";
+import { FACTORY, PAIR, V4, chain, explorer } from "@/lib/chain";
 import { isOfficial } from "@/lib/discovery";
 import { positionManagerAbi, stateViewAbi } from "@/lib/external";
 import { collectibleFees, positionSalt, positionTicks, sci } from "@/lib/lp";
@@ -34,10 +34,13 @@ type Schedule = { token: Address; beneficiary: Address; total: bigint; released:
 export default function TokenView() {
   const { address: raw } = useParams<{ address: string }>();
   const token = isAddress(raw) ? getAddress(raw) : undefined;
-  const { hook, locker, vault, bonding } = useProtocol();
   const idQ = useLaunchIdOf(token);
-  const id = idQ.data ? Number(idQ.data) - 1 : undefined;
-  const { rows, isLoading, refetch } = useLaunchRows(id !== undefined ? [id] : []);
+  const market = idQ.market ?? "v2";
+  const v2 = useProtocol("v2");
+  const v3 = useProtocol("v3");
+  const { hook, locker, vault, bonding } = market === "v3" ? v3 : v2;
+  const id = idQ.id;
+  const { rows, isLoading, refetch } = useLaunchRows(id !== undefined ? [id] : [], market);
   const row = rows[0];
 
   const shell = (n: React.ReactNode) => <div className="pt-36 md:pt-44">{n}</div>;
@@ -66,8 +69,10 @@ export default function TokenView() {
         here, even if their name looks familiar.
       </Notice>,
     );
+  // The launch's own factory wiring (V2 or V3), read alongside the record.
+  if (!hook || !locker || !vault) return shell(<Skeleton rows={4} />);
 
-  return <Launched row={row} hook={hook!} locker={locker!} vault={vault!} bonding={bonding} refetch={refetch} />;
+  return <Launched row={row} hook={hook} locker={locker} vault={vault} bonding={bonding} refetch={refetch} />;
 }
 
 function Panel({ title, kicker, children }: { title: string; kicker?: string; children: React.ReactNode }) {
@@ -109,7 +114,9 @@ function Launched({
   const history = usePriceHistory(row);
   const meta = useTokenLinks(row);
   const hype = useHypeUsd();
-  const hypeUsd = hype.data?.ok ? hype.data.usd : undefined;
+  // USD per unit of the quote: HYPE/USD, times MOPSY's price in HYPE for a MOPSY pair. Estimates only.
+  const hypeUsd = hype.data?.ok && row.quoteHype ? hype.data.usd * row.quoteHype : undefined;
+  const pair = PAIR[row.market];
   const root = useRef<HTMLElement>(null);
 
   const live = useReadContracts({
@@ -211,7 +218,13 @@ function Launched({
           {info?.description && <p className="mt-4 max-w-[60ch] whitespace-pre-line text-[15px] text-text-2">{info.description}</p>}
         </div>
         <dl className="grid grid-cols-2 gap-x-8 gap-y-6 self-end lg:col-span-4">
-          <Figure fig label={`Price · ${row.quoteSymbol}`} value={row.price !== undefined ? fmtNum(row.price, 6) : "…"} tone="copper" />
+          <Figure
+            fig
+            label={`Price · ${row.quoteSymbol}`}
+            value={row.price !== undefined ? fmtNum(row.price, 6) : "…"}
+            tone="copper"
+            note={row.market === "v3" && hypeUsd && row.price !== undefined ? `≈ $${fmtNum(row.price * hypeUsd, 4)} per token, estimated via HYPE` : undefined}
+          />
           <Figure fig label={`Fully diluted · ${row.quoteSymbol}`} value={row.fdv !== undefined ? fmtNum(row.fdv, 4) : "…"} note={`${fmt(row.supply, 18, 0)} supply`} />
           <Figure
             fig
@@ -264,14 +277,14 @@ function Launched({
                 <div className="h-full rounded-full bg-copper" style={{ width: `${Math.min(100, saleProgress(sale) * 100)}%` }} />
               </div>
               <dl className="mt-6 grid gap-6 sm:grid-cols-3">
-                <Figure label="Raised · HYPE" value={fmt(sale.q - sale.curve.q0, 18, 4)} note="held for the pool, separate from fees" />
+                <Figure label={`Raised · ${pair}`} value={fmt(sale.q - sale.curve.q0, 18, 4)} note="held for the pool, separate from fees" />
                 <Figure
-                  label="Price now · HYPE"
+                  label={`Price now · ${pair}`}
                   value={fmtNum(salePrice(sale), 8)}
                   note={hypeUsd ? `≈ $${Math.round((salePrice(sale) * hypeUsd * Number(sale.supply)) / 1e18).toLocaleString("en-US")} market cap` : undefined}
                 />
                 <Figure
-                  label="Graduates at · HYPE"
+                  label={`Graduates at · ${pair}`}
                   value={gradPrice !== undefined ? fmtNum(gradPrice, 8) : "…"}
                   note={hypeUsd && gradPrice !== undefined ? `≈ $${Math.round((gradPrice * hypeUsd * Number(sale.supply)) / 1e18).toLocaleString("en-US")} market cap` : undefined}
                 />
@@ -335,7 +348,7 @@ function Launched({
                 )}
               </div>
             </dl>
-            {l.rewardBps > 0 && <RewardRules quote={row.quoteSymbol} />}
+            {l.rewardBps > 0 && <RewardRules quote={row.quoteSymbol} upgradeable={row.market !== "v3"} />}
             <div className="mt-6 flex flex-wrap gap-4">
               <TxButton
                 label="Send trading fees"
@@ -350,7 +363,7 @@ function Launched({
           {l.initialBuyTokens > 0n && (
             <Panel kicker="Creator" title="The creator's launch buy.">
               <p className="text-[14.5px] text-text-2">
-                Bought in the launch transaction with <span className="num text-text">{fmt(l.initialBuyQuote, 18, 4)}</span> HYPE, at the pool&apos;s price and fees:{" "}
+                Bought in the launch transaction with <span className="num text-text">{fmt(l.initialBuyQuote, 18, 4)}</span> {pair}, at the pool&apos;s price and fees:{" "}
                 <span className="num text-text">{fmt(l.initialBuyTokens, 18, 2)}</span> {row.symbol}. No tokens were given away free.
               </p>
               <p className="mt-2 text-[13px] text-text-3">
@@ -407,7 +420,7 @@ function Launched({
                     <span key="m">
                       {l.bonding
                         ? onCurve
-                          ? "Bonding curve; at graduation the raised HYPE and the unsold supply go into one full-range pool position, locked forever"
+                          ? `Bonding curve; at graduation the raised ${pair} and the unsold supply go into one full-range pool position, locked forever`
                           : "Graduated: one full-range pool position, locked forever"
                         : "100% of supply in the pool, locked forever"}
                     </span>,

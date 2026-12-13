@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { launchMode, liquidityText, onCurve, type LaunchRow } from "@/lib/hooks";
+import { launchMode, liquidityText, onCurve, pairSuffix, type LaunchRow } from "@/lib/hooks";
 import { date, fmtNum, pct } from "@/lib/mopsy";
 import { OfficialTag } from "./OfficialTag";
 
@@ -27,7 +27,7 @@ export function LaunchTable({ rows, caption }: { rows: LaunchRow[]; caption: str
             const mode = launchMode(r);
             const dotColor = mode === "Graduated" ? "bg-up" : mode === "Bonding" || mode === "Graduating" ? "bg-copper" : "bg-text-3";
             return (
-              <tr key={r.id} className="group border-b border-line last:border-0 transition-colors hover:bg-white/[0.035]">
+              <tr key={r.key} className="group border-b border-line last:border-0 transition-colors hover:bg-white/[0.035]">
                 <td className="px-6 py-4">
                   <Link href={`/token/${r.launch.token}`} className="flex items-center gap-3">
                     <span
@@ -37,7 +37,10 @@ export function LaunchTable({ rows, caption }: { rows: LaunchRow[]; caption: str
                       {(r.symbol ?? r.name ?? "?").slice(0, 2).toUpperCase()}
                     </span>
                     <span className="display text-[24px] leading-tight group-hover:italic">{r.name ?? "…"}</span>
-                    <span className="num text-[12px] text-text-3">{r.symbol}</span>
+                    <span className="num text-[12px] text-text-3">
+                      {r.symbol}
+                      {pairSuffix(r)}
+                    </span>
                     <OfficialTag token={r.launch.token} />
                   </Link>
                 </td>

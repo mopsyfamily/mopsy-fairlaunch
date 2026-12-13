@@ -7,9 +7,9 @@ import { encodeAbiParameters, keccak256, type Address, type Hash } from "viem";
 import { useAccount, usePublicClient, useReadContract, useReadContracts, useSignMessage } from "wagmi";
 import { Addr, Figure, Notice, NotDeployed, PageHead, Skeleton, TxButton } from "@/components/ui";
 import { ConnectButton } from "@/components/Wallet";
-import { fairLaunchFactoryAbi, socialFeeVaultAbi } from "@/lib/abi";
+import { fairLaunchFactoryAbi, socialFeeVaultAbi, socialFeeVaultV3Abi } from "@/lib/abi";
 import { blockAt } from "@/lib/blockAt";
-import { chain, explorer, FACTORY } from "@/lib/chain";
+import { chain, explorer, FACTORIES, FACTORY, FACTORY_V3, type Market } from "@/lib/chain";
 import { strictReads, useAllLaunches, useWrite } from "@/lib/hooks";
 import { date, fmt } from "@/lib/mopsy";
 import { claimProofMessage, PROVIDER_LABEL, providerNames, PROVIDERS, SIGNIN_ERRORS, type ProviderName } from "@/lib/social";
@@ -56,7 +56,14 @@ export default function ClaimView() {
   else if (!info.data.ready) body = FACTORY ? <Notice title="Claims aren't open on this site yet.">{info.data.notice}</Notice> : <NotDeployed />;
   else if (!s) body = <SignIn providers={info.data.providers} />;
   else if (!info.data.claims || !FACTORY) body = <SignedInOnly session={s} onSignOut={signOut} />;
-  else body = <Account session={s} onSignOut={signOut} />;
+  else
+    body = (
+      <>
+        <Account session={s} onSignOut={signOut} market="v2" />
+        {/* MOPSY pairs pay their social share from their own vault, in MOPSY. */}
+        {FACTORY_V3 && <Account session={s} onSignOut={signOut} market="v3" />}
+      </>
+    );
 
   return (
     <>
@@ -121,7 +128,9 @@ function SignedInOnly({ session, onSignOut }: { session: NonNullable<SessionInfo
   );
 }
 
-function Account({ session, onSignOut }: { session: NonNullable<SessionInfo["session"]>; onSignOut: () => void }) {
+function Account({ session, onSignOut, market }: { session: NonNullable<SessionInfo["session"]>; onSignOut: () => void; market: Market }) {
+  const v3 = market === "v3";
+  const sym = v3 ? "MOPSY" : "WHYPE";
   const { address } = useAccount();
   const client = usePublicClient();
   const write = useWrite();
@@ -130,7 +139,7 @@ function Account({ session, onSignOut }: { session: NonNullable<SessionInfo["ses
   const userId = BigInt(session.id);
   const key = accountKey(provider, userId);
 
-  const vaultQ = useReadContract({ address: FACTORY, abi: fairLaunchFactoryAbi, functionName: "socialVault", query: { staleTime: Infinity } });
+  const vaultQ = useReadContract({ address: FACTORIES[market], abi: fairLaunchFactoryAbi, functionName: "socialVault", query: { enabled: !!FACTORIES[market], staleTime: Infinity } });
   const vault = vaultQ.data as Address | undefined;
   const reads = useReadContracts({
     contracts: vault
@@ -147,11 +156,15 @@ function Account({ session, onSignOut }: { session: NonNullable<SessionInfo["ses
     boolean | undefined,
     bigint | undefined,
   ];
+  // V3's claim-window floor is set at deployment (V2's is a fixed 10 WHYPE).
+  const { data: windowFloor } = useReadContract({ address: vault, abi: socialFeeVaultV3Abi, functionName: "windowFloor", query: { enabled: v3 && !!vault, staleTime: Infinity } });
+  const floorText = v3 ? (windowFloor !== undefined ? `${fmt(windowFloor, 18, 0)} MOPSY` : "its MOPSY floor") : "10 WHYPE";
   const claimable = acct ? acct[0] - acct[1] : undefined;
   // The vault's outflow limit: all claims together pay at most 20% of what it owes per rolling 24 hours (10 WHYPE minimum).
   const limited = claimable !== undefined && payableNow !== undefined && payableNow < claimable;
 
-  const { rows } = useAllLaunches();
+  const all = useAllLaunches();
+  const rows = all.rows.filter((r) => r.market === market);
   const paying = rows.filter((r) => r.launch.shareKind === provider && r.launch.shareSocialId === userId);
   const first = rows.length ? rows[rows.length - 1] : undefined;
 
@@ -177,7 +190,7 @@ function Account({ session, onSignOut }: { session: NonNullable<SessionInfo["ses
     const r = await fetch("/api/social/claim-auth", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ wallet: address, issuedAt, signature }),
+      body: JSON.stringify({ wallet: address, issuedAt, signature, market }),
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error ?? "The claim couldn't be authorized. Try again.");
@@ -185,8 +198,14 @@ function Account({ session, onSignOut }: { session: NonNullable<SessionInfo["ses
   }
 
   return (
-    <div className="space-y-8">
+    <div className={`space-y-8${v3 ? " mt-10" : ""}`}>
       <section className="glass rounded-3xl p-6 md:p-8">
+        {v3 ? (
+          <div>
+            <p className="label">MOPSY pairs</p>
+            <p className="mt-2 text-[18px]">Fees from launches paired with MOPSY, paid in MOPSY from their own vault.</p>
+          </div>
+        ) : (
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <p className="label">Signed in</p>
@@ -198,11 +217,12 @@ function Account({ session, onSignOut }: { session: NonNullable<SessionInfo["ses
             Sign out
           </button>
         </div>
+        )}
         {reads.error || vaultQ.error ? (
           <p className="mt-6 text-[13px] text-down">Couldn&apos;t read the vault right now. Retrying.</p>
         ) : (
           <dl className="mt-6 grid gap-6 sm:grid-cols-3">
-            <Figure label="Claimable · WHYPE" value={claimable === undefined ? "…" : fmt(claimable, 18, 6)} tone="copper" />
+            <Figure label={`Claimable · ${sym}`} value={claimable === undefined ? "…" : fmt(claimable, 18, 6)} tone="copper" />
             <Figure label="Received in total" value={acct ? fmt(acct[0], 18, 6) : "…"} note={`from ${paying.length} ${paying.length === 1 ? "launch" : "launches"}`} />
             <Figure label="Claimed so far" value={acct ? fmt(acct[1], 18, 6) : "…"} note={acct ? `${acct[2].toString()} ${acct[2] === 1n ? "claim" : "claims"}` : undefined} />
           </dl>
@@ -223,10 +243,10 @@ function Account({ session, onSignOut }: { session: NonNullable<SessionInfo["ses
               </p>
               {limited && (
                 <Notice title={payableNow === 0n ? "The 24-hour payout limit is reached." : "This claim pays part of your balance."}>
-                  To limit the damage of a leaked signing key, the vault pays out at most 20% of what it owes all accounts in any 24 hours (or 10 WHYPE, if that is more).{" "}
+                  To limit the damage of a leaked signing key, the vault pays out at most 20% of what it owes all accounts in any 24 hours (or {floorText}, if that is more).{" "}
                   {payableNow === 0n
                     ? "Your balance stays yours; claim again later."
-                    : `A claim now pays ${fmt(payableNow!, 18, 6)} WHYPE; the rest stays yours to claim in a later transaction.`}
+                    : `A claim now pays ${fmt(payableNow!, 18, 6)} ${sym}; the rest stays yours to claim in a later transaction.`}
                 </Notice>
               )}
               <TxButton primary label="Claim to this wallet" disabled={!claimable || payableNow === 0n || !vault} send={claim} onDone={() => reads.refetch()} />
@@ -237,10 +257,12 @@ function Account({ session, onSignOut }: { session: NonNullable<SessionInfo["ses
 
       {paying.length > 0 && (
         <section>
-          <h2 className="label mb-4">Launches paying this account · {paying.length}</h2>
+          <h2 className="label mb-4">
+            {v3 ? "MOPSY pairs · " : ""}Launches paying this account · {paying.length}
+          </h2>
           <ul className="grid gap-2 text-[14px]">
             {paying.map((r) => (
-              <li key={r.id}>
+              <li key={r.key}>
                 <Link className="link" href={`/token/${r.launch.token}`}>
                   {r.name ?? r.symbol ?? r.launch.token}
                 </Link>{" "}
@@ -252,7 +274,7 @@ function Account({ session, onSignOut }: { session: NonNullable<SessionInfo["ses
       )}
 
       <section>
-        <h2 className="label mb-4">Claim history</h2>
+        <h2 className="label mb-4">{v3 ? "MOPSY pairs · claim history" : "Claim history"}</h2>
         {history.isLoading ? (
           <Skeleton rows={2} />
         ) : history.error ? (
@@ -263,7 +285,9 @@ function Account({ session, onSignOut }: { session: NonNullable<SessionInfo["ses
           <ul className="grid gap-2 text-[13.5px]">
             {history.data.claims.map((c) => (
               <li key={c.transactionHash} className="num flex flex-wrap gap-x-4">
-                <span>{fmt(c.args.amount, 18, 6)} WHYPE</span>
+                <span>
+                  {fmt(c.args.amount, 18, 6)} {sym}
+                </span>
                 <span className="text-text-3">to</span> <Addr a={c.args.to!} />
                 <a className="link text-text-2" href={explorer("tx", c.transactionHash!)} target="_blank" rel="noreferrer">
                   transaction

@@ -194,7 +194,7 @@ type Item = {
   free: bigint;
   history: Event[];
   release: { label: string; send: () => Promise<Hash> };
-  rewards?: { amount: bigint; send: () => Promise<Hash> };
+  rewards?: { amount: bigint; symbol: string; send: () => Promise<Hash> };
 };
 
 export function MyLocks({
@@ -203,12 +203,17 @@ export function MyLocks({
   rows,
   now,
   data,
+  vault3,
+  data3,
 }: {
   vault?: Address;
   address: Address;
   rows: LaunchRow[];
   now: number;
   data: ReturnType<typeof useMyLocks>;
+  /** The V3 (MOPSY pairs) launch vault and its locks, when V3 is configured. */
+  vault3?: Address;
+  data3?: ReturnType<typeof useMyLocks>;
 }) {
   const writeContractAsync = useWrite();
   const locker = useLockerLocks({ beneficiary: address });
@@ -219,11 +224,15 @@ export function MyLocks({
   const meta = useTokenMeta(locker.locks.map((l) => l.token));
   const rowOf = (t: Address) => rows.find((r) => r.launch.token.toLowerCase() === t.toLowerCase());
 
+  const vaults = [
+    { vault, data, prefix: "v" },
+    ...(data3 ? [{ vault: vault3, data: data3, prefix: "v3-" }] : []),
+  ];
   const items: Item[] = [
-    ...data.locks.map(({ id, s, history: h }): Item => {
+    ...vaults.flatMap(({ vault, data, prefix }) => data.locks.map(({ id, s, history: h }): Item => {
       const r = rowOf(s.token);
       return {
-        key: `v${id}`,
+        key: `${prefix}${id}`,
         source: "launch",
         token: s.token,
         name: r?.name,
@@ -244,11 +253,13 @@ export function MyLocks({
           send: () => writeContractAsync({ chainId: chain.id, address: vault!, abi: vestingVaultAbi, functionName: "release", args: [id] }),
         },
       };
-    }),
+    })),
     ...locker.locks.map((l): Item => {
       const r = rowOf(l.token);
       const m = meta.meta(l.token);
       const rewards = l.rewards.owed + l.rewards.held;
+      // A MOPSY pair's holder rewards are paid in MOPSY (its quote); every other launch's in WHYPE.
+      const rewardToken = r?.market === "v3" ? r.launch.quote : WHYPE;
       return {
         key: `l${l.id}`,
         source: "locker",
@@ -274,21 +285,23 @@ export function MyLocks({
           rewards > 0n
             ? {
                 amount: rewards,
+                symbol: r?.market === "v3" ? "MOPSY" : "WHYPE",
                 // Owed rewards are claimed and forwarded in one call; WHYPE already pushed here only needs forwarding.
                 send: () =>
                   l.rewards.owed > 0n
                     ? writeContractAsync({ chainId: chain.id, address: l.lock, abi: tokenLockAbi, functionName: "claimRewards" })
-                    : writeContractAsync({ chainId: chain.id, address: l.lock, abi: tokenLockAbi, functionName: "sweep", args: [WHYPE] }),
+                    : writeContractAsync({ chainId: chain.id, address: l.lock, abi: tokenLockAbi, functionName: "sweep", args: [rewardToken] }),
               }
             : undefined,
       };
     }),
   ].sort((a, b) => a.end - b.end);
 
-  const isLoading = data.isLoading || locker.isLoading;
-  const error = data.error ?? locker.error;
+  const isLoading = data.isLoading || !!data3?.isLoading || locker.isLoading;
+  const error = data.error ?? data3?.error ?? locker.error;
   const refetch = () => {
     data.refetch();
+    data3?.refetch();
     locker.refetch();
     void history.refetch();
   };
@@ -414,7 +427,7 @@ function LockCard({ it, now, onDone }: { it: Item; now: number; onDone: () => vo
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-white/[0.02] px-4 py-3">
           <p className="text-[13px] text-text-2">
             Holder rewards earned while locked:{" "}
-            <span className="num text-copper-hi">{fmt(it.rewards.amount, 18, 6)} WHYPE</span>
+            <span className="num text-copper-hi">{fmt(it.rewards.amount, 18, 6)} {it.rewards.symbol}</span>
           </p>
           <TxButton label="Collect rewards" send={it.rewards.send} onDone={onDone} />
         </div>
