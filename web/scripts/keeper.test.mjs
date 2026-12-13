@@ -102,3 +102,14 @@ test("health check: healthy, held, failing, stale, low balance, missing", async 
   assert.equal(health({ ...ok, sending: false, balanceWei: null }, { now }).level, 0, "dry run: no balance to check");
   assert.equal(health(undefined, { now }).level, 2);
 });
+
+test("V3: the MOPSY/WHYPE pool id and the HYPE -> MOPSY minimum payout", async () => {
+  const { MOPSY_POOL_ID, hypeToMopsy } = await import("../keeper/core.mjs");
+  assert.equal(MOPSY_POOL_ID, "0x6acebb991f9c0512d0a381905c5b9d9e104bccac56cd0516db8cefffe5984e7e", "the official pool");
+  const Q96 = 1n << 96n;
+  assert.equal(hypeToMopsy(10n ** 18n, Q96), 10n ** 18n, "price 1: same amount");
+  // MOPSY at 1.5585e-7 WHYPE: 0.0001 HYPE is ~641.6 MOPSY.
+  const sqrt = BigInt(Math.round(Math.sqrt(1.5585e-7) * 2 ** 48)) << 48n;
+  const m = Number(hypeToMopsy(10n ** 14n, sqrt)) / 1e18;
+  assert.ok(Math.abs(m - 641.6) < 1, `got ${m}`);
+});

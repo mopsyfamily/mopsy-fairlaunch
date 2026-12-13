@@ -28,11 +28,18 @@ export default async function globalSetup() {
   if (!factory) throw new Error("Set E2E_FACTORY to the factory deployed on the local fork (e2e/README.md).");
   const code = await rpc.getCode({ address: factory });
   if (!code || code === "0x") throw new Error(`No factory at ${factory} on the local fork. Deploy it first (e2e/README.md).`);
+  // MOPSY V3 (optional, v3.spec.ts): deployed onto the same fork with script/DeployV3.s.sol before the first snapshot.
+  const v3 = process.env.E2E_FACTORY_V3 as `0x${string}` | undefined;
+  if (v3) {
+    const c = await rpc.getCode({ address: v3 });
+    if (!c || c === "0x") throw new Error(`No V3 factory at ${v3} on the local fork. Deploy it with script/DeployV3.s.sol first (e2e/README.md).`);
+  }
 
   // The discovery stress run reads a fork seeded after the snapshot: leave that state alone.
   if (process.env.E2E_STRESS) return;
 
-  const file = join(__dirname, ".snapshot");
+  // A second fork (E2E_FORK_RPC) keeps its own snapshot: a snapshot id only means something on the fork that took it.
+  const file = join(__dirname, process.env.E2E_FORK_RPC ? `.snapshot-${new URL(process.env.E2E_FORK_RPC).port}` : ".snapshot");
   if (existsSync(file)) {
     const id = readFileSync(file, "utf8").trim() as `0x${string}`;
     await anvil.revert({ id });

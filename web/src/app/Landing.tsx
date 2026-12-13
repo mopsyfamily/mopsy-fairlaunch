@@ -10,7 +10,7 @@ import { FeeFlow } from "@/components/FeeFlow";
 import { LaunchCard } from "@/components/LaunchCard";
 import { CardGridSkeleton, NotDeployed, Notice, Words, useMagnetic } from "@/components/ui";
 import { atmosphere, core } from "@/lib/atmosphere";
-import { HYPE_MARKET, explorer } from "@/lib/chain";
+import { FACTORY_V3, HYPE_MARKET, MOPSY_MARKET, explorer } from "@/lib/chain";
 import { HypeMark } from "@/components/MarketField";
 import { useHydrated, usePublicLaunches } from "@/lib/hooks";
 
@@ -145,10 +145,28 @@ function Latest() {
   return (
     <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
       {rows.slice(0, 6).map((r) => (
-        <div key={r.id} data-card>
+        <div key={r.key} data-card>
           <LaunchCard r={r} />
         </div>
       ))}
+    </div>
+  );
+}
+
+/** MOPSY pairs (V3), once configured: launches quoted in MOPSY. */
+function MopsyMarket() {
+  return (
+    <div className="glass flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[22px] px-6 py-5">
+      <span aria-hidden="true" className="num flex size-8 shrink-0 items-center justify-center rounded-full border border-line bg-white/[0.04] text-[11px] text-copper-hi">
+        MO
+      </span>
+      <span className="display text-[30px]">{MOPSY_MARKET.symbol}</span>
+      <span className="text-[14px] text-text-3">The official MOPSY token</span>
+      <span className="ml-auto flex items-baseline gap-3 text-[12px] text-text-3">
+        <Link className="num link hover:text-text" href={`/token/${MOPSY_MARKET.quote}`}>
+          MOPSY {MOPSY_MARKET.quote.slice(0, 6)}…{MOPSY_MARKET.quote.slice(-4)}
+        </Link>
+      </span>
     </div>
   );
 }
@@ -597,9 +615,15 @@ export default function Landing() {
         <div className="mt-14">
           <p className="label mb-4">Market</p>
           <Market />
+          {FACTORY_V3 && (
+            <div className="mt-3">
+              <MopsyMarket />
+            </div>
+          )}
           <p className="mt-4 max-w-[64ch] text-[13.5px] leading-[1.6] text-text-3">
-            Every launch pairs with HYPE. Pools and the curve hold it as WHYPE, wrapped 1:1. You trade in HYPE: each trade wraps
-            it on a buy and unwraps it on a sell, in the same transaction.
+            {FACTORY_V3
+              ? "A launch pairs with HYPE or with MOPSY. HYPE pairs hold it as WHYPE, wrapped 1:1, and trade in HYPE. MOPSY pairs trade in MOPSY, or in HYPE through the MOPSY/HYPE pool, paying both pools' fees."
+              : "Every launch pairs with HYPE. Pools and the curve hold it as WHYPE, wrapped 1:1. You trade in HYPE: each trade wraps it on a buy and unwraps it on a sell, in the same transaction."}
           </p>
         </div>
       </section>

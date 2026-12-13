@@ -14,7 +14,8 @@ const WHYPE: Address = "0xbA876237B0F021A6c6D852d6c26E107997cC5E81";
 const KHYPE: Address = "0x248888D396A546A69A188f3Deb476964e581E9d0";
 // DeployLocal's owner (anvil #1, unlocked), or E2E_OWNER for a rehearsal deployment owned by a Safe (impersonated).
 const OWNER = getAddress(process.env.E2E_OWNER ?? "0x70997970C51812dc3A010C7d01b50e0d17dc79C8");
-const market = (p: Page) => p.getByRole("group", { name: "Paired with" });
+// With MOPSY pairs configured, step 02 offers HYPE | MOPSY as a radio group instead of the read-only row.
+const market = (p: Page) => p.getByRole(process.env.E2E_FACTORY_V3 ? "radiogroup" : "group", { name: "Paired with" });
 
 async function toPool(p: Page) {
   await p.goto("/create");
@@ -39,6 +40,8 @@ async function setHypeAllowed(allowed: boolean) {
 
 test.describe.serial("market (paired with)", () => {
   test("one compact, read-only HYPE row; no other quote assets offered", async ({ browser }) => {
+    // With MOPSY pairs configured, step 02 offers HYPE | MOPSY instead (v3.spec.ts covers that build).
+    test.skip(!!process.env.E2E_FACTORY_V3, "HYPE-only build");
     for (const [w, h] of [
       [1440, 900],
       [375, 812],

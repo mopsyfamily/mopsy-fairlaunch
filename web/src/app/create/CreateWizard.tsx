@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import gsap from "gsap";
 import { useGSAP } from "@gsap/react";
 import { BaseError, ContractFunctionRevertedError, formatEther, isAddress, parseEther, parseEventLogs, zeroAddress, type Address } from "viem";
-import { useBalance, useGasPrice, usePublicClient } from "wagmi";
+import { useBalance, useGasPrice, usePublicClient, useReadContracts } from "wagmi";
 import { useQuery } from "@tanstack/react-query";
 import { Field, NotDeployed, PageHead, Segmented, TxButton } from "@/components/ui";
 import { LinksFields, linkEntries } from "@/components/TokenLinks";
@@ -29,9 +29,10 @@ import { ImageField } from "@/components/ImageField";
 import { VerifiedImage } from "@/components/VerifiedImage";
 import { useHypeUsd } from "@/lib/price";
 import { useReady } from "@/components/Wallet";
-import { fairLaunchFactoryAbi } from "@/lib/abi";
-import { FACTORY, HYPE_MARKET, chain } from "@/lib/chain";
-import { useNow, useProtocol, useQuoteAssets, useWrite } from "@/lib/hooks";
+import { fairLaunchFactoryAbi, fairLaunchFactoryV3Abi } from "@/lib/abi";
+import { FACTORY, FACTORY_V3, HYPE_MARKET, MOPSY_MARKET, chain } from "@/lib/chain";
+import { erc20Abi } from "@/lib/external";
+import { strictReads, useMopsyHype, useNow, useProtocol, useQuoteAssets, useWrite } from "@/lib/hooks";
 import { BONDING_SUPPLY, GRADUATION_MCAP_USD, REF_MAX_AGE, START_MCAP_USD, TRADING, init as curveInit, quoteBuy, startMcapQuote, type Sale } from "@/lib/bonding";
 import { fdvAtTick, fmtNum, gasReserve, LAUNCH_GAS, pct, short, startTickFor } from "@/lib/mopsy";
 import { RewardRules } from "@/components/RewardRules";
@@ -44,6 +45,7 @@ import {
   FEE_TIERS,
   MAX_LOCK_DAYS,
   MIN_LOCK_DAYS,
+  MOPSY_MCAP_PRESETS,
   VALUATION_PRESETS,
   initialBuyEstimate,
   isFeeTier,
@@ -82,6 +84,16 @@ const VALUATION_OPTIONS: { value: Valuation; label: string }[] = [
   { value: "custom", label: "Custom" },
 ];
 const kUsd = (n: number) => `$${n >= 1000 ? `${n / 1000}K` : n}`;
+// MOPSY pairs (V3): opening market caps in MOPSY.
+const MCAP_OPTIONS: { value: string; label: string }[] = [
+  ...MOPSY_MCAP_PRESETS.map((m) => ({ value: String(m), label: `${m / 1e6}M` })),
+  { value: "custom", label: "Custom" },
+];
+type Pair = "HYPE" | "MOPSY";
+const PAIR_OPTIONS: { value: Pair; label: string }[] = [
+  { value: "HYPE", label: "HYPE" },
+  { value: "MOPSY", label: "MOPSY" },
+];
 // Unfinished launch terms survive a reload of this tab (sessionStorage), and are cleared once the launch confirms.
 const DRAFT = "mopsy:create-draft:v1";
 type ShareKind = "wallet" | ProviderName;
@@ -115,6 +127,12 @@ const STEPS = [
   { key: "review", title: "On the record", hint: "Exactly what the factory will store. None of it can be edited after launch." },
 ] as const;
 
+/** MOPSY pairs: the steps whose hint names the quote. */
+const V3_HINT: Partial<Record<(typeof STEPS)[number]["key"], string>> = {
+  fees: "Charged in MOPSY on every trade: pick 1%, 2%, 3% or 5% per side, fixed at launch.",
+  buy: "Optional. Buy with MOPSY in the launch transaction itself, priced by the pool with the same fees as anyone. Creators get no free tokens.",
+};
+
 export default function CreateWizard() {
   const router = useRouter();
   const client = usePublicClient();
@@ -126,7 +144,15 @@ export default function CreateWizard() {
   const [step, setStep] = useState(0);
   const [mode, setMode] = useState<Mode>("direct");
   const bondingMode = mode === "bonding";
-  const protocol = useProtocol();
+  // The pair: HYPE (V2 factory) or, once the V3 factory is configured, MOPSY. Each pair has its own factory.
+  const [pairChoice, setPairChoice] = useState<Pair>("HYPE");
+  const v3 = !!FACTORY_V3 && pairChoice === "MOPSY";
+  const market = v3 ? MOPSY_MARKET : HYPE_MARKET;
+  const factory = v3 ? FACTORY_V3 : FACTORY;
+  const [mcap, setMcap] = useState("10000000");
+  // V2: the owner's reference start (refStartMcap); V3: the fixed BONDING_START_MCAP, read the same way.
+  const protocol = useProtocol(v3 ? "v3" : "v2");
+  const mopsyHype = useMopsyHype(v3).data?.price;
   const wallNow = useNow();
   const [tried, setTried] = useState<Record<number, boolean>>({});
   const [name, setName] = useState("");
@@ -165,6 +191,8 @@ export default function CreateWizard() {
         const str = (v: unknown, fallback: string) => (typeof v === "string" ? v : fallback);
         setName(str(d.name, ""));
         setMode(d.mode === "bonding" ? "bonding" : "direct");
+        setPairChoice(FACTORY_V3 && d.pair === "MOPSY" ? "MOPSY" : "HYPE");
+        setMcap(MCAP_OPTIONS.some((o) => o.value === d.mcap) ? d.mcap : "10000000");
         setSymbol(str(d.symbol, ""));
         const sup = restoreSupply(d);
         setSupplyMode(sup.mode);
@@ -219,9 +247,9 @@ export default function CreateWizard() {
   }, []);
   useEffect(() => {
     if (!restored) return; // never overwrite a saved draft with the initial empty form
-    const draft = { mode, name, symbol, supplyMode, customSupply, fdv, buyFee, sellFee, dests, splitPct, recipient, buyHype, lockPct, lockDays, links, description, image, valuation, shareTo, shareKind, socialHandle };
+    const draft = { pair: pairChoice, mcap, mode, name, symbol, supplyMode, customSupply, fdv, buyFee, sellFee, dests, splitPct, recipient, buyHype, lockPct, lockDays, links, description, image, valuation, shareTo, shareKind, socialHandle };
     sessionStorage.setItem(DRAFT, JSON.stringify(draft));
-  }, [restored, mode, name, symbol, supplyMode, customSupply, fdv, buyFee, sellFee, dests, splitPct, recipient, buyHype, lockPct, lockDays, links, description, image, valuation, shareTo, shareKind, socialHandle]);
+  }, [restored, pairChoice, mcap, mode, name, symbol, supplyMode, customSupply, fdv, buyFee, sellFee, dests, splitPct, recipient, buyHype, lockPct, lockDays, links, description, image, valuation, shareTo, shareKind, socialHandle]);
 
   // A GitHub or X recipient: the handle is looked up (after typing pauses) to the account's numeric id, which is what
   // the launch records. Renames never move the fees; a handle that later changes hands does not take them either.
@@ -246,27 +274,33 @@ export default function CreateWizard() {
   const account = social && resolved.data?.provider === social && lookup === handle ? resolved.data : undefined;
 
   // V1: always HYPE (WHYPE in the pool). The factory's allow-list is still checked here, and enforced on chain.
-  const quote = HYPE_MARKET.quote;
-  const quoteAllowed = assets.find((a) => a.address === quote)?.allowed;
+  const quote = market.quote;
+  // V3 has one fixed quote (MOPSY), checked by the factory itself; V2 asks its allow-list.
+  const quoteAllowed = v3 ? undefined : assets.find((a) => a.address === quote)?.allowed;
   // Bonding launches have a fixed supply of 1,000,000,000 (FairLaunchFactory.BONDING_SUPPLY).
   const supplyCheck = bondingMode ? parseSupply("1000000000") : parseSupply(supplyInput(supplyMode, customSupply));
   // Exact as a number (at most 10^15 tokens); used only for price estimates. The launch itself sends supplyCheck.wei.
   const supplyN = supplyCheck.ok ? Number(supplyCheck.tokens) : 0;
   // A USD preset converts at the confirmed HYPE/USD price; Custom takes HYPE directly. Either way the wallet signs a
   // start tick, shown in HYPE before sending: the price never reaches the contracts.
-  const fdvHype = preset ? (hypeUsd ? preset.openUsd / hypeUsd : Number.NaN) : Number(fdv);
-  const tick = startTickFor(fdvHype, supplyN, HYPE_MARKET.decimals);
-  const openFdv = tick !== undefined ? fdvAtTick(tick, supplyN, HYPE_MARKET.decimals) : undefined;
+  // MOPSY pairs: a MOPSY market cap preset, or Custom in MOPSY. No USD price ever reaches the signed tick.
+  const mcapPreset = v3 && mcap !== "custom" ? Number(mcap) : undefined;
+  const fdvHype = v3 ? (mcapPreset ?? Number(fdv)) : preset ? (hypeUsd ? preset.openUsd / hypeUsd : Number.NaN) : Number(fdv);
+  const tick = startTickFor(fdvHype, supplyN, market.decimals);
+  const openFdv = tick !== undefined ? fdvAtTick(tick, supplyN, market.decimals) : undefined;
+  // USD per MOPSY, for estimates shown beside MOPSY amounts (live MOPSY/HYPE pool × HYPE/USD). Information only.
+  const mopsyUsd = hypeUsd && mopsyHype ? hypeUsd * mopsyHype : undefined;
+  const usdOf = (mopsy: number | undefined) => (mopsyUsd && mopsy !== undefined ? `≈ $${Math.round(mopsy * mopsyUsd).toLocaleString("en-US")}` : undefined);
   const feeTo = (recipient || address || "") as string;
 
   // Bonding: the start market cap is MOPSY's on-chain reference, exactly (the creator never sets a price). Refused
   // when unset or older than 7 days; flagged when it has drifted from $3,000 at the validated HYPE/USD price.
   const ref = protocol.refStartMcap;
   const refAge = protocol.refUpdatedAt !== undefined && wallNow > 0 ? wallNow - Number(protocol.refUpdatedAt) : undefined;
-  const refStale = ref === 0n || (refAge !== undefined && refAge > REF_MAX_AGE);
+  const refStale = !v3 && (ref === 0n || (refAge !== undefined && refAge > REF_MAX_AGE));
   const refHype = ref ? Number(formatEther(ref)) : undefined;
   const liveStart = startMcapQuote(hypeUsd);
-  const refDrift = ref && liveStart ? Number(ref) / Number(liveStart) - 1 : undefined;
+  const refDrift = !v3 && ref && liveStart ? Number(ref) / Number(liveStart) - 1 : undefined;
   // The curve as it opens, to estimate the launch buy (the exact amount comes from simulating the launch).
   const openSale: Sale | undefined = ref
     ? (() => {
@@ -300,11 +334,22 @@ export default function CreateWizard() {
   const buyN = buyWei > 0n ? Number(formatEther(buyWei)) : 0;
   const lockPctN = Number(lockPct);
   const lockDaysN = Number(lockDays);
-  const { data: wallet } = useBalance({ address: address as Address | undefined, chainId: chain.id, query: { enabled: !!address } });
+  const { data: hypeWallet } = useBalance({ address: address as Address | undefined, chainId: chain.id, query: { enabled: !!address } });
+  // MOPSY pairs: the launch buy is MOPSY, pulled by the factory: the creator's balance and the factory's allowance.
+  const mopsyState = useReadContracts({
+    contracts: v3 && address ? ([
+      { address: MOPSY_MARKET.quote, abi: erc20Abi, functionName: "balanceOf", args: [address as Address] },
+      { address: MOPSY_MARKET.quote, abi: erc20Abi, functionName: "allowance", args: [address as Address, FACTORY_V3!] },
+    ] as const) : [],
+    query: { enabled: v3 && !!address, select: strictReads },
+  });
+  const [mopsyBal, mopsyAllowance] = (mopsyState.data?.map((r) => r.result) ?? []) as (bigint | undefined)[];
+  const wallet = v3 ? (mopsyBal !== undefined ? { value: mopsyBal } : undefined) : hypeWallet;
+  const needAllowance = v3 && buyWei > 0n && (mopsyAllowance ?? 0n) < buyWei;
   // The launch buy is paid in native HYPE with the launch itself: keep enough back for the launch's gas.
-  const { data: gasPrice } = useGasPrice({ chainId: chain.id, query: { enabled: buyWei > 0n } });
-  const launchReserve = gasReserve(gasPrice, LAUNCH_GAS);
-  const openPrice = tick !== undefined ? priceAtTick(tick, HYPE_MARKET.decimals) : undefined;
+  const { data: gasPrice } = useGasPrice({ chainId: chain.id, query: { enabled: buyWei > 0n && !v3 } });
+  const launchReserve = v3 ? 0n : gasReserve(gasPrice, LAUNCH_GAS);
+  const openPrice = tick !== undefined ? priceAtTick(tick, market.decimals) : undefined;
   const curveBuy = bondingMode && openSale && buyWei > 0n ? (() => { try { return quoteBuy(openSale, buyWei); } catch { return undefined; } })() : undefined;
   const capTokens = (BONDING_SUPPLY * 1_000n) / 10_000n;
   const estimate = bondingMode
@@ -340,13 +385,26 @@ export default function CreateWizard() {
     name: !name.trim() ? "Required." : undefined,
     symbol: !symbol.trim() ? "Required." : symbol.length > 11 ? "Keep it to 11 characters." : undefined,
     supply: supplyCheck.ok ? undefined : supplyCheck.error,
-    quote: quoteAllowed === false ? "HYPE isn't enabled on the factory yet, so launches can't open." : undefined,
+    quote:
+      quoteAllowed === false
+        ? "HYPE isn't enabled on the factory yet, so launches can't open."
+        : pairChoice === "MOPSY" && !FACTORY_V3
+          ? "MOPSY pairs are not live yet."
+          : undefined,
     fdv: bondingMode
       ? ref === undefined
-        ? "Reading MOPSY's reference start price…"
+        ? v3
+          ? "Reading the MOPSY start market cap…"
+          : "Reading MOPSY's reference start price…"
         : refStale
           ? "MOPSY's reference start price is out of date, so bonding launches are paused until it's refreshed. Direct launches still work."
           : undefined
+      : v3
+        ? (mcapPreset === undefined && !fdv)
+          ? "Required."
+          : tick === undefined
+            ? "Outside the range a pool can open at."
+            : undefined
       : preset
       ? !hypeUsd
         ? "HYPE's USD price isn't confirmed right now. Pick Custom and enter the opening value in HYPE."
@@ -388,13 +446,15 @@ export default function CreateWizard() {
     recipient: !isAddress(feeTo) ? "Connect a wallet or enter an address." : undefined,
     buy:
       buyWei < 0n
-        ? "Enter an amount of HYPE, or leave it empty."
+        ? `Enter an amount of ${market.symbol}, or leave it empty.`
         : buyWei > 0n && wallet && buyWei > wallet.value
-          ? "That is more than your wallet holds."
-          : buyWei > 0n && wallet && buyWei + launchReserve > wallet.value
+          ? v3
+            ? "That is more MOPSY than your wallet holds."
+            : "That is more than your wallet holds."
+          : buyWei > 0n && wallet && !v3 && buyWei + launchReserve > wallet.value
             ? `That leaves too little HYPE for the launch's gas: keep about ${fmtNum(Number(formatEther(launchReserve)), 4)} HYPE.`
           : estimate?.overCap
-            ? `A launch buy can take at most 10% of supply: up to about ${fmtNum(maxBuy ?? 0, 4)} HYPE here.`
+            ? `A launch buy can take at most 10% of supply: up to about ${fmtNum(maxBuy ?? 0, 4)} ${market.symbol} here.`
             : !(Number.isInteger(lockPctN) && lockPctN >= 0 && lockPctN <= 100)
               ? "Lock between 0% and 100%."
               : buyWei > 0n && lockPctN > 0 && !(lockDaysN >= MIN_LOCK_DAYS && lockDaysN <= MAX_LOCK_DAYS)
@@ -441,28 +501,33 @@ export default function CreateWizard() {
     shareBps: shareBpsN > 0 ? shareBpsN : 0,
     shareKind: shareBpsN > 0 && social ? PROVIDERS[social] : 0,
     shareSocialId: shareBpsN > 0 && social && account ? BigInt(account.id) : 0n,
+    // V3 only: the MOPSY the factory pulls for the launch buy (V2 sends HYPE as the transaction's value instead).
+    ...(v3 ? { buyAmount: buyWei > 0n ? buyWei : 0n } : {}),
     lockBps: buyWei > 0n ? Math.round(lockPctN * 100) : 0,
     lockDuration: buyWei > 0n && lockPctN > 0 ? Math.round(lockDaysN * DAY) : 0,
     minTokensOut,
   });
   // Bonding: the creator accepts exactly the reference start market cap shown here. If MOPSY's owner changes it before
   // the launch executes, the factory reverts (RefOutOfBounds) instead of opening at a price the creator didn't see.
+  // V3 bonding takes no bounds: its start is the fixed BONDING_START_MCAP.
   const args = (minTokensOut = 0n) =>
-    (bondingMode ? [params(minTokensOut), ref ?? 0n, ref ?? 0n] : [params(minTokensOut)]) as unknown as readonly [ReturnType<typeof params>];
+    (bondingMode && !v3 ? [params(minTokensOut), ref ?? 0n, ref ?? 0n] : [params(minTokensOut)]) as unknown as readonly [ReturnType<typeof params>];
+  // The pair's factory. Both launch functions share V2's argument layout apart from V3's buyAmount; V3 is not payable.
+  const abi = (v3 ? fairLaunchFactoryV3Abi : fairLaunchFactoryAbi) as unknown as typeof fairLaunchFactoryAbi;
 
   async function send() {
     // Simulate first: contract errors (BadTick, FeeTooHigh, …) surface by name before the wallet opens.
     // Links ride in the same transaction, appended after the ABI-encoded arguments (lib/links.ts).
     const dataSuffix = encodeLinks(meta);
-    const value = buyWei > 0n ? buyWei : 0n;
+    const value = buyWei > 0n && !v3 ? buyWei : 0n;
     let minOut = 0n;
-    if (value > 0n) {
+    if (buyWei > 0n) {
       // The exact amount first, then the guard below it: the pool is created in this same transaction, so the
       // simulated amount is what the buy returns unless the transaction itself changes.
-      const sim = await refChanged(client!.simulateContract({ address: FACTORY!, abi: fairLaunchFactoryAbi, functionName: launchFn, args: args(0n), value, account: address }));
+      const sim = await refChanged(client!.simulateContract({ address: factory!, abi, functionName: launchFn, args: args(0n), value: v3 ? undefined : value, account: address }));
       minOut = (sim.result[2] * BigInt(10_000 - Number(slip))) / 10_000n;
     }
-    const call = { address: FACTORY!, abi: fairLaunchFactoryAbi, functionName: launchFn, args: args(minOut), dataSuffix, value } as const;
+    const call = { address: factory!, abi, functionName: launchFn, args: args(minOut), dataSuffix, value: v3 ? undefined : value } as const;
     await refChanged(client!.simulateContract({ ...call, account: address }));
     // A wallet that estimates gas against pending state catches a repricing still waiting to land the same way. One that
     // estimates at latest sends the launch, and the contract's bounds revert it on chain: only gas is lost.
@@ -483,13 +548,14 @@ export default function CreateWizard() {
   }
 
   // Exact tokens for the buy as configured, from simulating the launch (a connected wallet is needed to send value).
-  const readyToSimulate = !!address && !!client && !!FACTORY && buyWei > 0n && [0, 1, 2].every(stepOk) && !errors.buy;
+  // MOPSY pairs simulate once the factory may take the MOPSY (the launch pulls it).
+  const readyToSimulate = !!address && !!client && !!factory && buyWei > 0n && [0, 1, 2].every(stepOk) && !errors.buy && !needAllowance && (!v3 || !!mopsyState.data);
   const exact = useQuery({
-    queryKey: ["launch-buy", mode, JSON.stringify(params(0n), (_, v) => (typeof v === "bigint" ? v.toString() : v)), buyWei.toString(), address, String(ref)],
+    queryKey: ["launch-buy", pairChoice, mode, JSON.stringify(params(0n), (_, v) => (typeof v === "bigint" ? v.toString() : v)), buyWei.toString(), address, String(ref)],
     enabled: readyToSimulate && step >= 3,
     retry: false,
     queryFn: async () =>
-      (await client!.simulateContract({ address: FACTORY!, abi: fairLaunchFactoryAbi, functionName: launchFn, args: args(0n), value: buyWei, account: address })).result[2],
+      (await client!.simulateContract({ address: factory!, abi, functionName: launchFn, args: args(0n), value: v3 ? undefined : buyWei, account: address })).result[2],
   });
   const exactOut = readyToSimulate ? exact.data : undefined;
 
@@ -498,14 +564,20 @@ export default function CreateWizard() {
     ["Token", name && symbol ? `${name} (${symbol})` : "—"],
     ["Supply", supplyCheck.ok ? groupDigits(supplyCheck.digits) : "—"],
     ["Launch", bondingMode ? "Bonding curve, then a locked Uniswap v4 pool" : "Direct: Uniswap v4 pool at once"],
-    ["Paired with", `${HYPE_MARKET.symbol} (as WHYPE)`],
+    ["Paired with", v3 ? MOPSY_MARKET.symbol : `${HYPE_MARKET.symbol} (as WHYPE)`],
     [
       "Opening value",
-      bondingMode ? (refHype !== undefined ? `${fmtNum(refHype, 4)} ${HYPE_MARKET.symbol}` : "—") : openFdv ? `${fmtNum(openFdv, 4)} ${HYPE_MARKET.symbol}` : "—",
+      bondingMode ? (refHype !== undefined ? `${fmtNum(refHype, 4)} ${market.symbol}` : "—") : openFdv ? `${fmtNum(openFdv, 4)} ${market.symbol}` : "—",
     ],
     [
       "Valuation",
-      bondingMode
+      v3
+        ? bondingMode
+          ? `${refHype !== undefined ? fmtNum(refHype, 4) : "…"} MOPSY start → graduates at 50/3 of it (≈ ${refHype !== undefined ? fmtNum((refHype * 50) / 3, 4) : "…"} MOPSY)`
+          : mcapPreset !== undefined
+            ? `${fmtNum(mcapPreset, 4)} MOPSY opening FDV`
+            : "Custom, in MOPSY"
+        : bondingMode
         ? `${kUsd(START_MCAP_USD)} start → graduates at 50/3 of it (≈ ${kUsd(GRADUATION_MCAP_USD)})`
         : preset
           ? `${preset.label}: ${kUsd(preset.openUsd)} opening FDV`
@@ -529,9 +601,9 @@ export default function CreateWizard() {
     ],
     [
       "Liquidity",
-      bondingMode ? "On the curve; at graduation, the HYPE raised plus the rest of the supply, locked forever" : "100% of supply, locked forever",
+      bondingMode ? `On the curve; at graduation, the ${market.symbol} raised plus the rest of the supply, locked forever` : "100% of supply, locked forever",
     ],
-    ["Your launch buy", buyWei > 0n && estimate ? `${fmtNum(buyN, 6)} HYPE → ≈ ${fmtNum(exactOut !== undefined ? Number(formatEther(exactOut)) : estimate.tokens, 4)} tokens` : "None"],
+    ["Your launch buy", buyWei > 0n && estimate ? `${fmtNum(buyN, 6)} ${market.symbol} → ≈ ${fmtNum(exactOut !== undefined ? Number(formatEther(exactOut)) : estimate.tokens, 4)} tokens` : "None"],
     ["Locked", buyWei > 0n && lockPctN > 0 ? `${lockPctN}% for ${lockDaysN} ${lockDaysN === 1 ? "day" : "days"}` : "Nothing"],
     ...(buyWei > 0n && lockPctN > 0 ? [["Lock beneficiary", address ? `${short(address)} (the launching wallet)` : "The launching wallet"] as [string, string]] : []),
     ["Links", linkEntries(linkCheck.links).length ? `${linkEntries(linkCheck.links).length} in the launch transaction` : "None"],
@@ -583,7 +655,7 @@ export default function CreateWizard() {
               <h2 id="step-title" className="display mt-1 text-[clamp(32px,3.6vw,46px)] leading-[1.05]">
                 {STEPS[step].title}
               </h2>
-              <p className="mt-2.5 max-w-[56ch] text-[14.5px] leading-[1.6] text-text-2">{STEPS[step].hint}</p>
+              <p className="mt-2.5 max-w-[56ch] text-[14.5px] leading-[1.6] text-text-2">{(v3 && V3_HINT[STEPS[step].key]) || STEPS[step].hint}</p>
 
               <div className="mt-7 grid gap-5">
                 {step === 0 && (
@@ -622,10 +694,86 @@ export default function CreateWizard() {
                           : "The whole supply goes into a Uniswap v4 pool at once, single-sided from the opening price, locked forever."}
                       </p>
                     </div>
-                    <MarketField error={show("quote")} />
+                    {FACTORY_V3 ? (
+                      <div>
+                        <p className="label mb-2">Paired with</p>
+                        <Segmented
+                          label="Paired with"
+                          value={pairChoice}
+                          options={PAIR_OPTIONS}
+                          onChange={(p) => {
+                            // Amounts are in the pair's units: never carry one over to the other pair.
+                            if (p !== pairChoice) {
+                              setFdv("");
+                              setBuyHype("");
+                            }
+                            setPairChoice(p);
+                          }}
+                          touch
+                        />
+                        <p className={`mt-1.5 text-[12.5px] ${show("quote") ? "text-down" : "text-text-3"}`}>
+                          {show("quote") ??
+                            (v3
+                              ? "A TOKEN/MOPSY pool: prices, fees and rewards are in MOPSY. HYPE buyers go through the MOPSY/HYPE pool first, and pay both pools' fees."
+                              : "A TOKEN/HYPE pool. The pool holds HYPE as WHYPE, wrapped 1:1.")}
+                        </p>
+                      </div>
+                    ) : (
+                      <MarketField error={show("quote")} />
+                    )}
                   </>
                 )}
-                {step === 1 && bondingMode && (
+                {step === 1 && bondingMode && v3 && (
+                  <div className="grid gap-4">
+                    <dl className="grid gap-6 sm:grid-cols-3">
+                      <div>
+                        <dt className="label">Start market cap</dt>
+                        <dd className="num mt-1.5 text-[18px]">{refHype !== undefined ? `${fmtNum(refHype, 4)} MOPSY` : "…"}</dd>
+                        <dd className="mt-1 text-[12.5px] text-text-3">{usdOf(refHype) ?? "Fixed in the contract"}</dd>
+                      </div>
+                      <div>
+                        <dt className="label">Graduates at</dt>
+                        <dd className="num mt-1.5 text-[18px]">{refHype !== undefined ? `${fmtNum((refHype * 50) / 3, 4)} MOPSY` : "…"}</dd>
+                        <dd className="mt-1 text-[12.5px] text-text-3">{refHype !== undefined && usdOf((refHype * 50) / 3) ? `${usdOf((refHype * 50) / 3)} market cap` : "50/3 of the start"}</dd>
+                      </div>
+                      <div>
+                        <dt className="label">Sold on the curve</dt>
+                        <dd className="num mt-1.5 text-[18px]">80.3%</dd>
+                        <dd className="mt-1 text-[12.5px] text-text-3">the other 19.7% opens the pool with all the MOPSY raised</dd>
+                      </div>
+                    </dl>
+                    <p className="text-[12.5px] text-text-3" aria-live="polite">
+                      Fixed in MOPSY by the contract, the same for every MOPSY bonding launch: no reference to renew and no USD price involved. USD
+                      figures are estimates from the MOPSY/HYPE pool and HYPE&apos;s USD price, and move with MOPSY.
+                    </p>
+                    {show("fdv") && <p className="text-[12.5px] text-down">{show("fdv")}</p>}
+                  </div>
+                )}
+                {step === 1 && !bondingMode && v3 && (
+                  <>
+                    <div>
+                      <p className="label mb-2">Opening market cap</p>
+                      <Segmented label="Opening market cap" value={mcap} options={MCAP_OPTIONS} onChange={setMcap} touch />
+                      <p className="mt-1.5 text-[12.5px] text-text-3" aria-live="polite">
+                        {mcapPreset !== undefined ? `${fmtNum(mcapPreset, 4)} MOPSY opening FDV.` : "Enter the opening FDV in MOPSY."}{" "}
+                        {mopsyUsd ? `${usdOf(fdvHype > 0 ? fdvHype : undefined) ?? ""} at today's MOPSY price, an estimate: the launch signs MOPSY, not USD.` : "USD estimate unavailable right now."}
+                      </p>
+                    </div>
+                    {mcapPreset !== undefined ? (
+                      <Field label="Opening fully diluted value, in MOPSY" error={show("fdv")}>
+                        <output className="field num flex items-center" aria-label="Opening fully diluted value, in MOPSY">
+                          {fmtNum(mcapPreset, 6)}
+                        </output>
+                      </Field>
+                    ) : (
+                      <Field label="Opening fully diluted value, in MOPSY" error={show("fdv")}>
+                        <input className="field num" inputMode="decimal" aria-invalid={!!show("fdv")} value={fdv} onChange={(e) => setFdv(e.target.value.replace(/[^0-9.]/g, ""))} placeholder="Amount" />
+                      </Field>
+                    )}
+                    <PoolEconomics price={tick !== undefined ? priceAtTick(tick, market.decimals) : undefined} fdv={openFdv} tick={tick} split={split} poolBps={poolBps} quote="MOPSY" />
+                  </>
+                )}
+                {step === 1 && bondingMode && !v3 && (
                   <div className="grid gap-4">
                     <dl className="grid gap-6 sm:grid-cols-3">
                       <div>
@@ -657,7 +805,7 @@ export default function CreateWizard() {
                     {show("fdv") && <p className="text-[12.5px] text-down">{show("fdv")}</p>}
                   </div>
                 )}
-                {step === 1 && !bondingMode && (
+                {step === 1 && !bondingMode && !v3 && (
                   <>
                     <div>
                       <p className="label mb-2">Opening valuation</p>
@@ -823,18 +971,18 @@ export default function CreateWizard() {
                       <input className="field num" value={recipient} onChange={(e) => setRecipient(e.target.value.trim())} placeholder={address ?? "0x…"} />
                     </Field>
                     {isFeeTier(bps(buyFee)) && isFeeTier(bps(sellFee)) && route && (
-                      <FeeBreakdown buyBps={bps(buyFee)} sellBps={bps(sellFee)} rewardBps={rewardBpsN} shareBps={shareBpsN} shareKind={social ? PROVIDERS[social] : 0} bonding={bondingMode} />
+                      <FeeBreakdown buyBps={bps(buyFee)} sellBps={bps(sellFee)} rewardBps={rewardBpsN} shareBps={shareBpsN} shareKind={social ? PROVIDERS[social] : 0} bonding={bondingMode} quote={market.symbol} />
                     )}
-                    {rewardBpsN > 0 && <RewardRules quote="WHYPE" />}
+                    {rewardBpsN > 0 && (v3 ? <RewardRules quote="MOPSY" upgradeable={false} /> : <RewardRules quote="WHYPE" />)}
                   </>
                 )}
 
                 {step === 3 && (
                   <>
                     <Field
-                      label="HYPE to spend at launch"
+                      label={`${market.symbol} to spend at launch`}
                       error={show("buy")}
-                      hint={`Optional; leave empty for no buy. ${wallet ? `Wallet: ${fmtNum(Number(formatEther(wallet.value)), 4)} HYPE. ` : ""}${maxBuy ? `Up to about ${fmtNum(maxBuy, 4)} HYPE (10% of supply).` : ""}`}
+                      hint={`Optional; leave empty for no buy. ${wallet ? `Wallet: ${fmtNum(Number(formatEther(wallet.value)), 4)} ${market.symbol}. ` : ""}${maxBuy ? `Up to about ${fmtNum(maxBuy, 4)} ${market.symbol} (10% of supply).` : ""}${v3 ? " The factory takes it from your wallet in the launch transaction, once you allow it." : ""}`}
                     >
                       <input className="field num" inputMode="decimal" aria-invalid={!!show("buy")} value={buyHype} onChange={(e) => setBuyHype(e.target.value.replace(/[^0-9.]/g, ""))} placeholder="0" />
                     </Field>
@@ -889,6 +1037,7 @@ export default function CreateWizard() {
                           lockPct={Number.isFinite(lockPctN) ? lockPctN : 0}
                           lockDays={Number.isFinite(lockDaysN) ? lockDaysN : 0}
                           curve={bondingMode}
+                          quote={market.symbol}
                           minTokensOut={exactOut !== undefined ? (exactOut * BigInt(10_000 - Number(slip))) / 10_000n : undefined}
                         />
                       </>
@@ -936,10 +1085,16 @@ export default function CreateWizard() {
                     )}
                     <TxButton
                       primary
-                      label="Launch on Elysium"
-                      disabled={!FACTORY || !allOk}
-                      send={send}
+                      label={needAllowance ? `Allow the factory to take ${fmtNum(buyN, 6)} MOPSY` : "Launch on Elysium"}
+                      disabled={!factory || !allOk || (v3 && buyWei > 0n && !mopsyState.data)}
+                      send={
+                        needAllowance
+                          ? // Exactly the launch buy: the factory pulls exactly buyAmount, so no allowance outlives the launch.
+                            () => writeContractAsync({ chainId: chain.id, address: MOPSY_MARKET.quote, abi: erc20Abi, functionName: "approve", args: [FACTORY_V3!, buyWei] })
+                          : send
+                      }
                       onDone={(receipt) => {
+                        if (needAllowance) return void mopsyState.refetch();
                         const [ev] = parseEventLogs({ abi: fairLaunchFactoryAbi, eventName: "Launched", logs: receipt.logs });
                         sessionStorage.removeItem(DRAFT); // launched: the terms are on chain now
                         if (ev) router.push(`/token/${ev.args.token}`);

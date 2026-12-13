@@ -306,7 +306,7 @@ library DeployChecks {
 
     // ───────────────────────── helpers ─────────────────────────
 
-    function _isInfrastructure(address a) private pure returns (bool) {
+    function _isInfrastructure(address a) internal pure returns (bool) {
         return a == Elysium.POOL_MANAGER || a == Elysium.POSITION_MANAGER || a == Elysium.PERMIT2
             || a == Elysium.CREATE2_DEPLOYER || a == Elysium.WHYPE || a == Elysium.KHYPE || a == Elysium.VKHYPE
             || a == Elysium.KMHYPE || a == 0x000000000000000000000000000000000000dEaD;
@@ -366,7 +366,7 @@ library DeployChecks {
 
     /// `a` is a canonical Safe 1.4.1 proxy on SafeL2 1.4.1 with threshold >= 2 of more signers than the threshold (one
     /// lost signer can't lock it), no module, no guard, the canonical fallback handler, and the deployer not a signer.
-    function _checkSafe(address a, string memory label, address deployer) private view returns (address[] memory s) {
+    function _checkSafe(address a, string memory label, address deployer) internal view returns (address[] memory s) {
         require(a.codehash == SAFE_PROXY_CODEHASH, string.concat(label, ": not a canonical Safe 1.4.1 proxy"));
         require(
             _slotAddress(a, bytes32(0)) == SAFE_L2_1_4_1, string.concat(label, ": Safe singleton is not SafeL2 1.4.1")

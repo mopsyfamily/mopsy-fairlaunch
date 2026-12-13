@@ -1,6 +1,7 @@
 import type { BrowserContext, Page } from "@playwright/test";
 
-export const FORK_RPC = "http://127.0.0.1:8545";
+// E2E_FORK_RPC runs a second fork beside the usual one (another port); 8545 stays the default.
+export const FORK_RPC = process.env.E2E_FORK_RPC ?? "http://127.0.0.1:8545";
 
 type Opts = {
   account: string;

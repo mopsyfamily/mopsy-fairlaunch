@@ -43,7 +43,7 @@ export default function MyLaunches() {
           {created.length ? (
             <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
               {created.map((r) => (
-                <LaunchCard key={r.id} r={r} />
+                <LaunchCard key={r.key} r={r} />
               ))}
             </div>
           ) : (
@@ -62,7 +62,7 @@ export default function MyLaunches() {
             </h2>
             <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
               {paying.map((r) => (
-                <LaunchCard key={r.id} r={r} />
+                <LaunchCard key={r.key} r={r} />
               ))}
             </div>
           </section>

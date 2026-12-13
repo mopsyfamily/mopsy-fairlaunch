@@ -5,15 +5,16 @@ import { useAccount, useReadContracts } from "wagmi";
 import { Figure, NotDeployed, Notice, Skeleton, TxButton } from "@/components/ui";
 import { ConnectButton } from "@/components/Wallet";
 import { launchTokenAbi } from "@/lib/abi";
-import { strictReads, useAllLaunches, useChainNow, useProtocol, useWrite } from "@/lib/hooks";
+import { pairSuffix, strictReads, useAllLaunches, useChainNow, useProtocol, useWrite } from "@/lib/hooks";
 import { fmt, fmtNum } from "@/lib/mopsy";
-import { chain } from "@/lib/chain";
+import { FACTORY_V3, chain } from "@/lib/chain";
 import { MyLocks, useMyLocks } from "./MyLocks";
 
 /** Rendered inside /portfolio, under its shared header and tabs. */
 export default function Holdings() {
   const { address } = useAccount();
   const { vault } = useProtocol();
+  const { vault: vault3 } = useProtocol("v3");
   const { rows, deployed, isLoading, error } = useAllLaunches();
   const writeContractAsync = useWrite(); // estimate + headroom (lib/hooks.ts)
   const now = useChainNow(); // vesting is measured in chain time, not this computer's clock
@@ -28,6 +29,7 @@ export default function Holdings() {
     query: { enabled: !!address && rows.length > 0, select: strictReads },
   });
   const locks = useMyLocks(vault, address);
+  const locks3 = useMyLocks(vault3, address);
 
 
   if (!deployed)
@@ -80,13 +82,14 @@ export default function Holdings() {
   const refresh = () => {
     pos.refetch();
     locks.refetch();
+    locks3.refetch();
   };
 
   return (
     <>
       {held.length > 0 && (
         <dl className="glass mb-10 grid gap-8 rounded-[28px] p-7 sm:grid-cols-2 lg:grid-cols-4">
-          <Figure label="Positions" value={held.length} note={`${locks.locks.length} lock${locks.locks.length === 1 ? "" : "s"}`} />
+          <Figure label="Positions" value={held.length} note={`${locks.locks.length + locks3.locks.length} lock${locks.locks.length + locks3.locks.length === 1 ? "" : "s"}`} />
           {[...byQuote].map(([q, v]) => (
             <Figure key={q} label={`Value · ${q}`} value={fmtNum(v.value, 4)} note={`${fmtNum(v.rewards, 6)} ${q} in rewards to claim`} tone="copper" />
           ))}
@@ -108,10 +111,13 @@ export default function Holdings() {
         ) : (
           <ul className="grid gap-3">
             {held.map(({ r, bal, rew }) => (
-              <li key={r.id} className="glass grid gap-5 rounded-[22px] p-5 sm:grid-cols-[1fr_11rem_11rem_auto] sm:items-center sm:p-6">
+              <li key={r.key} className="glass grid gap-5 rounded-[22px] p-5 sm:grid-cols-[1fr_11rem_11rem_auto] sm:items-center sm:p-6">
                 <Link href={`/token/${r.launch.token}`} className="group min-w-0">
                   <span className="display block truncate text-[30px] leading-none group-hover:italic">{r.name}</span>
-                  <span className="num mt-1.5 block text-[12.5px] text-text-3">{r.symbol}</span>
+                  <span className="num mt-1.5 block text-[12.5px] text-text-3">
+                    {r.symbol}
+                    {pairSuffix(r)}
+                  </span>
                 </Link>
                 <div className="num sm:text-right">
                   <span className="text-[16px]">{fmt(bal)}</span>
@@ -141,7 +147,7 @@ export default function Holdings() {
         )}
       </section>
 
-      <MyLocks vault={vault} address={address} rows={rows} now={now} data={locks} />
+      <MyLocks vault={vault} address={address} rows={rows} now={now} data={locks} {...(FACTORY_V3 ? { vault3, data3: locks3 } : {})} />
     </>
   );
 }

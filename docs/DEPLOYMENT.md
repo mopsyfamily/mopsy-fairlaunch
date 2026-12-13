@@ -322,6 +322,30 @@ The code can't produce any of these; each is an input or a decision from the tea
 | Real-wallet QA | WALLET-QA.md part 1 before GO, part 2 on the production URL | GO line 9 | pending (needs a person with the wallets) |
 | Explorer verification | Source verification on the Elysium explorer | C | after deployment |
 
+## I. MOPSY V3 (TOKEN/MOPSY): not deployed
+
+V3 is a separate factory next to V2 (decisions and review: [V3-BLUEPRINT.md](V3-BLUEPRINT.md)). Nothing below has run
+on mainnet. Every mainnet step waits for a final review and the owner's explicit approval.
+
+1. **Dry run** (sends nothing): `OWNER=<Owner Safe> TREASURY=<Treasury Safe> LP_COLLECTOR=<keeper/collector wallet>
+   ATTESTER=<attester> forge script script/DeployV3.s.sol --rpc-url elysium --sender <deployer>`. It checks the chain,
+   Uniswap code hashes, the MOPSY token (this build's LaunchToken, no reward hook), the shared fee vault's treasury,
+   both Safes and the hot roles, then prints the addresses and the plan hash.
+2. **Broadcast** (owner's deployer key, after approval): the same command with `--broadcast`, plus
+   `MOPSY_V3_DEPLOY_APPROVED=99901` and `EXPECTED_DEPLOYER`, `EXPECTED_SOCIAL_VAULT`, `EXPECTED_HOOK`,
+   `EXPECTED_FACTORY`, `EXPECTED_PLAN_HASH` copied from the reviewed dry run. Three transactions: social vault, hook
+   (CREATE2), factory. `broadcast/` and `deployments/*.plan.json` stay uncommitted.
+3. **Verify and record** (read-only): `FACTORY_V3=<factory> OWNER=… TREASURY=… forge script script/VerifyV3.s.sol
+   --rpc-url elysium`, then with `WRITE_RECORD=true V3_BLOCK=<deployment block>` to write
+   `deployments/99901-v3.json` (refused on a local node). Commit the record.
+4. **Website**: set `NEXT_PUBLIC_FACTORY_V3` in Vercel Production (a Production setting change: approval needed);
+   `check:env` refuses any address other than the recorded one or changed code. Without it the site shows no V3.
+5. **Keeper**: `FACTORY_V3` in the keeper's environment (a VPS change: approval needed). Its V3 pass keeps its own
+   index and pays in MOPSY.
+
+Exact commands, addresses and rollback: [MAINNET-DEPLOY-V3-99901.md](MAINNET-DEPLOY-V3-99901.md). Rehearsed: on a local anvil fork with the real Safes, fee vault and MOPSY (`DeployV3` broadcast, `VerifyV3`, a launch,
+and a keeper pass that swept and forwarded MOPSY to the Treasury Safe), and in CI by `test/v3/DeployV3.t.sol`.
+
 ## Third-party marks
 
 HYPE and HYPERLIQUID are trademarks of Hyper Foundation, and so is its blob logo, colours and look and feel ([Trademark Usage and Licensing Guidelines](https://hyperliquid.gitbook.io/hyperliquid-docs/brand-kit/foundation-trademark-guidelines), 14 November 2026). The guidelines license accurate references to the Hyperliquid ecosystem. Without written permission they forbid altering the logo or its colours, combining it with other graphics into a composite mark, and commercial use that implies a connection with Hyperliquid.

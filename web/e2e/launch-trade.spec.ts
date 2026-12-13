@@ -5,7 +5,7 @@ import { HOLDER, TRADER, anvil, erc20, forkTransport, keeperState, rpc, txDiagno
 import { V4 } from "../src/lib/chain";
 import { universalRouterAbi } from "../src/lib/external";
 import { fmt } from "../src/lib/mopsy";
-import { injectWallet, permissionRequests, rejectNextTx, sendLog, sentCount, unauthorizeSends } from "./wallet";
+import { FORK_RPC, injectWallet, permissionRequests, rejectNextTx, sendLog, sentCount, unauthorizeSends } from "./wallet";
 import { runKeeper } from "../scripts/keeper.mjs";
 
 const FACTORY = getAddress(process.env.E2E_FACTORY ?? "0x0000000000000000000000000000000000000000");
@@ -238,7 +238,7 @@ test.describe.serial("MOPSY on a local Elysium mainnet fork", () => {
 
   test("transaction lifecycle: one send per click, dropped RPC, reload recovery, quote outage", async () => {
     const nErr = errorsA.length;
-    const isRpc = (u: URL) => u.port === "8545";
+    const isRpc = (u: URL) => u.port === new URL(FORK_RPC).port;
     const method = (r: Request) => (JSON.parse(r.postData() ?? "{}") as { method?: string }).method;
     await A.getByRole("radio", { name: "Buy" }).click();
     const pay = A.getByLabel("You pay");

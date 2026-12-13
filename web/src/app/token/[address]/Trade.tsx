@@ -1,15 +1,31 @@
 "use client";
 
+import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { formatUnits, maxUint160, maxUint256, parseUnits, type Address } from "viem";
 import { useAccount, useBalance, useGasPrice, usePublicClient, useReadContracts } from "wagmi";
 import { Segmented, TxButton, errorText, isRevert } from "@/components/ui";
-import { V4, WHYPE, chain } from "@/lib/chain";
-import { totalCostBps } from "@/lib/economics";
+import { MOPSY, MOPSY_HYPE_POOL, V4, WHYPE, chain } from "@/lib/chain";
+import { routeCostBps, totalCostBps } from "@/lib/economics";
 import { erc20Abi, permit2Abi, quoterAbi, universalRouterAbi } from "@/lib/external";
-import { strictReads, useChainNow, type LaunchRow, useWrite } from "@/lib/hooks";
-import { exactInSwap, fmt, fmtNum, gasReserve, nativeBuySwap, nativeSellSwap, pct, poolKey, SWAP_GAS } from "@/lib/mopsy";
+import { strictReads, useChainNow, useMopsyHype, type LaunchRow, useWrite } from "@/lib/hooks";
+import {
+  buyPath,
+  exactInSwap,
+  fmt,
+  fmtNum,
+  gasReserve,
+  nativeBuyRoute,
+  nativeBuySwap,
+  nativeSellRoute,
+  exactOutPath,
+  nativeSellSwap,
+  pct,
+  poolKey,
+  sellPath,
+  SWAP_GAS,
+} from "@/lib/mopsy";
 
 const SLIPPAGES = ["50", "100", "200"] as const; // bps
 
@@ -35,10 +51,17 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
   // transaction. WHYPE stays available for wallets that already hold it.
   const canNative = l.quote === WHYPE;
   const [asset, setAsset] = useState<"HYPE" | "WHYPE">("HYPE");
-  const native = canNative && asset === "HYPE";
+  // MOPSY pools (V3) trade in MOPSY, or in native HYPE through two pools in one transaction: HYPE → MOPSY in the
+  // MOPSY/WHYPE pool, then MOPSY → token here (and back for sells). Each pool charges its own fees.
+  const v3 = row.market === "v3";
+  const [via, setVia] = useState<"MOPSY" | "HYPE">("MOPSY");
+  const routed = v3 && via === "HYPE";
+  const mopsyPool = useMopsyHype(v3);
+  const native = (canNative && asset === "HYPE") || routed;
   const quoteLabel = native ? "HYPE" : quoteSymbol;
 
   const key = poolKey(l, hook);
+  const path = routed ? (side === "buy" ? buyPath(MOPSY_HYPE_POOL, l.quote, key, l.token) : sellPath(MOPSY_HYPE_POOL, l.quote, key, WHYPE)) : undefined;
   const quoteIs0 = l.quote.toLowerCase() < l.token.toLowerCase();
   const tokenIn = side === "buy" ? l.quote : l.token;
   const decIn = side === "buy" ? quoteDecimals : 18;
@@ -70,12 +93,13 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
   });
   const [qBal, tBal, erc20Allow, p2] = state.data?.map((r) => r.result) ?? [];
   const p2a = p2 as readonly [bigint, number, number] | undefined;
-  const hype = useBalance({ address, chainId: chain.id, query: { enabled: !!address && canNative } });
+  const hype = useBalance({ address, chainId: chain.id, query: { enabled: !!address && (canNative || v3) } });
   const gasPrice = useGasPrice({ chainId: chain.id, query: { enabled: native && side === "buy" } });
   // Spending HYPE: keep enough back to pay for the transaction itself.
   const reserve = native && side === "buy" ? gasReserve(gasPrice.data, SWAP_GAS) : 0n;
   const nativeIn = native && side === "buy";
-  // A HYPE sell is exact-out: the seller receives exactly the minimum below and sells at most the tokens entered.
+  // A HYPE sell is exact-out, also through MOPSY: the seller receives exactly the minimum below and sells at most the
+  // tokens entered.
   const nativeOut = native && side === "sell";
   const balIn = (nativeIn ? (hype.data ? (hype.data.value > reserve ? hype.data.value - reserve : 0n) : undefined) : side === "buy" ? qBal : tBal) as
     | bigint
@@ -83,9 +107,18 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
 
   // The real V4Quoter runs the swap through the hook: the figure already includes the MOPSY fee and the LP fee.
   const quote = useQuery({
-    queryKey: ["quote", l.poolId, zeroForOne, debounced.toString()],
+    queryKey: ["quote", l.poolId, zeroForOne, debounced.toString(), routed],
     enabled: debounced > 0n && !!client,
     queryFn: async () => {
+      if (path) {
+        const { result } = await client!.simulateContract({
+          address: V4.quoter,
+          abi: quoterAbi,
+          functionName: "quoteExactInput",
+          args: [{ exactCurrency: side === "buy" ? WHYPE : l.token, path, exactAmount: debounced }],
+        });
+        return result[0];
+      }
       const { result } = await client!.simulateContract({
         address: V4.quoter,
         abi: quoterAbi,
@@ -106,9 +139,18 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
 
   // HYPE sells: the tokens that exactly `minOut` HYPE takes at the live pool (display only; the cap is the amount entered).
   const sold = useQuery({
-    queryKey: ["quote-out", l.poolId, zeroForOne, minOut?.toString()],
+    queryKey: ["quote-out", l.poolId, zeroForOne, minOut?.toString(), routed],
     enabled: nativeOut && minOut !== undefined && minOut > 0n && !!client,
     queryFn: async () => {
+      if (path) {
+        const { result } = await client!.simulateContract({
+          address: V4.quoter,
+          abi: quoterAbi,
+          functionName: "quoteExactOutput",
+          args: [{ exactCurrency: WHYPE, path: exactOutPath(l.token, path), exactAmount: minOut! }],
+        });
+        return result[0];
+      }
       const { result } = await client!.simulateContract({
         address: V4.quoter,
         abi: quoterAbi,
@@ -127,7 +169,9 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
         ? Number(formatUnits(pxIn, decIn)) / Number(formatUnits(pxOut, decOut))
         : Number(formatUnits(pxOut, decOut)) / Number(formatUnits(pxIn, decIn))
       : undefined;
-  const impact = execPrice !== undefined && row.price ? (side === "buy" ? execPrice / row.price - 1 : 1 - execPrice / row.price) * 100 : undefined;
+  // Through MOPSY the reference is the pool price in HYPE: token/MOPSY times MOPSY/HYPE, so the impact covers both pools.
+  const refPrice = routed ? (row.price && mopsyPool.data ? row.price * mopsyPool.data.price : undefined) : row.price;
+  const impact = execPrice !== undefined && refPrice ? (side === "buy" ? execPrice / refPrice - 1 : 1 - execPrice / refPrice) * 100 : undefined;
 
   // Chain time, not this computer's clock: the router deadline and Permit2 expiry are checked against blocks.
   const now = useChainNow();
@@ -166,7 +210,11 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
       n: 3,
       label: side === "buy" ? `Buy ${symbol ?? ""}` : `Sell ${symbol ?? ""}`,
       send: () => {
-        const swap = !native
+        const swap = path
+          ? side === "buy"
+            ? nativeBuyRoute(WHYPE, path, amountIn, minOut!)
+            : nativeSellRoute(l.token, path, minOut!, amountIn)
+          : !native
           ? exactInSwap(key, zeroForOne, amountIn, minOut!)
           : side === "buy"
             ? nativeBuySwap(key, zeroForOne, WHYPE, amountIn, minOut!)
@@ -190,6 +238,7 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
   );
 
   const tierBps = side === "buy" ? l.buyFeeBps : l.sellFeeBps;
+  const mopsyTierBps = mopsyPool.data ? (side === "buy" ? mopsyPool.data.buyFeeBps : mopsyPool.data.sellFeeBps) : undefined;
   return (
     <section className="glass rounded-[28px] p-6" aria-labelledby="trade-title">
       <div className="flex items-center justify-between gap-4">
@@ -228,7 +277,40 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
         </div>
       )}
 
-      <div className={`${canNative ? "mt-3" : "mt-6"} rounded-2xl border border-line bg-white/[0.025] p-4 transition-colors focus-within:border-copper`}>
+      {v3 && (
+        <div className="mt-5 text-[12.5px] text-text-3">
+          <div className="flex items-center justify-between gap-3">
+            <span>{side === "buy" ? "Pay with" : "Receive as"}</span>
+            <Segmented
+              label={side === "buy" ? "Pay with" : "Receive as"}
+              value={via}
+              onChange={(a) => {
+                setVia(a);
+                if (side === "buy") setAmount("");
+              }}
+              options={[
+                { value: "MOPSY", label: "MOPSY" },
+                { value: "HYPE", label: "HYPE" },
+              ]}
+            />
+          </div>
+          <p className="mt-2">
+            {routed ? (
+              "HYPE goes through the MOPSY/HYPE pool and this pool in one transaction: both pools' fees apply."
+            ) : (
+              <>
+                Paired with MOPSY.{" "}
+                <Link className="link text-text-2 hover:text-text" href={`/token/${MOPSY}`}>
+                  Get MOPSY with HYPE
+                </Link>
+                , or pay with HYPE above.
+              </>
+            )}
+          </p>
+        </div>
+      )}
+
+      <div className={`${canNative || v3 ? "mt-3" : "mt-6"} rounded-2xl border border-line bg-white/[0.025] p-4 transition-colors focus-within:border-copper`}>
         <label htmlFor="pay" className="flex items-baseline justify-between text-[12.5px] text-text-3">
           <span>{nativeOut ? "You pay, at most" : "You pay"}</span>
           {balIn !== undefined && (
@@ -326,8 +408,16 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
           )}
         {row2(`MOPSY ${side} fee`, `${pct(tierBps)} in ${quoteSymbol}, incl. 0.4% protocol`)}
         {row2("Uniswap pool fee", side === "buy" ? "1%, to the locked position" : "1% of the tokens, to the locked position")}
-        {row2("Fees in total", `≈ ${pct(totalCostBps(tierBps))} before price impact`)}
-        {row2("Route", native ? `Universal Router 2.2.0 · Uniswap v4 · ${side === "buy" ? "wraps" : "unwraps"} HYPE in the same transaction` : "Universal Router 2.2.0 · Uniswap v4")}
+        {routed && row2(`MOPSY/HYPE pool`, mopsyTierBps !== undefined ? `${pct(mopsyTierBps)} in WHYPE + 1% pool fee` : "…")}
+        {row2(
+          "Fees in total",
+          routed
+            ? mopsyTierBps !== undefined
+              ? `≈ ${pct(Math.round(routeCostBps(mopsyTierBps, tierBps)))} over both pools, before price impact`
+              : "…"
+            : `≈ ${pct(totalCostBps(tierBps))} before price impact`,
+        )}
+        {row2("Route", routed ? `Universal Router 2.2.0 · Uniswap v4 · ${side === "buy" ? `HYPE → MOPSY → ${symbol ?? ""}` : `${symbol ?? ""} → MOPSY → HYPE`}` : native ? `Universal Router 2.2.0 · Uniswap v4 · ${side === "buy" ? "wraps" : "unwraps"} HYPE in the same transaction` : "Universal Router 2.2.0 · Uniswap v4")}
       </dl>
       {quote.error && (
         <p className="mt-2 text-[12.5px] text-down">
@@ -379,6 +469,8 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
           !state.data ||
           // Paying in HYPE needs the balance and the gas price (for the reserve); a HYPE sell needs a non-zero amount out.
           (nativeIn && (!hype.data || gasPrice.data === undefined)) ||
+          // Through MOPSY the stacked fees must be on screen before signing.
+          (routed && mopsyTierBps === undefined) ||
           (nativeOut && minOut === 0n) ||
           amountIn === 0n ||
           short ||

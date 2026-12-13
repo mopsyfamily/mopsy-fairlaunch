@@ -1,11 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { formatUnits, parseUnits, type Address } from "viem";
 import { useAccount, useBalance, useGasPrice, useReadContract, useReadContracts } from "wagmi";
 import { Segmented, TxButton, errorText, isRevert } from "@/components/ui";
-import { bondingCurveAbi } from "@/lib/abi";
-import { WHYPE, chain } from "@/lib/chain";
+import { bondingCurveAbi, bondingCurveV3Abi } from "@/lib/abi";
+import { MOPSY, PAIR, WHYPE, chain } from "@/lib/chain";
 import { PENDING, salePrice } from "@/lib/bonding";
 import { erc20Abi } from "@/lib/external";
 import { strictReads, useChainNow, type LaunchRow, useWrite } from "@/lib/hooks";
@@ -28,6 +29,8 @@ function useDebounced<T>(v: T, ms = 300) {
  * Trading on the bonding curve, before graduation: BondingCurve.buy / sell, in native HYPE (wrapped and unwrapped in
  * the same transaction) or WHYPE. Quotes come from the contract's own quoteBuy / quoteSell, re-read every few seconds,
  * and the signed minimum is the quote less the slippage limit. While graduation is pending, anyone can finish it here.
+ * A MOPSY pair (V3) trades in MOPSY only: its curve can't be reached from inside a Uniswap swap, so HYPE buys MOPSY
+ * first, on MOPSY's own page.
  */
 export default function CurveTrade({ row, bonding, onTraded }: { row: LaunchRow; bonding: Address; onTraded: () => void }) {
   const { launch: l, symbol, sale } = row;
@@ -38,15 +41,18 @@ export default function CurveTrade({ row, bonding, onTraded }: { row: LaunchRow;
   const [asset, setAsset] = useState<"HYPE" | "WHYPE">("HYPE");
   const [amount, setAmount] = useState("");
   const [slip, setSlip] = useState<string>("100");
-  const native = asset === "HYPE";
+  const v3 = row.market === "v3";
+  const native = !v3 && asset === "HYPE";
   const buying = side === "buy";
+  const quoteToken = v3 ? l.quote : WHYPE;
+  const pair = PAIR[row.market];
 
   let amountIn = 0n;
   try {
     amountIn = amount ? parseUnits(amount, 18) : 0n;
   } catch {}
   const debounced = useDebounced(amountIn);
-  const tokenIn = buying ? WHYPE : l.token;
+  const tokenIn = buying ? quoteToken : l.token;
 
   const quote = useReadContract({
     address: bonding,
@@ -66,7 +72,7 @@ export default function CurveTrade({ row, bonding, onTraded }: { row: LaunchRow;
   const bal = useReadContracts({
     contracts: address
       ? [
-          { address: WHYPE, abi: erc20Abi, functionName: "balanceOf", args: [address] },
+          { address: quoteToken, abi: erc20Abi, functionName: "balanceOf", args: [address] },
           { address: l.token, abi: erc20Abi, functionName: "balanceOf", args: [address] },
           { address: tokenIn, abi: erc20Abi, functionName: "allowance", args: [address, bonding] },
         ]
@@ -95,7 +101,11 @@ export default function CurveTrade({ row, bonding, onTraded }: { row: LaunchRow;
   const send = needApprove
     ? // Exactly this trade's amount: the curve pulls exactly amountIn, so no allowance outlives the trade.
       () => write({ chainId: chain.id, address: tokenIn, abi: erc20Abi, functionName: "approve", args: [bonding, amountIn] })
-    : buying
+    : v3
+      ? buying
+        ? () => write({ chainId: chain.id, address: bonding, abi: bondingCurveV3Abi, functionName: "buy", args: [l.token, amountIn, minOut!, deadline] })
+        : () => write({ chainId: chain.id, address: bonding, abi: bondingCurveV3Abi, functionName: "sell", args: [l.token, amountIn, minOut!, deadline] })
+      : buying
       ? () =>
           write({
             chainId: chain.id,
@@ -135,8 +145,9 @@ export default function CurveTrade({ row, bonding, onTraded }: { row: LaunchRow;
       <dd className="num text-right">{v}</dd>
     </div>
   );
-  const symIn = buying ? asset : symbol;
-  const symOut = buying ? symbol : asset;
+  const quoteLabel = v3 ? pair : asset;
+  const symIn = buying ? quoteLabel : symbol;
+  const symOut = buying ? symbol : quoteLabel;
 
   return (
     <section className="glass rounded-[28px] p-6" aria-labelledby="trade-title">
@@ -159,6 +170,15 @@ export default function CurveTrade({ row, bonding, onTraded }: { row: LaunchRow;
       </div>
       <p className="mt-3 text-[12.5px] text-text-3">On the bonding curve until it graduates into its Uniswap v4 pool.</p>
 
+      {v3 ? (
+        <p className="mt-2 text-[12.5px] text-text-3">
+          Paired with MOPSY: you pay and receive MOPSY.{" "}
+          <Link className="link text-text-2 hover:text-text" href={`/token/${MOPSY}`}>
+            Get MOPSY with HYPE
+          </Link>
+          , then come back.
+        </p>
+      ) : (
       <div className="mt-4 flex items-center justify-between gap-3 text-[12.5px] text-text-3">
         <span>{buying ? "Pay with" : "Receive as"}</span>
         <Segmented
@@ -174,6 +194,7 @@ export default function CurveTrade({ row, bonding, onTraded }: { row: LaunchRow;
           ]}
         />
       </div>
+      )}
 
       <div className="mt-3 rounded-2xl border border-line bg-white/[0.025] p-4 transition-colors focus-within:border-copper">
         <label htmlFor="curve-pay" className="flex items-baseline justify-between text-[12.5px] text-text-3">
@@ -244,15 +265,15 @@ export default function CurveTrade({ row, bonding, onTraded }: { row: LaunchRow;
       </div>
 
       <dl id="curve-summary" className="mt-5 border-t border-line pt-3 text-[13px]">
-        {row2("Execution price", execPrice !== undefined ? `${fmtNum(execPrice, 8)} HYPE` : "—")}
+        {row2("Execution price", execPrice !== undefined ? `${fmtNum(execPrice, 8)} ${pair}` : "—")}
         {row2("Versus curve price", impact !== undefined ? <span className={impact > 3 ? "text-down" : ""}>{impact > 0 ? "+" : ""}{impact.toFixed(2)}%</span> : "—")}
-        {row2(`MOPSY ${side} fee`, `${pct(buying ? l.buyFeeBps : l.sellFeeBps)} in HYPE, incl. 0.4% protocol`)}
+        {row2(`MOPSY ${side} fee`, `${pct(buying ? l.buyFeeBps : l.sellFeeBps)} in ${pair}, incl. 0.4% protocol`)}
         {row2("Uniswap pool fee", "none on the curve: 1% after graduation")}
         {row2("Route", native ? `MOPSY bonding curve · ${buying ? "wraps" : "unwraps"} HYPE in the same transaction` : "MOPSY bonding curve")}
       </dl>
       {graduates && spent !== undefined && (
         <p className="mt-2 rounded-xl border border-copper/40 p-3 text-[12.5px] text-text-2" role="status">
-          This buy completes the curve. It takes the last {fmt(out, 18, 2)} {symbol}, spends {fmt(spent, 18, 6)} {asset} and refunds the other{" "}
+          This buy completes the curve. It takes the last {fmt(out, 18, 2)} {symbol}, spends {fmt(spent, 18, 6)} {quoteLabel} and refunds the other{" "}
           {fmt(amountIn - spent, 18, 6)}. In the same transaction it opens the Uniswap v4 pool and locks its liquidity forever, so it needs at least
           1.5M more gas.
         </p>

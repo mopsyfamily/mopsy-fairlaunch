@@ -11,7 +11,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, r
 import { dirname } from "node:path";
 import { createPublicClient, getAddress, http, parseEther, parseGwei } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { emptyState, runKeeper } from "../keeper/core.mjs";
+import { GAS_PER_HOLDER, emptyState, mopsyMinPayout, runKeeper } from "../keeper/core.mjs";
 
 export { runKeeper, emptyState };
 
@@ -114,6 +114,9 @@ async function main() {
   const interval = Number(env.KEEPER_INTERVAL_SEC ?? 900) * 1000;
   const dir = env.KEEPER_DIR ?? ".keeper";
   const statePath = env.KEEPER_STATE ?? `${dir}/state.json`;
+  // V3 (TOKEN/MOPSY), once deployed: a second factory with its own index, paid in MOPSY.
+  const factoryV3 = env.FACTORY_V3 ? getAddress(env.FACTORY_V3) : undefined;
+  const statePathV3 = env.KEEPER_STATE_V3 ?? `${dir}/state-v3.json`;
   const statusPath = env.KEEPER_STATUS ?? `${dir}/status.json`;
   const lockPath = env.KEEPER_LOCK ?? `${dir}/keeper.lock`;
   const release = acquireLock(lockPath, Math.max(interval * 2, 30 * 60_000));
@@ -130,43 +133,57 @@ async function main() {
     do {
       const started = new Date().toISOString();
       utimesSync(lockPath, new Date(), new Date()); // still alive: keeps the lock from looking stale
-      const state = loadState(statePath);
-      try {
-        const r = await runKeeper({
-          client,
-          factory: getAddress(factory),
-          account,
-          allowSend: gate.ok,
-          state,
-          batch: Number(env.BATCH ?? 200),
-          minPayout: env.MIN_PAYOUT_WEI ? BigInt(env.MIN_PAYOUT_WEI) : undefined,
-          maxTxGas: env.MAX_TX_GAS ? BigInt(env.MAX_TX_GAS) : undefined,
-          maxGasPrice: env.MAX_GAS_PRICE_GWEI ? parseGwei(env.MAX_GAS_PRICE_GWEI) : undefined,
-          minBalance: parseEther(env.KEEPER_MIN_BALANCE ?? "0.05"),
-          skipContracts: env.SKIP_CONTRACTS !== "0",
-          logChunk: env.LOG_CHUNK,
-          alert,
-          onSent: () => saveState(statePath, state), // the index survives a crash between transactions
-        });
-        saveState(statePath, r.state);
-        Object.assign(status, {
-          lastRun: started,
-          ...(r.errors.length ? {} : { lastSuccess: started }),
-          sending: !!account,
-          held: r.plan.held ?? null,
-          sent: r.sent.length,
-          errors: r.errors,
-          balanceWei: r.plan.balance?.toString() ?? null,
-          consecutiveFailures: r.errors.length ? (status.consecutiveFailures ?? 0) + 1 : 0,
-        });
-      } catch (e) {
-        status.lastRun = started;
-        status.consecutiveFailures = (status.consecutiveFailures ?? 0) + 1;
-        status.lastError = String(e?.shortMessage ?? e?.message ?? e);
-        await alert("error", `Keeper pass failed: ${status.lastError}`);
+      const markets = [{ name: "v2", factory: getAddress(factory), path: statePath }];
+      if (factoryV3) markets.push({ name: "v3", factory: factoryV3, path: statePathV3 });
+      for (const m of markets) {
+        // v2 keeps the status fields at the top level, as before; v3 reports under status.v3.
+        const out = m.name === "v2" ? status : (status.v3 ??= {});
+        const state = loadState(m.path);
+        try {
+          const minPayout = env.MIN_PAYOUT_WEI ? BigInt(env.MIN_PAYOUT_WEI) : undefined;
+          const r = await runKeeper({
+            client,
+            factory: m.factory,
+            account,
+            allowSend: gate.ok,
+            state,
+            batch: Number(env.BATCH ?? 200),
+            minPayout,
+            // The same threshold in MOPSY at the MOPSY/WHYPE spot price (sizes payouts only, never amounts paid).
+            minPayoutQuote:
+              m.name === "v3"
+                ? await mopsyMinPayout(client, minPayout ?? (await client.getGasPrice()) * GAS_PER_HOLDER * 10n)
+                : undefined,
+            maxTxGas: env.MAX_TX_GAS ? BigInt(env.MAX_TX_GAS) : undefined,
+            maxGasPrice: env.MAX_GAS_PRICE_GWEI ? parseGwei(env.MAX_GAS_PRICE_GWEI) : undefined,
+            minBalance: parseEther(env.KEEPER_MIN_BALANCE ?? "0.05"),
+            skipContracts: env.SKIP_CONTRACTS !== "0",
+            logChunk: env.LOG_CHUNK,
+            alert,
+            onSent: () => saveState(m.path, state), // the index survives a crash between transactions
+          });
+          saveState(m.path, r.state);
+          Object.assign(out, {
+            lastRun: started,
+            ...(r.errors.length ? {} : { lastSuccess: started }),
+            sending: !!account,
+            held: r.plan.held ?? null,
+            sent: r.sent.length,
+            errors: r.errors,
+            balanceWei: r.plan.balance?.toString() ?? null,
+            consecutiveFailures: r.errors.length ? (out.consecutiveFailures ?? 0) + 1 : 0,
+          });
+        } catch (e) {
+          out.lastRun = started;
+          out.consecutiveFailures = (out.consecutiveFailures ?? 0) + 1;
+          out.lastError = String(e?.shortMessage ?? e?.message ?? e);
+          await alert("error", `Keeper ${m.name} pass failed: ${out.lastError}`);
+        }
       }
       writeAtomic(statusPath, toJson(status));
-      if (status.consecutiveFailures >= 3) await alert("critical", `Keeper has failed ${status.consecutiveFailures} passes in a row.`);
+      for (const [name, st] of [["v2", status], ["v3", status.v3]]) {
+        if (st?.consecutiveFailures >= 3) await alert("critical", `Keeper ${name} has failed ${st.consecutiveFailures} passes in a row.`);
+      }
       // Sleep in short steps so SIGINT/SIGTERM stops the loop promptly.
       for (let waited = 0; loop && !stop && waited < interval; waited += 1000) await new Promise((r) => setTimeout(r, 1000));
     } while (loop && !stop);

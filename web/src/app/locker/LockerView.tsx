@@ -8,7 +8,7 @@ import { useAccount, useReadContracts } from "wagmi";
 import { Field, Notice, PageHead, Segmented, TxButton } from "@/components/ui";
 import { ConnectButton } from "@/components/Wallet";
 import { launchTokenAbi, tokenLockerAbi } from "@/lib/abi";
-import { TOKEN_LOCKER, WHYPE, chain, explorer } from "@/lib/chain";
+import { FACTORY_V3, MOPSY, TOKEN_LOCKER, WHYPE, chain, explorer } from "@/lib/chain";
 import { useChainNow, useWrite } from "@/lib/hooks";
 import { MAX_LOCK } from "@/lib/locker";
 import { fmt, short } from "@/lib/mopsy";
@@ -70,6 +70,7 @@ export default function LockerView() {
   const rewardToken = r?.[5]?.result as Address | undefined;
   const isToken = decimals !== undefined && r?.[3]?.status === "success";
   const paysWhype = !!rewardToken && rewardToken.toLowerCase() === WHYPE.toLowerCase();
+  const paysMopsy = !!FACTORY_V3 && !!rewardToken && rewardToken.toLowerCase() === MOPSY.toLowerCase();
 
   let amount: bigint | undefined;
   try {
@@ -287,11 +288,11 @@ export default function LockerView() {
               <dt className="text-text-3">Claimable by</dt>
               <dd className="num mt-1">{beneficiary ? (beneficiary === address ? `You, ${short(beneficiary)}` : short(beneficiary)) : "—"}</dd>
             </div>
-            {paysWhype && (
+            {(paysWhype || paysMopsy) && (
               <div>
                 <dt className="text-text-3">Holder rewards</dt>
                 <dd className="mt-1 text-text-2">
-                  This MOPSY launch pays holder rewards in WHYPE. Locked tokens keep earning them, and the beneficiary can collect them at any time.
+                  This MOPSY launch pays holder rewards in {paysMopsy ? "MOPSY" : "WHYPE"}. Locked tokens keep earning them, and the beneficiary can collect them at any time.
                 </dd>
               </div>
             )}

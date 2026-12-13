@@ -1,11 +1,12 @@
 /**
- * POST { wallet, issuedAt, signature }: the signed-in account's owner asks for a claim authorization for a wallet
+ * POST { wallet, issuedAt, signature, market? }: the signed-in account's owner asks for a claim authorization for a wallet
  * they proved is theirs. Returns the attester's EIP-712 signature; the wallet then sends SocialFeeVault.claim itself.
- * ATTESTER_PRIVATE_KEY is server-only and never leaves this process.
+ * ATTESTER_PRIVATE_KEY is server-only and never leaves this process. `market: "v3"` claims from the MOPSY-pairs vault
+ * (FairLaunchFactoryV3.socialVault, paid in MOPSY); anything else from the V2 vault, as before.
  */
 import { privateKeyToAccount } from "viem/accounts";
 import { isHex, type Address, type Hex } from "viem";
-import { chain } from "@/lib/chain";
+import { FACTORY_V3, chain } from "@/lib/chain";
 import { fairLaunchFactoryAbi, socialFeeVaultAbi } from "@/lib/abi";
 import { authorizeClaim, CLAIM_TYPES } from "@/lib/server/claimAuth";
 import { clientIp, factoryAddress, json, limit, LIMITS, logStoreError, now, sameOrigin, server, session, socialReady } from "@/lib/server/http";
@@ -35,7 +36,9 @@ export async function POST(request: Request) {
   }
 
   const account = privateKeyToAccount(key as Hex);
-  const factory = factoryAddress!;
+  const v3 = body.market === "v3";
+  if (v3 && !FACTORY_V3) return json(400, { error: "MOPSY pairs are not live yet." });
+  const factory = v3 ? FACTORY_V3! : factoryAddress!;
   const r = await authorizeClaim(who, body, {
     chainId: chain.id,
     now: now(),

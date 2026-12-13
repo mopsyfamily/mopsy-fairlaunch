@@ -60,8 +60,9 @@ export default function AdminView() {
   const write = useWrite();
   const launches = useAllLaunches();
   const { deployed, isLoading, error } = launches;
-  // Only launches with a locked position: a bonding launch has none until it graduates.
-  const rows = launches.rows.filter((r) => r.launch.positionId > 0n);
+  // Only launches with a locked position: a bonding launch has none until it graduates. Only HYPE pairs: this page
+  // drives the V2 LP locker (MOPSY pairs have their own, collected by the keeper).
+  const rows = launches.rows.filter((r) => r.market === "v2" && r.launch.positionId > 0n);
   const roles = useReadContracts({
     contracts: locker
       ? ([

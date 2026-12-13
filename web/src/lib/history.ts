@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { parseAbiItem, type Log } from "viem";
 import { usePublicClient } from "wagmi";
-import { FACTORY, V4 } from "./chain";
+import { FACTORIES, V4 } from "./chain";
 import { fairLaunchFactoryAbi } from "./abi";
 import type { LaunchRow } from "./hooks";
 import { priceFromSqrt } from "./mopsy";
@@ -61,7 +61,7 @@ export function usePriceHistory(row: LaunchRow | undefined) {
   const client = usePublicClient();
   return useQuery({
     queryKey: ["history", row?.launch.poolId, row?.quoteDecimals, !!row?.sale],
-    enabled: !!client && !!row && row.quoteDecimals !== undefined && !!FACTORY && (!row.launch.bonding || !!row.sale),
+    enabled: !!client && !!row && row.quoteDecimals !== undefined && !!FACTORIES[row.market] && (!row.launch.bonding || !!row.sale),
     staleTime: 30_000,
     refetchInterval: 30_000,
     queryFn: async (): Promise<PricePoint[]> => {
@@ -75,7 +75,7 @@ export function usePriceHistory(row: LaunchRow | undefined) {
       const timeOf = (b: bigint) => launchTs + (Number(b - launchBlock) / span) * (Number(head.timestamp) - launchTs);
 
       const [opened] = await client!.getLogs({
-        address: FACTORY!,
+        address: FACTORIES[row!.market]!,
         event: LAUNCHED,
         args: { id: BigInt(row!.id) },
         // Several Elysium blocks share a timestamp (~9 a second): the launch is within a few blocks after launchBlock.
@@ -91,7 +91,7 @@ export function usePriceHistory(row: LaunchRow | undefined) {
       // A bonding launch opens on its curve (startTick 0 means nothing there) and trades there until it graduates.
       const curveTrades = l.bonding
         ? await (async () => {
-            const bonding = await client!.readContract({ address: FACTORY!, abi: fairLaunchFactoryAbi, functionName: "bonding" });
+            const bonding = await client!.readContract({ address: FACTORIES[row!.market]!, abi: fairLaunchFactoryAbi, functionName: "bonding" });
             return logsIn(
               (from, to) => client!.getLogs({ address: bonding, event: CURVE_TRADE, args: { token: l.token }, fromBlock: from, toBlock: to }),
               launchBlock,
@@ -142,7 +142,7 @@ export function useTokenLinks(row: LaunchRow | undefined) {
   const client = usePublicClient();
   return useQuery({
     queryKey: ["token-links", row?.launch.poolId],
-    enabled: !!client && !!row && !!FACTORY,
+    enabled: !!client && !!row && !!FACTORIES[row.market],
     staleTime: Infinity,
     meta: { immutable: true },
     queryFn: async (): Promise<{ links?: TokenLinks; tx?: `0x${string}` }> => {
@@ -150,7 +150,7 @@ export function useTokenLinks(row: LaunchRow | undefined) {
       const head = await client!.getBlock();
       const launchBlock = await launchBlockOf(client!, l, head);
       const [opened] = await client!.getLogs({
-        address: FACTORY!,
+        address: FACTORIES[row!.market]!,
         event: LAUNCHED,
         args: { id: BigInt(row!.id) },
         fromBlock: launchBlock,
@@ -158,7 +158,7 @@ export function useTokenLinks(row: LaunchRow | undefined) {
       });
       if (!opened) return {};
       const tx = await client!.getTransaction({ hash: opened.transactionHash });
-      const direct = tx.to?.toLowerCase() === FACTORY!.toLowerCase() && tx.from.toLowerCase() === l.creator.toLowerCase();
+      const direct = tx.to?.toLowerCase() === FACTORIES[row!.market]!.toLowerCase() && tx.from.toLowerCase() === l.creator.toLowerCase();
       return { links: direct ? decodeLinks(tx.input) : undefined, tx: opened.transactionHash };
     },
   });

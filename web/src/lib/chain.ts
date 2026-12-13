@@ -76,6 +76,29 @@ const factoryEnv = process.env.NEXT_PUBLIC_FACTORY?.trim() ?? "";
 /** Undefined until MOPSY is deployed and NEXT_PUBLIC_FACTORY is set. Pages say so instead of showing anything made up. */
 export const FACTORY: Address | undefined = isAddress(factoryEnv) ? getAddress(factoryEnv) : undefined;
 
+const factoryV3Env = process.env.NEXT_PUBLIC_FACTORY_V3?.trim() ?? "";
+/** MOPSY V3, launches paired with MOPSY (TOKEN/MOPSY pools). Undefined until it is deployed and NEXT_PUBLIC_FACTORY_V3 is
+ *  set: every V3 surface is then hidden or says MOPSY pairs are not live yet, never anything made up. */
+export const FACTORY_V3: Address | undefined = isAddress(factoryV3Env) ? getAddress(factoryV3Env) : undefined;
+
+/** Which factory a launch came from: "v2" pairs with HYPE (WHYPE), "v3" with MOPSY. Launch ids are per factory. */
+export type Market = "v2" | "v3";
+export const FACTORIES: Record<Market, Address | undefined> = { v2: FACTORY, v3: FACTORY_V3 };
+/** The quote a market's prices and fees are shown in. */
+export const PAIR: Record<Market, string> = { v2: "HYPE", v3: "MOPSY" };
+
+/** The official MOPSY token (a V2 launch, 18 decimals): the quote of every V3 launch. */
+export const MOPSY: Address = "0xaFe6A9a6a55Bc0E8712d77414892422cB16DAC0F";
+export const MOPSY_MARKET = { quote: MOPSY, symbol: "MOPSY", name: "MOPSY", decimals: 18 } as const;
+/** The live MOPSY/WHYPE pool (V2 hook): the only bridge between HYPE and every V3 pool. MOPSY is currency0. */
+export const MOPSY_HYPE_POOL = {
+  currency0: MOPSY,
+  currency1: WHYPE,
+  fee: 10_000,
+  tickSpacing: 200,
+  hooks: "0x957ce558D0A73CfbbDF928f1f75EFA45b303a0Cc",
+} as const satisfies { currency0: Address; currency1: Address; fee: number; tickSpacing: number; hooks: Address };
+
 const lockerEnv = process.env.NEXT_PUBLIC_LOCKER?.trim() ?? "";
 /** The standalone TokenLocker. Undefined until it is deployed and NEXT_PUBLIC_LOCKER is set: the Locker page and
  *  lock lists then say it isn't live, instead of showing anything made up. */

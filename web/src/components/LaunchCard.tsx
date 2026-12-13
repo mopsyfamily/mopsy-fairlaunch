@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { launchMode, liquidityText, onCurve, type LaunchRow } from "@/lib/hooks";
+import { launchMode, liquidityText, onCurve, pairSuffix, type LaunchRow } from "@/lib/hooks";
 import { TRADING, saleProgress } from "@/lib/bonding";
 import { destinationName, routeOf } from "@/lib/economics";
 import { date, fmtNum, pct } from "@/lib/mopsy";
@@ -44,6 +44,7 @@ export function LaunchCard({ r }: { r: LaunchRow }) {
             <p className="display truncate text-[34px] leading-none group-hover:italic">{r.name ?? "…"}</p>
             <p className="num mt-1.5 flex items-center gap-2 text-[12.5px] text-text-3">
               {r.symbol}
+              {pairSuffix(r)}
               <OfficialTag token={r.launch.token} />
             </p>
           </div>
