@@ -37,8 +37,12 @@ and leaves V3.
    hand: no automatic conversion, buyback or burn anywhere in the contracts. The 0.4% protocol share goes through the
    shared ProtocolFeeVault (`0x2c35…0E7b`, whose only destination is that Safe); the 1% LP fees of V3 pools go to
    the Safe directly (the V3 LP locker's fee recipient).
-4. **Launch presets are in MOPSY**. The contracts never read a USD price, and the website shows USD only as
-   information, never as a value the creator signs.
+4. **Launch presets are in MOPSY**: Direct opens at 10M, 30M or 100M MOPSY of market cap, or a custom value. The
+   contracts never read a USD price, and the website shows USD only as information, never as a value the creator
+   signs.
+5. **Social fee claims**: at most 20% of what an account is owed per rolling 24 hours, or **5M MOPSY** if larger
+   (`windowFloor`), never more than is owed. The guardian (Treasury Safe) can veto attester rotations and pause
+   claims, as in V2.
 
 Why MOPSY units: V2's $3,000 start and ~$50,000 graduation would be 317M and 5.29B MOPSY at today's price, more than
 MOPSY's whole supply. Sizes in MOPSY float in USD with MOPSY.
@@ -162,9 +166,11 @@ V2 sources are not modified, so V2's verified bytecode and its 258 tests are una
 
 ## 8. Open questions for the owner
 
-1. The social vault's claim window floor in MOPSY (V2: 10 WHYPE ≈ $600). The tests use a placeholder of 50M MOPSY.
-2. External audit before mainnet.
-3. The Direct preset list in MOPSY (proposal: 10M / 30M / 100M MOPSY).
+1. External audit before mainnet.
+
+Decided since (owner, 2026-12-13): the social claim window floor is **5M MOPSY** (V2's rolling 24-hour limit of 20%
+of what is owed, the guardian's veto and pause unchanged); Direct presets are **10M, 30M and 100M MOPSY plus a
+custom value**.
 
 ## 9. Implementation status and test results
 
@@ -176,10 +182,12 @@ passing; the full suite is 273/273 (V2's 258 unchanged).
 |---|---|
 | Wiring | MOPSY is the quote of the hook, factory, curve and social vault; V3 LP fees go to the Treasury Safe; protocol share to the shared vault; 10M start. |
 | Quote and value | Any other quote reverts in both modes; native coin is refused by the factory and the curve; a lock needs a buy. |
-| Direct | Creator buy in MOPSY, capped, half locked in the vesting vault; 2% fee in MOPSY; creator side, holder rewards (streamed) and social share paid in MOPSY; protocol share hook → vault → Treasury Safe in MOPSY; LP fees to the Treasury Safe; no WHYPE held anywhere in V3. |
+| Direct | Creator buy in MOPSY, capped, half locked in the vesting vault; 2% fee in MOPSY; creator side, holder rewards (streamed) and social share paid in MOPSY; protocol share hook → vault → Treasury Safe in MOPSY; LP fees (MOPSY and the launch token) to the Treasury Safe; no WHYPE held anywhere in V3. |
 | Bonding | Opens at 10M MOPSY; buys and sells settle in MOPSY with V2 fees; graduation at 50/3 × start, **raising 32,792,371 MOPSY** into a pool opened at the curve's last price, position held by the permanent locker, refund in MOPSY, no dust left in the factory. Creator buy with a full lock, allowance fully used. |
 | Routing | Universal Router multi-hop WHYPE → MOPSY → TOKEN exact-in equals the two swaps done one at a time, both hooks charge their own fee, nothing stranded in the router or the user's MOPSY; exact-out through both hooks delivers the exact amount; TOKEN → MOPSY → WHYPE sell. |
 | Social, locker | An X account's share accrues and is claimed in MOPSY with the attester's signature; the live TokenLocker locks and releases a V3 token. |
+| Invariants | `test/v3/CurveInvariantsV3.t.sol`, 512 runs × 500 calls over two concurrent sales with an ERC-20 quote: the curve holds exactly its reserves, every unit of quote is accounted for (buyers = sellers + reserves + fees + graduations), each sale's tokens and reserve match its curve, and a buy-then-sell never profits. A deterministic case drives a sale through graduation. |
+| Deployment | `script/DeployV3.s.sol` checks the chain, Uniswap code hashes, that MOPSY is this build's LaunchToken with no reward hook, the shared fee vault's treasury, both Safes (canonical 1.4.1, threshold ≥ 2, no module or guard, no shared signer), the hot roles and the mined hook address; deploys; then checks every contract's bytecode against the build and all wiring, roles and limits. Broadcasting to mainnet needs `MOPSY_V3_DEPLOY_APPROVED=99901`, the reviewed addresses and the plan hash. Rehearsed on a local anvil fork (broadcast, all checks passed) and as a fork test (`test/v3/DeployV3.t.sol`) that runs the script and launches through the result. |
 
 Security review of the diff (internal, first pass):
 
@@ -196,5 +204,15 @@ Security review of the diff (internal, first pass):
    reverts inside a swap. Routes through both hooks net correctly (tested).
 5. **Fee stacking** (unchanged from section 5): about 4%+ to buy and 5%+ to sell from HYPE. The site must show the
    total before signing.
-6. **Known limits**: graduation pools are thin (~32.8M MOPSY ≈ $310 today), and every V3 price follows MOPSY. These
+6. **Independent review** (a second reviewer, without this document): no critical, high or medium findings. Low and
+   informational points, with their handling:
+   - A curve can be pushed into PENDING by a final buy made from inside a PoolManager unlock with a fee rounding to
+     zero (graduation's own unlock then fails). Inherited from V2, nothing is lost, and anyone can call `graduate()`;
+     kept as V2 so the curve stays the audited code.
+   - The social floor means the 20% daily limit applies only above 25M MOPSY owed. That mirrors V2 (which applied it
+     above 50 WHYPE); at today's price 5M MOPSY ≈ $47, a tighter floor than V2's ≈ $600. Owner decision.
+   - The curve cannot be called from inside a v4 unlock (inherited): frontends and aggregators buy MOPSY first, then
+     call the curve.
+   - LP fees of the locked positions arrive in both currencies (MOPSY and the launch token), as in V2.
+7. **Known limits**: graduation pools are thin (~32.8M MOPSY ≈ $310 today), and every V3 price follows MOPSY. These
    are economic properties of the decision, not contract bugs, and belong in the site's warnings and the docs.

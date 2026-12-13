@@ -39,7 +39,7 @@ abstract contract ForkBaseV3 is Test {
     address constant OWNER_SAFE = 0x13734839c1EBbBe483cF725328517C3613260218;
     address constant V2_HOOK = 0x957ce558D0A73CfbbDF928f1f75EFA45b303a0Cc;
     address constant TOKEN_LOCKER = 0x4189914ddb43e4C8377742aBF400ff7F2818C321;
-    uint256 constant WINDOW_FLOOR = 50_000_000 ether; // placeholder; the real value is a deployment decision
+    uint256 constant WINDOW_FLOOR = 5_000_000 ether; // the approved V3 claim window floor (owner, 2026-12-13)
 
     IPoolManager pm = IPoolManager(Elysium.POOL_MANAGER);
     IPositionManager posm = IPositionManager(Elysium.POSITION_MANAGER);
