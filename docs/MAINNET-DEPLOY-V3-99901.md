@@ -1,6 +1,7 @@
 # MOPSY V3 (TOKEN/MOPSY) mainnet deployment: plan and commands (Elysium 99901)
 
-**Not deployed.** Re-planned 2026-12-13 against mainnet at block 24,092,465, after the V2 bonding reference renewal
+**Deployed 2026-12-13 (steps 0–3 done; see "Deployed" at the end). Not activated: no website, keeper or indexer
+reads it.** History: Re-planned 2026-12-13 against mainnet at block 24,092,465, after the V2 bonding reference renewal
 (Owner Safe nonce 3 → 4, block 24,089,566). The first plan (block 23,966,112, Safe nonce 3) is superseded: same
 addresses and code hashes, different plan hash. Nothing in this file
 has been sent. Every step marked **SENDS** or **CHANGES** waits for the owner's explicit GO. Decisions and review:
@@ -126,3 +127,30 @@ trades on chain**, and no step needs to: V2 is untouched by every step above.
 
 The keystore stays offline between steps. The deployer has no role after step 2, so its key no longer matters to
 V3.
+
+## Deployed
+
+Broadcast on the owner's GO from commit `d934a67` with the `mopsy-deployer` keystore (password entered by the owner).
+Every gate passed: approval variable, reviewed deployer, addresses and plan hash `0xddf71060…3c4bf2`; the approval
+variable was cleared afterwards. Deployer nonce 7 → 10; 12,023,640 gas, 0.00601718 HYPE.
+
+| Transaction | Hash | Block | Gas |
+|---|---|---|---|
+| SocialFeeVaultV3 (CREATE) | `0x66e62eeac6510302f616363414873327c1dc4654a4515ba194cb4f87daef4506` | 24,118,052 | 2,056,093 |
+| FairLaunchHook (CREATE2 through `0x4e59…956C`) | `0x05abba2856dd8eb98d1f0ec693e94f7e61a3a4d998450a6dfcc6dd55093d39d8` | 24,118,057 | 2,195,555 |
+| FairLaunchFactoryV3 (CREATE; deploys locker, vault, curve) | `0x99655f9adbdb6282d22c83ff59476405e851d5c955a1f01aa522d0ed9c1e738e` | 24,118,062 | 7,771,992 |
+
+| Contract | Address |
+|---|---|
+| FairLaunchFactoryV3 | `0xDF3125c47629c3C1c3523eC8918899891C3F6F0D` |
+| FairLaunchHook (MOPSY quote) | `0x3dBAA25b7f6c179C37a411daC2f58402EFA6A0Cc` |
+| SocialFeeVaultV3 | `0xA28008B42F2E75F5B9890F3508fB07178a1fFAFC` |
+| ProtocolLPLocker | `0xB27c604afA53fb48e82F7781bC696d05D1E4Dd55` |
+| VestingVault | `0xdeebFA7983c1edcc7A2d781b49B1B4b794cA3eaa` |
+| BondingCurveV3 | `0xB0267a5fD47fAea30a63EbE13AAA6E0d653D85EF` |
+
+`script/VerifyV3.s.sol` on mainnet: bytecode of every contract against this build, wiring, quote, limits and owners
+OK; record `deployments/99901-v3.json` (factory code from block 24,118,062, verified at block 24,118,450). Launches: 0.
+
+Not done (each needs its own GO, section 4): keeper `FACTORY_V3`, indexer `V3_FACTORY` / `V3_BLOCK=24118062`,
+ecosystem addresses, `NEXT_PUBLIC_FACTORY_V3` in Production, announcement. V2 and the production site are unchanged.
