@@ -104,10 +104,11 @@ export function useLockerLocks(by: { beneficiary?: Address; token?: Address }) {
     locks: locks.map((l, i) => ({ ...l, rewards: rewardsOf(i) })),
     isLoading: ids.isLoading || (idList.length > 0 && infos.isLoading),
     error: ids.error ?? infos.error,
+    // refetch() runs even a disabled query: with no Locker configured it would call an empty address.
     refetch: () => {
-      ids.refetch();
-      infos.refetch();
-      rewards.refetch();
+      if (ids.isEnabled) ids.refetch();
+      if (infos.isEnabled) infos.refetch();
+      if (rewards.isEnabled) rewards.refetch();
     },
   };
 }

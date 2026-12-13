@@ -139,9 +139,10 @@ export function useMyLocks(
     locks,
     isLoading: logs.isLoading || (ids.length > 0 && live.isLoading),
     error: logs.error ?? live.error,
+    // refetch() runs even a disabled query: with no vault it would scan the whole chain's logs.
     refetch: () => {
-      logs.refetch();
-      live.refetch();
+      if (logs.isEnabled) logs.refetch();
+      if (live.isEnabled) live.refetch();
     },
   };
 }
@@ -290,7 +291,7 @@ export function MyLocks({
   const refetch = () => {
     data.refetch();
     locker.refetch();
-    void history.refetch();
+    if (history.isEnabled) void history.refetch(); // disabled with no Locker or no locks: refetch() would scan every chain log
   };
 
   return (
