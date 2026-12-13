@@ -11,6 +11,7 @@ import { PriceChart } from "@/components/PriceChart";
 import { Addr, Exact, Figure, NotDeployed, Notice, Skeleton, TxButton, Words } from "@/components/ui";
 import { fairLaunchHookAbi, launchTokenAbi, protocolLPLockerAbi, vestingVaultAbi } from "@/lib/abi";
 import { FACTORY, V4, chain, explorer } from "@/lib/chain";
+import { isOfficial } from "@/lib/discovery";
 import { positionManagerAbi, stateViewAbi } from "@/lib/external";
 import { collectibleFees, positionSalt, positionTicks, sci } from "@/lib/lp";
 import { usePriceHistory, useTokenLinks } from "@/lib/history";
@@ -373,7 +374,8 @@ function Launched({
             </Panel>
           )}
 
-          <TokenLocks token={l.token} symbol={row.symbol ?? ""} now={now} />
+          {/* The official token shows no Token locks panel (owner request); its locks stay on chain and in My locks. */}
+          {!isOfficial(chain.id, l.token) && <TokenLocks token={l.token} symbol={row.symbol ?? ""} now={now} />}
 
           <Panel kicker="The record" title="Every term, as stored.">
             <dl className="divide-y divide-line text-[13.5px]">
