@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { launchMode, liquidityText, onCurve, type LaunchRow } from "@/lib/hooks";
 import { date, fmtNum, pct } from "@/lib/mopsy";
+import { OfficialTag } from "./OfficialTag";
 
 /** Dense view: one row per launch, the deciding facts first. Scrolls sideways inside its glass on small screens. */
 export function LaunchTable({ rows, caption }: { rows: LaunchRow[]; caption: string }) {
@@ -37,6 +38,7 @@ export function LaunchTable({ rows, caption }: { rows: LaunchRow[]; caption: str
                     </span>
                     <span className="display text-[24px] leading-tight group-hover:italic">{r.name ?? "…"}</span>
                     <span className="num text-[12px] text-text-3">{r.symbol}</span>
+                    <OfficialTag token={r.launch.token} />
                   </Link>
                 </td>
                 <td className="num px-4 py-4 text-right">

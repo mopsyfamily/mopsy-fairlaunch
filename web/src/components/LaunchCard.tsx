@@ -5,6 +5,7 @@ import { launchMode, liquidityText, onCurve, type LaunchRow } from "@/lib/hooks"
 import { TRADING, saleProgress } from "@/lib/bonding";
 import { destinationName, routeOf } from "@/lib/economics";
 import { date, fmtNum, pct } from "@/lib/mopsy";
+import { OfficialTag } from "./OfficialTag";
 
 /** "Holders 50% · Creator wallet 50%": where the distributable part of the fee goes, named as launched. */
 export function routeText(r: LaunchRow) {
@@ -41,7 +42,10 @@ export function LaunchCard({ r }: { r: LaunchRow }) {
           </span>
           <div className="min-w-0">
             <p className="display truncate text-[34px] leading-none group-hover:italic">{r.name ?? "…"}</p>
-            <p className="num mt-1.5 text-[12.5px] text-text-3">{r.symbol}</p>
+            <p className="num mt-1.5 flex items-center gap-2 text-[12.5px] text-text-3">
+              {r.symbol}
+              <OfficialTag token={r.launch.token} />
+            </p>
           </div>
         </div>
         <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line bg-white/[0.03] px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-text-2">

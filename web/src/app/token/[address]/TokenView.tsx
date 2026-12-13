@@ -25,6 +25,7 @@ import { accountLabel } from "@/lib/social";
 import Trade from "./Trade";
 import CurveTrade from "./CurveTrade";
 import { TokenLocks } from "./TokenLocks";
+import { OfficialTag } from "@/components/OfficialTag";
 import { GRADUATED, PENDING, gradSupplyShare, saleProgress, salePrice, supplySold } from "@/lib/bonding";
 
 type Schedule = { token: Address; beneficiary: Address; total: bigint; released: bigint; start: bigint; cliff: bigint; end: bigint };
@@ -204,6 +205,7 @@ function Launched({
             <span>
               {row.symbol} · <Addr a={l.token} href={explorer("token", l.token)} />
             </span>
+            <OfficialTag token={l.token} />
           </p>
           {info?.description && <p className="mt-4 max-w-[60ch] whitespace-pre-line text-[15px] text-text-2">{info.description}</p>}
         </div>

@@ -18,3 +18,14 @@ export function isHiddenFromDiscovery(chainId: number, token: Address): boolean 
   const t = token.toLowerCase();
   return hiddenFromDiscovery(chainId).some((a) => a.toLowerCase() === t);
 }
+
+/** MOPSY's own token, tagged "Official" wherever launches are listed. Matched by exact chain id and token address, so a
+ * copycat with the same name or symbol never gets the tag. */
+const OFFICIAL: Readonly<Record<number, readonly Address[]>> = {
+  99901: ["0xaFe6A9a6a55Bc0E8712d77414892422cB16DAC0F"], // MOPSY, launch 2 (Direct)
+};
+
+export function isOfficial(chainId: number, token: Address): boolean {
+  const t = token.toLowerCase();
+  return (OFFICIAL[chainId] ?? []).some((a) => a.toLowerCase() === t);
+}
