@@ -175,8 +175,8 @@ custom value**.
 ## 9. Implementation status and test results
 
 Fork tests: `test/v3/V3.t.sol`, on Elysium mainnet at block 23,900,000 with the **live** MOPSY token, MOPSY/WHYPE pool,
-ProtocolFeeVault, TokenLocker, Universal Router 2.2.0 and Permit2 (V3 contracts exist only in the fork). 15 tests, all
-passing; the full suite is 273/273 (V2's 258 unchanged).
+ProtocolFeeVault, TokenLocker, Universal Router 2.2.0 and Permit2 (V3 contracts exist only in the fork). 17 tests, all
+passing; the full suite is 278/278 (V2's 258 unchanged).
 
 | Area | What is proven |
 |---|---|
@@ -184,7 +184,7 @@ passing; the full suite is 273/273 (V2's 258 unchanged).
 | Quote and value | Any other quote reverts in both modes; native coin is refused by the factory and the curve; a lock needs a buy. |
 | Direct | Creator buy in MOPSY, capped, half locked in the vesting vault; 2% fee in MOPSY; creator side, holder rewards (streamed) and social share paid in MOPSY; protocol share hook → vault → Treasury Safe in MOPSY; LP fees (MOPSY and the launch token) to the Treasury Safe; no WHYPE held anywhere in V3. |
 | Bonding | Opens at 10M MOPSY; buys and sells settle in MOPSY with V2 fees; graduation at 50/3 × start, **raising 32,792,371 MOPSY** into a pool opened at the curve's last price, position held by the permanent locker, refund in MOPSY, no dust left in the factory. Creator buy with a full lock, allowance fully used. |
-| Routing | Universal Router multi-hop WHYPE → MOPSY → TOKEN exact-in equals the two swaps done one at a time, both hooks charge their own fee, nothing stranded in the router or the user's MOPSY; exact-out through both hooks delivers the exact amount; TOKEN → MOPSY → WHYPE sell. |
+| Routing | Universal Router multi-hop WHYPE → MOPSY → TOKEN exact-in equals the two swaps done one at a time, both hooks charge their own fee, nothing stranded in the router or the user's MOPSY; exact-out through both hooks delivers the exact amount; TOKEN → MOPSY → WHYPE sell. The website's HYPE sell route (exact-out, WHYPE unwrapped inside the router, exactly the amount TRANSFERred) pays the seller exactly that amount while WHYPE and HYPE sit in the router, and leaves them there. |
 | Social, locker | An X account's share accrues and is claimed in MOPSY with the attester's signature; the live TokenLocker locks and releases a V3 token. |
 | Invariants | `test/v3/CurveInvariantsV3.t.sol`, 512 runs × 500 calls over two concurrent sales with an ERC-20 quote: the curve holds exactly its reserves, every unit of quote is accounted for (buyers = sellers + reserves + fees + graduations), each sale's tokens and reserve match its curve, and a buy-then-sell never profits. A deterministic case drives a sale through graduation. |
 | Deployment | `script/DeployV3.s.sol` checks the chain, Uniswap code hashes, that MOPSY is this build's LaunchToken with no reward hook, the shared fee vault's treasury, both Safes (canonical 1.4.1, threshold ≥ 2, no module or guard, no shared signer), the hot roles and the mined hook address; deploys; then checks every contract's bytecode against the build and all wiring, roles and limits. Broadcasting to mainnet needs `MOPSY_V3_DEPLOY_APPROVED=99901`, the reviewed addresses and the plan hash. Rehearsed on a local anvil fork (broadcast, all checks passed) and as a fork test (`test/v3/DeployV3.t.sol`) that runs the script and launches through the result. |
@@ -208,11 +208,22 @@ Security review of the diff (internal, first pass):
    informational points, with their handling:
    - A curve can be pushed into PENDING by a final buy made from inside a PoolManager unlock with a fee rounding to
      zero (graduation's own unlock then fails). Inherited from V2, nothing is lost, and anyone can call `graduate()`;
-     kept as V2 so the curve stays the audited code.
+     kept as V2 so the curve stays the audited code. Now tested on V3 too (`test_bonding_pendingGraduation_anyoneFinishes`):
+     the buy stands, the curve refuses trades, and a stranger's `graduate` opens the locked pool. **Accepted.**
    - The social floor means the 20% daily limit applies only above 25M MOPSY owed. That mirrors V2 (which applied it
-     above 50 WHYPE); at today's price 5M MOPSY ≈ $47, a tighter floor than V2's ≈ $600. Owner decision.
+     above 50 WHYPE); at today's price 5M MOPSY ≈ $47, a tighter floor than V2's ≈ $600. **Decided by the owner (5M).**
    - The curve cannot be called from inside a v4 unlock (inherited): frontends and aggregators buy MOPSY first, then
-     call the curve.
-   - LP fees of the locked positions arrive in both currencies (MOPSY and the launch token), as in V2.
+     call the curve. **Accepted**; the site and the SDK do exactly that.
+   - LP fees of the locked positions arrive in both currencies (MOPSY and the launch token), as in V2. **Accepted**:
+     both go to the Treasury Safe, managed by hand.
+   - A second, redundant quote check in the factory. **Kept**: it costs a little gas and changes no behaviour.
+   - Found after the review, in the website (not the contracts): the HYPE sell route through both pools was exact-in
+     and ended with `UNWRAP_WETH` to the seller, which pays the router's whole WHYPE balance, so WHYPE stranded in the
+     router would have reached the seller and counted toward the seller's minimum. **Fixed**: it is now exact-out like
+     V2's single-pool HYPE sell (`TAKE` to the router, unwrap into the router, `TRANSFER` exactly the amount), with a
+     unit test of the calldata and the fork test above. The SDK refuses native-HYPE V3 sells and its V2 sell already
+     used the exact pattern.
 7. **Known limits**: graduation pools are thin (~32.8M MOPSY ≈ $310 today), and every V3 price follows MOPSY. These
    are economic properties of the decision, not contract bugs, and belong in the site's warnings and the docs.
+
+Mainnet plan, addresses, gas, activation and rollback: [MAINNET-DEPLOY-V3-99901.md](MAINNET-DEPLOY-V3-99901.md).

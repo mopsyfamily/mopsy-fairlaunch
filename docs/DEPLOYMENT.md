@@ -342,7 +342,7 @@ on mainnet. Every mainnet step waits for a final review and the owner's explicit
 5. **Keeper**: `FACTORY_V3` in the keeper's environment (a VPS change: approval needed). Its V3 pass keeps its own
    index and pays in MOPSY.
 
-Rehearsed: on a local anvil fork with the real Safes, fee vault and MOPSY (`DeployV3` broadcast, `VerifyV3`, a launch,
+Exact commands, addresses and rollback: [MAINNET-DEPLOY-V3-99901.md](MAINNET-DEPLOY-V3-99901.md). Rehearsed: on a local anvil fork with the real Safes, fee vault and MOPSY (`DeployV3` broadcast, `VerifyV3`, a launch,
 and a keeper pass that swept and forwarded MOPSY to the Treasury Safe), and in CI by `test/v3/DeployV3.t.sol`.
 
 ## Third-party marks

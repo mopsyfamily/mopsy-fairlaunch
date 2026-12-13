@@ -175,6 +175,33 @@ contract V3ForkTest is ForkBaseV3 {
         assertGe(mopsy.balanceOf(address(bonding)), bonding.totalReserves(), "reserves always backed");
     }
 
+    /// Review finding (inherited from V2): a graduation that fails inside the final buy leaves the sale PENDING. The
+    /// buy still stands, the curve refuses trades, and anyone can finish it with `graduate`, which opens the locked pool.
+    function test_bonding_pendingGraduation_anyoneFinishes() public {
+        (uint256 id, LaunchToken t,) = _launchBonding(_bondingParams());
+        vm.mockCallRevert(
+            address(factory), abi.encodeWithSelector(factory.graduateBonding.selector), abi.encode("forced failure")
+        );
+        uint256 out = _curveBuy(bob, address(t), 100_000_000 ether);
+        assertGt(out, 0, "the buy is kept");
+        assertEq(bonding.saleOf(address(t)).state, bonding.PENDING());
+        _fund(alice, 1 ether);
+        vm.startPrank(alice);
+        mopsy.approve(address(bonding), 1 ether);
+        vm.expectRevert(BondingCurveV3.NotTrading.selector);
+        bonding.buy(address(t), 1 ether, 0, block.timestamp);
+        vm.stopPrank();
+        vm.clearMockedCalls();
+
+        vm.prank(makeAddr("anyone"));
+        bonding.graduate(address(t));
+        assertEq(bonding.saleOf(address(t)).state, bonding.GRADUATED());
+        assertEq(bonding.totalReserves(), 0);
+        assertEq(IERC721(address(posm)).ownerOf(factory.getLaunch(id).positionId), address(locker), "locked pool open");
+        vm.expectRevert(BondingCurveV3.NotPending.selector);
+        bonding.graduate(address(t));
+    }
+
     function test_bonding_graduation_ratioAndLockedPool() public {
         (uint256 id, LaunchToken t,) = _launchBonding(_bondingParams());
         BondingCurveV3.Sale memory before = bonding.saleOf(address(t));
@@ -355,6 +382,53 @@ contract V3ForkTest is ForkBaseV3 {
         assertEq(t.balanceOf(alice), 0);
         assertGt(whype.balanceOf(alice), 0);
         assertEq(mopsy.balanceOf(alice), 0);
+    }
+
+    /// The website's HYPE sell route (web/src/lib/mopsy.ts nativeSellRoute): exact-out TOKEN -> MOPSY -> WHYPE, WHYPE
+    /// taken to the router, unwrapped into the router, exactly hypeOut TRANSFERred. WHYPE and HYPE already in the
+    /// router must not reach the seller.
+    function test_route_hypeSell_ignoresRouterBalances() public {
+        (uint256 id, LaunchToken t,) = _launch(_params());
+        _fund(alice, 2_000_000 ether);
+        _swap(alice, id, true, -2_000_000 ether);
+        uint128 maxIn = uint128(t.balanceOf(alice));
+        uint128 hypeOut = 0.01 ether;
+
+        _fundWhype(UR, 3 ether); // stranded in the router before the sell
+        vm.deal(UR, UR.balance + 2 ether);
+        uint256 urWhype0 = whype.balanceOf(UR);
+        uint256 urHype0 = UR.balance;
+
+        PoolKey memory k = _mopsyKey();
+        PathKey[] memory path = new PathKey[](2); // read from the output end: WHYPE <- MOPSY <- TOKEN
+        path[0] = PathKey(Currency.wrap(address(t)), factory.LP_FEE(), factory.TICK_SPACING(), hook, "");
+        path[1] = PathKey(Currency.wrap(MOPSY), k.fee, k.tickSpacing, k.hooks, "");
+        bytes[] memory params = new bytes[](3);
+        params[0] = abi.encode(
+            IV4Router.ExactOutputParams(Currency.wrap(Elysium.WHYPE), path, new uint256[](0), hypeOut, maxIn)
+        );
+        params[1] = abi.encode(Currency.wrap(address(t)), uint256(maxIn));
+        params[2] = abi.encode(Currency.wrap(Elysium.WHYPE), address(2), uint256(hypeOut)); // TAKE to the router
+        bytes[] memory inputs = new bytes[](3);
+        inputs[0] = abi.encode(
+            abi.encodePacked(uint8(Actions.SWAP_EXACT_OUT), uint8(Actions.SETTLE_ALL), uint8(Actions.TAKE)), params
+        );
+        inputs[1] = abi.encode(address(2), uint256(hypeOut)); // UNWRAP_WETH into the router itself
+        inputs[2] = abi.encode(address(0), address(1), uint256(hypeOut)); // TRANSFER exactly hypeOut HYPE to the seller
+
+        uint256 hype0 = alice.balance;
+        vm.startPrank(alice);
+        t.approve(Elysium.PERMIT2, type(uint256).max);
+        IAllowanceTransfer(Elysium.PERMIT2).approve(address(t), UR, type(uint160).max, type(uint48).max);
+        IUniversalRouter(UR).execute(abi.encodePacked(V4_SWAP, uint8(0x0c), uint8(0x05)), inputs, block.timestamp);
+        vm.stopPrank();
+
+        assertEq(alice.balance - hype0, hypeOut, "the seller gets exactly hypeOut, nothing stranded");
+        assertEq(whype.balanceOf(alice), 0);
+        assertGt(t.balanceOf(alice), 0, "sold less than the cap");
+        assertEq(whype.balanceOf(UR), 0, "stranded WHYPE unwrapped in place");
+        assertEq(UR.balance, urHype0 + urWhype0, "everything stranded is still in the router");
+        assertEq(mopsy.balanceOf(UR), 0);
     }
 
     // ───────────────────────── social fees, TokenLocker ─────────────────────────

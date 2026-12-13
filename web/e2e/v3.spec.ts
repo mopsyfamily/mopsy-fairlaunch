@@ -125,7 +125,7 @@ test.describe.serial("MOPSY V3: launches paired with MOPSY", () => {
     expect(spent).toBeLessThan(parseEther("0.55"));
   });
 
-  test("sell for HYPE through MOPSY: exactly the tokens entered, HYPE back, no MOPSY or WHYPE left over", async () => {
+  test("sell for HYPE through MOPSY: exact-out, at most the tokens entered, HYPE back, no MOPSY or WHYPE left over", async () => {
     const t0 = await bal(direct, ME);
     const m0 = await bal(MOPSY, ME);
     const w0 = await bal(WHYPE, ME);
@@ -140,7 +140,8 @@ test.describe.serial("MOPSY V3: launches paired with MOPSY", () => {
     await expect(sell).toBeEnabled({ timeout: 30_000 });
     const h0 = await rpc.getBalance({ address: ME });
     await sell.click();
-    await expect.poll(() => bal(direct, ME), { timeout: 30_000 }).toBe(t0 - sold);
+    await expect.poll(() => bal(direct, ME), { timeout: 30_000 }).toBeLessThan(t0);
+    expect(await bal(direct, ME)).toBeGreaterThanOrEqual(t0 - sold); // exact-out: never more than the tokens entered
     expect(await rpc.getBalance({ address: ME })).toBeGreaterThan(h0); // the HYPE received outweighs the gas (fork gas is ~0.01 gwei)
     expect(await bal(MOPSY, ME)).toBe(m0);
     expect(await bal(WHYPE, ME)).toBe(w0);

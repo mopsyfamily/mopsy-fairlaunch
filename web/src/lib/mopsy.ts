@@ -185,7 +185,6 @@ export function nativeSellSwap(key: ReturnType<typeof poolKey>, zeroForOne: bool
 // ───────────── Two hops through MOPSY: HYPE ↔ MOPSY (MOPSY/WHYPE pool) ↔ TOKEN (a V3 pool) ─────────────
 
 const SWAP_EXACT_IN = 0x07;
-const OPEN_DELTA = 0n; // TAKE amount 0: the whole credit (ActionConstants.OPEN_DELTA)
 const pathAbi = {
   type: "tuple[]",
   components: [
@@ -229,23 +228,40 @@ export function nativeBuyRoute(whype: Address, path: PathKey[], amountIn: bigint
   };
 }
 
+const SWAP_EXACT_OUT = 0x09;
+const exactOutParams = [
+  {
+    type: "tuple",
+    components: [{ name: "currencyOut", type: "address" }, { ...pathAbi, name: "path" }, { name: "minHopPriceX36", type: "uint256[]" }, { name: "amountOut", type: "uint128" }, { name: "amountInMaximum", type: "uint128" }],
+  },
+] as const;
+
+/** An exact-in path re-keyed for exact-out (router and quoter): hop i names its input currency, not its output. */
+export const exactOutPath = (tokenIn: Address, path: PathKey[]): PathKey[] =>
+  path.map((h, i) => ({ ...h, intermediateCurrency: i === 0 ? tokenIn : path[i - 1].intermediateCurrency }));
+
 /**
- * Sell a MOPSY-paired token for native HYPE through both pools: exact-in `tokensIn`, the WHYPE out taken to the router
- * and unwrapped to the seller, at least `minOut`.
- * shortcut: UNWRAP_WETH pays the router's whole WHYPE balance, so WHYPE someone stranded in the router would reach the
- * seller too (never less than minOut). The single-pool HYPE sell avoids that with an exact-out swap; move this route to
- * exact-out once exact-out through both hooks is part of the fork E2E.
+ * Sell a MOPSY-paired token for native HYPE through both pools, exact-out like nativeSellSwap: the seller receives
+ * exactly `hypeOut` HYPE and sells at most `maxIn` tokens (the slippage limit). `path` is sellPath (TOKEN → MOPSY →
+ * WHYPE); the router reads an exact-out path from the output end, so it is re-keyed here. The WHYPE out is taken to the
+ * router, unwrapped into the router itself, and exactly `hypeOut` is TRANSFERred, so WHYPE or HYPE already sitting in
+ * the router can never reach the seller.
  */
-export function nativeSellRoute(token: Address, path: PathKey[], tokensIn: bigint, minOut: bigint) {
+export function nativeSellRoute(token: Address, path: PathKey[], hypeOut: bigint, maxIn: bigint) {
   const whype = path[path.length - 1].intermediateCurrency;
+  const outPath = exactOutPath(token, path);
   const params = [
-    encodeAbiParameters(exactInParams, [{ currencyIn: token, path, minHopPriceX36: [], amountIn: tokensIn, amountOutMinimum: minOut }]),
-    recipientAmount(token, tokensIn), // SETTLE_ALL: exactly the tokens sold
-    encodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint256" }], [whype, ADDRESS_THIS, OPEN_DELTA]),
+    encodeAbiParameters(exactOutParams, [{ currencyOut: whype, path: outPath, minHopPriceX36: [], amountOut: hypeOut, amountInMaximum: maxIn }]),
+    recipientAmount(token, maxIn), // SETTLE_ALL: the debt, at most maxIn
+    encodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint256" }], [whype, ADDRESS_THIS, hypeOut]),
   ];
   return {
-    commands: encodePacked(["uint8", "uint8"], [V4_SWAP, UNWRAP_WETH]),
-    inputs: [v4Input([SWAP_EXACT_IN, SETTLE_ALL, TAKE], params), recipientAmount(MSG_SENDER, minOut)],
+    commands: encodePacked(["uint8", "uint8", "uint8"], [V4_SWAP, UNWRAP_WETH, TRANSFER]),
+    inputs: [
+      v4Input([SWAP_EXACT_OUT, SETTLE_ALL, TAKE], params),
+      recipientAmount(ADDRESS_THIS, hypeOut), // unwrap into the router itself
+      encodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint256" }], [NATIVE, MSG_SENDER, hypeOut]),
+    ],
   };
 }
 

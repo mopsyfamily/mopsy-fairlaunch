@@ -80,19 +80,27 @@ test("HYPE buy route: wraps exactly amountIn, WHYPE → MOPSY → TOKEN, settles
   assert.deepEqual(decodeAbiParameters([{ type: "address" }, { type: "uint256" }], params[2]), [TOKEN, 123n]);
 });
 
-test("HYPE sell route: exactly the tokens entered, TOKEN → MOPSY → WHYPE, unwrapped to the seller with at least minOut", () => {
+test("HYPE sell route: exact-out, pays exactly hypeOut and nothing else the router holds", () => {
   const launchKey = poolKey({ token: TOKEN, quote: MOPSY }, HOOK3);
   const path = sellPath(MOPSY_HYPE_POOL, MOPSY, launchKey, WHYPE);
-  const r = nativeSellRoute(TOKEN, path, 7n * E18, 99n);
-  assert.equal(r.commands, "0x100c"); // V4_SWAP, UNWRAP_WETH
+  const r = nativeSellRoute(TOKEN, path, 99n, 7n * E18);
+  assert.equal(r.commands, "0x100c05"); // V4_SWAP, UNWRAP_WETH, TRANSFER: no whole-balance payout to the seller
   const [actions, params] = v4(r.inputs[0]);
-  assert.equal(actions, "0x070c0e"); // SWAP_EXACT_IN, SETTLE_ALL, TAKE
+  assert.equal(actions, "0x090c0e"); // SWAP_EXACT_OUT, SETTLE_ALL, TAKE
   const [p] = decodeAbiParameters(pathType, params[0]);
-  assert.equal(p.currency, TOKEN);
-  assert.deepEqual(p.path.map((h) => h.c), [MOPSY, WHYPE]);
-  assert.equal(p.path[0].hooks, HOOK3);
-  assert.equal(p.amountIn, 7n * E18);
+  assert.equal(p.currency, WHYPE, "exact-out names the output currency");
+  assert.deepEqual(p.path.map((h) => h.c), [TOKEN, MOPSY], "each hop names its input, read from the output end");
+  assert.equal(p.path[0].hooks, HOOK3, "TOKEN enters through the launch pool");
+  assert.equal(p.path[1].hooks, MOPSY_HYPE_POOL.hooks, "MOPSY enters through the MOPSY/WHYPE pool");
+  assert.equal(p.amountIn, 99n, "amountOut: exactly hypeOut");
+  assert.equal(p.minOut, 7n * E18, "amountInMaximum: the tokens entered");
   assert.deepEqual(decodeAbiParameters([{ type: "address" }, { type: "uint256" }], params[1]), [TOKEN, 7n * E18]);
-  assert.deepEqual(decodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint256" }], params[2]), [WHYPE, "0x0000000000000000000000000000000000000002", 0n]);
-  assert.deepEqual(decodeAbiParameters([{ type: "address" }, { type: "uint256" }], r.inputs[1]), ["0x0000000000000000000000000000000000000001", 99n]);
+  const THIS = "0x0000000000000000000000000000000000000002";
+  assert.deepEqual(decodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint256" }], params[2]), [WHYPE, THIS, 99n], "WHYPE out to the router");
+  assert.deepEqual(decodeAbiParameters([{ type: "address" }, { type: "uint256" }], r.inputs[1]), [THIS, 99n], "unwrapped into the router, not to the seller");
+  assert.deepEqual(
+    decodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint256" }], r.inputs[2]),
+    ["0x0000000000000000000000000000000000000000", "0x0000000000000000000000000000000000000001", 99n],
+    "exactly hypeOut native HYPE to the seller",
+  );
 });

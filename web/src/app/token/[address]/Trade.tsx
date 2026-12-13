@@ -19,6 +19,7 @@ import {
   nativeBuyRoute,
   nativeBuySwap,
   nativeSellRoute,
+  exactOutPath,
   nativeSellSwap,
   pct,
   poolKey,
@@ -97,9 +98,9 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
   // Spending HYPE: keep enough back to pay for the transaction itself.
   const reserve = native && side === "buy" ? gasReserve(gasPrice.data, SWAP_GAS) : 0n;
   const nativeIn = native && side === "buy";
-  // A HYPE sell is exact-out: the seller receives exactly the minimum below and sells at most the tokens entered.
-  // (Through MOPSY it is exact-in: the tokens entered, for at least the minimum.)
-  const nativeOut = native && !routed && side === "sell";
+  // A HYPE sell is exact-out, also through MOPSY: the seller receives exactly the minimum below and sells at most the
+  // tokens entered.
+  const nativeOut = native && side === "sell";
   const balIn = (nativeIn ? (hype.data ? (hype.data.value > reserve ? hype.data.value - reserve : 0n) : undefined) : side === "buy" ? qBal : tBal) as
     | bigint
     | undefined;
@@ -138,9 +139,18 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
 
   // HYPE sells: the tokens that exactly `minOut` HYPE takes at the live pool (display only; the cap is the amount entered).
   const sold = useQuery({
-    queryKey: ["quote-out", l.poolId, zeroForOne, minOut?.toString()],
+    queryKey: ["quote-out", l.poolId, zeroForOne, minOut?.toString(), routed],
     enabled: nativeOut && minOut !== undefined && minOut > 0n && !!client,
     queryFn: async () => {
+      if (path) {
+        const { result } = await client!.simulateContract({
+          address: V4.quoter,
+          abi: quoterAbi,
+          functionName: "quoteExactOutput",
+          args: [{ exactCurrency: WHYPE, path: exactOutPath(l.token, path), exactAmount: minOut! }],
+        });
+        return result[0];
+      }
       const { result } = await client!.simulateContract({
         address: V4.quoter,
         abi: quoterAbi,
@@ -203,7 +213,7 @@ export default function Trade({ row, hook, onTraded }: { row: LaunchRow; hook: A
         const swap = path
           ? side === "buy"
             ? nativeBuyRoute(WHYPE, path, amountIn, minOut!)
-            : nativeSellRoute(l.token, path, amountIn, minOut!)
+            : nativeSellRoute(l.token, path, minOut!, amountIn)
           : !native
           ? exactInSwap(key, zeroForOne, amountIn, minOut!)
           : side === "buy"
